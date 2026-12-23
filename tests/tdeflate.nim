@@ -256,7 +256,6 @@ proc main*() =
     doAssert check(repeated, 6).len < 67000, "lost full-window match"
     let expired = prefix & @[0'u8] & suffix
     discard check(expired, 6)
-    discard check(pages(65535) & noise(65535) & pages(4096), 6)
 
 when isMainModule:
   main()

@@ -4,7 +4,8 @@
 
 ### Writing
 
-- `deflate` now returns `seq[byte]`. Update callers that expect a `string`.
+- `deflate` now returns `seq[byte]`. Pass the result directly instead of through
+  `toOpenArrayByte`. For a string use `addDeflate(text, src)`.
 - `deflateRaw` returns a raw Deflate stream. `addDeflate` and `addDeflateRaw`
   append zlib and raw Deflate streams directly to a string or byte sequence.
 - Compressing small inputs uses less memory and time.
