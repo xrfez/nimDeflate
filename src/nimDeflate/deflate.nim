@@ -10,6 +10,7 @@
 ## (`DynamicHeader`).
 
 from std/bitops import fastLog2
+from std/math import nextPowerOfTwo
 from ./inflate import adler32
 import ./huffman
 
@@ -42,11 +43,11 @@ const
   ]
 
 type
-  History = object
+  History[T] = object
     # Each bucket points to the newest position with that three-byte hash.
     # A ring of back links keeps the chains across blocks. Positions are
     # one-based so zero ends a chain. `indexed` is the next byte to insert.
-    heads, previous: seq[int]
+    heads, previous: seq[T]
     indexed: int
 
   Match = object
@@ -77,24 +78,30 @@ func distanceSymbol(d: int): int {.inline.} =
   let extra = fastLog2((d - 1) or 2) - 1
   result = 2 * extra + ((d - 1) shr extra)
 
+func initHistory[T](size: int): History[T] =
+  # Short inputs fit without wrapping. Longer ones retain the full window.
+  let capacity = nextPowerOfTwo(min(size, Window))
+  result = History[T](heads: newSeq[T](Window), previous: newSeq[T](capacity))
+
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
   let key =
     (src[pos].uint32 shl 16) or (src[pos + 1].uint32 shl 8) or src[pos + 2].uint32
   result = int((key * 0x9E3779B1'u32) shr 17)
 
-proc longest(h: var History, src: openArray[byte], pos, stop, depth: int): Match =
+proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int): Match =
   result = Match(length: 1)
   let limit = min(MaxMatch, stop - pos)
   if limit >= 3:
     # Index skipped bytes only when the next search needs them. This also
     # inserts triples that straddle a block boundary.
+    let mask = h.previous.len - 1
     while h.indexed < pos:
       let key = bucket(src, h.indexed)
-      h.previous[h.indexed mod Window] = h.heads[key]
+      h.previous[h.indexed and mask] = h.heads[key]
       inc h.indexed
-      h.heads[key] = h.indexed
+      h.heads[key] = T(h.indexed)
 
-    var candidate = h.heads[bucket(src, pos)] - 1
+    var candidate = h.heads[bucket(src, pos)].int - 1
     let oldest = max(0, pos - Window)
     var best = 2 # Shorter matches have no length symbol.
     for attempt in 0 ..< depth:
@@ -110,7 +117,7 @@ proc longest(h: var History, src: openArray[byte], pos, stop, depth: int): Match
           result = Match(length: n, distance: pos - candidate)
           if n == limit:
             break
-      candidate = h.previous[candidate mod Window] - 1
+      candidate = h.previous[candidate and mask].int - 1
 
 proc addLiteral(tokens: var Tokens, value: byte) {.inline.} =
   tokens.items.add Token(symbol: value)
@@ -129,7 +136,9 @@ proc addMatch(tokens: var Tokens, m: Match) =
     distSymbol: uint8(distance),
   )
 
-proc tokenize(h: var History, src: openArray[byte], start, stop, level: int): Tokens =
+proc tokenize[T](
+    h: var History[T], src: openArray[byte], start, stop, level: int
+): Tokens =
   result = Tokens(items: newSeqOfCap[Token](stop - start))
   result.symbolCounts[256] = 1 # end of block
   var pos = start
@@ -196,18 +205,13 @@ proc compress(
     w.writeHeader(header)
     w.writeTokens(tokens, lit, dist)
 
-proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): string =
-  ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
-  ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
-  ## more of the 32 KiB history for matches. More search usually, not always,
-  ## gives smaller output. Each block costs at most as much as storing it,
-  ## with up to 65535 input bytes per block.
+proc encode[T](src: openArray[byte], level: range[0 .. 9]): string =
   var w = BitWriter(data: newStringOfCap(min(src.len, BlockSize) + 11))
   w.data.add char(0x78)
   w.data.add char(Flags[level])
-  var history = History()
+  var history = History[T]()
   if level != 0:
-    history = History(heads: newSeq[int](Window), previous: newSeq[int](Window))
+    history = initHistory[T](src.len)
   var start = 0
   while true:
     let stop = start + min(BlockSize, src.len - start)
@@ -225,3 +229,18 @@ proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): string =
   for shift in countdown(24, 0, 8):
     w.data.add char((checksum shr shift) and 255)
   result = move(w.data)
+
+func needsWidePositions(size: int): bool {.inline.} =
+  # One-based positions count from the start of the entire input.
+  size > high(int32)
+
+proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): string =
+  ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
+  ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
+  ## more of the 32 KiB history for matches. More search usually, not always,
+  ## gives smaller output. Each block costs at most as much as storing it,
+  ## with up to 65535 input bytes per block.
+  if needsWidePositions(src.len):
+    result = encode[int](src, level)
+  else:
+    result = encode[int32](src, level)

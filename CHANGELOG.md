@@ -2,6 +2,7 @@
 
 ## 0.2.0 (2026-12-23)
 
+- Compressing small inputs uses less memory and time.
 - Adds `deflate(src, level)` to write zlib streams with compression levels 0 to 9.
 - Adds `inflate` and `inflateRaw` to decode streams of unknown size up to a byte limit.
 
