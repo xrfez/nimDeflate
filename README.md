@@ -3,6 +3,8 @@
 nimDeflate reads zlib (RFC 1950) and raw Deflate (RFC 1951) streams and writes zlib
 streams in pure Nim with no external dependencies.
 
+- Reading is for untrusted input. It never writes past the destination and never
+  raises. Every failure is a status.
 - Writes zlib streams with compression levels 0 to 9 (default 6). Level 0 stores
   the input verbatim inside the zlib stream.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
@@ -16,9 +18,9 @@ streams in pure Nim with no external dependencies.
 
 ## Not yet
 
-Still missing for writing: raw Deflate, gzip, streaming, and preset dictionaries.
-Reading also requires the decoded size up front and has no gzip, streaming, or
-preset dictionary support.
+Writing is missing raw Deflate, gzip, streaming, and preset dictionaries.
+Reading is missing gzip, streaming, and preset dictionaries. The decoded size
+must be known up front.
 
 ## Install
 
@@ -46,6 +48,9 @@ else:
 
 Use `inflateRawInto` for input without the zlib wrapper.
 
+See the
+[architecture and decoding contract](docs/architecture.md) for status and buffer details.
+
 ## Compress and read back
 
 ```nim
@@ -61,9 +66,8 @@ else:
   echo describe(decoded.status)
 ```
 
-See the
-[architecture and decoding contract](docs/architecture.md) for status and buffer details.
+## Running the tests
 
-## Build
+Needs a checkout of the repository.
 
     nim test

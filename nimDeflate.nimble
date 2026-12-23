@@ -2,7 +2,7 @@
 
 version       = "0.1.0"
 author        = "xrfez"
-description   = "A zlib and raw Deflate reader in plain Nim, for input that cannot be trusted"
+description   = "Reads zlib and raw Deflate and writes zlib in plain Nim, safe on input that cannot be trusted"
 license       = "MIT"
 srcDir        = "src"
 

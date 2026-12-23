@@ -5,6 +5,7 @@
 ## level difference. Removing block cost checks exceeded the stored size.
 ## Disabling the Huffman width limit or the single-code fallback caused
 ## index defects. Raising the header width limit produced a bad table.
+## Setting Flags[6] to 218 instead of 156 failed the level-byte check.
 
 import std/[assertions, random, sets]
 import nimDeflate
@@ -105,6 +106,8 @@ proc skewed(): seq[byte] =
 
 proc check(data: seq[byte], level: int): string =
   result = deflate(data, level)
+  doAssert result[1].ord == [1, 1, 94, 94, 94, 94, 156, 218, 218, 218][level],
+    "level " & $level & " flag byte " & $result[1].ord
   var dst = newSeq[byte](data.len)
   let decoded = inflateInto(result.toOpenArrayByte(0, result.high), dst)
   doAssert decoded.status == isOk, $decoded.status & " at size " & $data.len

@@ -9,5 +9,5 @@ Adds `deflate(src, level)` to write zlib streams with compression levels 0 to 9.
 First release. Reads zlib and raw Deflate streams into fixed-size caller buffers
 with typed statuses and byte counts.
 
-Not yet: no compression, no gzip, the decoded size must be known beforehand (no
-output that grows), no streaming, and preset dictionaries are refused.
+Not yet: compression, gzip, growing output (the decoded size must be known
+beforehand), streaming, and preset dictionaries.
