@@ -1,5 +1,10 @@
 ## Checks raw and wrapped streams against Python's zlib in one batch.
 ## Corrupting the 9-bit window header failed the growing decoder check.
+## Zeroing the level-6 flag failed the empty wrapped return check. Ignoring
+## zlib EOF accepted a cut stream. Ignoring unused data accepted a trailing byte.
+## Reading zero bytes into an empty sequence raised IndexDefect. Without the
+## Python lookup check the local skip failed, and without the CI check it
+## skipped on CI too.
 
 import std/[assertions, os, random, tempfiles]
 from std/strutils import repeat
@@ -37,12 +42,16 @@ proc writeBlob(f: File, data: openArray[byte]) =
     f.write char((data.len shr shift) and 255)
   doAssert f.writeBytes(data, 0, data.len) == data.len
 
-proc readBlob(f: File): seq[byte] =
-  var size = 0
+proc readCount(f: File): int =
+  result = 0
   for shift in countup(0, 24, 8):
-    size = size or (f.readChar.ord shl shift)
+    result = result or (f.readChar.ord shl shift)
+
+proc readBlob(f: File): seq[byte] =
+  let size = f.readCount()
   result = newSeq[byte](size)
-  doAssert f.readBytes(result, 0, size) == size
+  if size > 0:
+    doAssert f.readBytes(result, 0, size) == size
 
 proc checkReaders(f: File, input: Sample) =
   for level in 0 .. 9:
@@ -71,6 +80,69 @@ proc checkReaders(f: File, input: Sample) =
           doAssert fixed.used == stream.len and fixed.written == size and
             dst == input.data, label
 
+func mutate(input: Sample): bool =
+  input.name in ["tiny", "text", "zeros", "runs", "period 3"]
+
+proc writeStreams(f: File, input: Sample) =
+  f.write char(input.mutate)
+  f.writeBlob(input.data)
+  for level in 0 .. 9:
+    for raw in [false, true]:
+      var bytes = @[42'u8]
+      var text = "*"
+      if raw:
+        f.writeBlob(deflateRaw(input.data, level))
+        bytes.addDeflateRaw(input.data, level)
+        text.addDeflateRaw(input.data, level)
+      else:
+        f.writeBlob(deflate(input.data, level))
+        bytes.addDeflate(input.data, level)
+        text.addDeflate(input.data, level)
+      doAssert bytes[0] == 42 and text[0] == '*'
+      f.writeBlob(bytes.toOpenArray(1, bytes.high))
+      f.writeBlob(text.toOpenArrayByte(1, text.high))
+
+proc checkDamage(f: File, raw: bool, label: string) =
+  for writer in ["Nim", "zlib"]:
+    for i in 0 ..< 10:
+      let stream = f.readBlob()
+      let used = f.readCount()
+      let data = f.readBlob()
+      # A changed match can expand beyond the original input size.
+      let limit = max(data.len, 1024 * 1024)
+      let decoded =
+        if raw:
+          inflateRaw(stream, limit)
+        else:
+          inflate(stream, limit)
+      let context = label & " " & writer & " mutation " & $i
+      doAssert decoded.ok == (used != 0),
+        context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
+      var dst = newSeq[byte](data.len)
+      let fixed =
+        if raw:
+          inflateRawInto(stream, dst)
+        else:
+          inflateInto(stream, dst)
+      doAssert fixed.ok == (used != 0),
+        context & " fixed " & $fixed.status & " input " & $stream
+      if decoded.ok:
+        doAssert decoded.used == used and decoded.data == data,
+          context & " input " & $stream
+        doAssert fixed.used == used and fixed.written == data.len and dst == data,
+          context
+
+proc checkWriters(f: File, input: Sample) =
+  for level in 0 .. 9:
+    for raw in [false, true]:
+      let label = input.name & " level " & $level & " raw=" & $raw
+      for path in ["return", "append bytes", "append string"]:
+        let used = f.readCount()
+        let data = f.readBlob()
+        doAssert used > 0 and data == input.data, label & " " & path
+      if input.mutate:
+        f.checkDamage(raw, label)
+
 proc run(python: string) =
   let dir = createTempDir("tzlib-", "")
   defer:
@@ -83,7 +155,7 @@ proc run(python: string) =
     defer:
       f.close()
     for input in inputs:
-      f.writeBlob(input.data)
+      f.writeStreams(input)
 
   let script = currentSourcePath.parentDir / "utils" / "zlibcheck.py"
   doAssert execShellCmd(quoteShellCommand([python, "-I", script, requests, answers])) ==
@@ -93,6 +165,7 @@ proc run(python: string) =
     f.close()
   for input in inputs:
     f.checkReaders(input)
+    f.checkWriters(input)
   doAssert f.endOfFile
 
 block zlib:
