@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-23)
 
 - Adds `deflate(src, level)` to write zlib streams with compression levels 0 to 9.
 - Adds `inflate` and `inflateRaw` to decode streams of unknown size up to a byte limit.
