@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Reading
+
+- `inflate` and `inflateRaw` accept an optional `sizeHint` to reserve output space
+  without changing the decode limit.
+
 ## 0.3.0 (2026-12-23)
 
 ### Writing
