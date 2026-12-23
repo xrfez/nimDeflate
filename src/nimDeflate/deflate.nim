@@ -1,0 +1,227 @@
+## Encodes byte arrays as zlib streams.
+##
+## Input is cut into blocks. Each becomes tokens: a literal byte, or a match
+## (copy `length` bytes from `distance` back). A token with `distance` 0 is a
+## literal; a match has `symbol` 257 or above. Symbols 0..255 are bytes, 256
+## ends the block, 257.. are length classes; distances have their own code.
+## Extra bits pick the exact value in a class. A block is written in the
+## cheapest of three forms: stored, fixed codes, or codes fitted to it, whose
+## widths go first, run-length packed and Huffman-coded themselves
+## (`DynamicHeader`).
+
+from std/bitops import fastLog2
+from ./inflate import adler32
+import ./huffman
+
+const
+  Window = 32768
+  BlockSize = 65535
+  MaxMatch = 258
+  # Maximum number of candidates to examine in the hash chain at each level.
+  SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
+  # Try the next byte only when the current match is shorter than this limit.
+  LazyLimit = [0, 0, 0, 0, 4, 8, 16, 32, 128, 258]
+  # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
+  Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
+
+  LenBase = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
+    115, 131, 163, 195, 227, 258,
+  ]
+  LenExtra = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5,
+    0,
+  ]
+  DistBase = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025,
+    1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+  ]
+  DistExtra = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11,
+    12, 12, 13, 13,
+  ]
+
+type
+  History = object
+    # Each bucket points to the newest position with that three-byte hash.
+    # A ring of back links keeps the chains across blocks. Positions are
+    # one-based so zero ends a chain. `indexed` is the next byte to insert.
+    heads, previous: seq[int]
+    indexed: int
+
+  Match = object
+    # Length 1 asks the caller to emit a literal. For a match, distance
+    # counts bytes back from the position being encoded.
+    length, distance: int
+
+  Token = object
+    symbol, distance: uint16
+    lengthExtra, distSymbol: uint8
+
+  Tokens = object
+    items: seq[Token]
+    symbolCounts: array[286, int] ## bytes, the end mark (256) and length classes
+    distances: array[30, int]
+    extraBits: int
+
+func lengthSymbols(): array[MaxMatch + 1, int] =
+  result = default(typeof(result))
+  for i, base in LenBase:
+    for n in base .. min(MaxMatch, base + (1 shl LenExtra[i]) - 1):
+      result[n] = i
+
+const LengthSymbol = lengthSymbols()
+
+func distanceSymbol(d: int): int {.inline.} =
+  # Two symbols per extra bit count, selected by the next most significant bit.
+  let extra = fastLog2((d - 1) or 2) - 1
+  result = 2 * extra + ((d - 1) shr extra)
+
+func bucket(src: openArray[byte], pos: int): int {.inline.} =
+  let key =
+    (src[pos].uint32 shl 16) or (src[pos + 1].uint32 shl 8) or src[pos + 2].uint32
+  result = int((key * 0x9E3779B1'u32) shr 17)
+
+proc longest(h: var History, src: openArray[byte], pos, stop, depth: int): Match =
+  result = Match(length: 1)
+  let limit = min(MaxMatch, stop - pos)
+  if limit >= 3:
+    # Index skipped bytes only when the next search needs them. This also
+    # inserts triples that straddle a block boundary.
+    while h.indexed < pos:
+      let key = bucket(src, h.indexed)
+      h.previous[h.indexed mod Window] = h.heads[key]
+      inc h.indexed
+      h.heads[key] = h.indexed
+
+    var candidate = h.heads[bucket(src, pos)] - 1
+    let oldest = max(0, pos - Window)
+    var best = 2 # Shorter matches have no length symbol.
+    for attempt in 0 ..< depth:
+      if candidate < oldest:
+        break
+      # A longer match must agree at the first byte beyond the best so far.
+      if src[candidate + best] == src[pos + best]:
+        var n = 0
+        while n < limit and src[candidate + n] == src[pos + n]:
+          inc n
+        if n > best:
+          best = n
+          result = Match(length: n, distance: pos - candidate)
+          if n == limit:
+            break
+      candidate = h.previous[candidate mod Window] - 1
+
+proc addLiteral(tokens: var Tokens, value: byte) {.inline.} =
+  tokens.items.add Token(symbol: value)
+  inc tokens.symbolCounts[value]
+
+proc addMatch(tokens: var Tokens, m: Match) =
+  let length = LengthSymbol[m.length]
+  let distance = distanceSymbol(m.distance)
+  inc tokens.symbolCounts[257 + length]
+  inc tokens.distances[distance]
+  tokens.extraBits += LenExtra[length] + DistExtra[distance]
+  tokens.items.add Token(
+    symbol: uint16(257 + length),
+    distance: uint16(m.distance),
+    lengthExtra: uint8(m.length - LenBase[length]),
+    distSymbol: uint8(distance),
+  )
+
+proc tokenize(h: var History, src: openArray[byte], start, stop, level: int): Tokens =
+  result = Tokens(items: newSeqOfCap[Token](stop - start))
+  result.symbolCounts[256] = 1 # end of block
+  var pos = start
+  while pos < stop:
+    var best = h.longest(src, pos, stop, SearchDepth[level])
+    # Emit one literal when waiting buys a longer match at the next byte.
+    while best.length > 1 and best.length < LazyLimit[level]:
+      let next = h.longest(src, pos + 1, stop, SearchDepth[level])
+      if next.length <= best.length:
+        break
+      result.addLiteral(src[pos])
+      inc pos
+      best = next
+    if best.length == 1:
+      result.addLiteral(src[pos])
+    else:
+      result.addMatch(best)
+    pos += best.length
+
+func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
+  ## Bit cost of these tokens under `lit` and `dist`, extra bits included.
+  result = tokens.extraBits
+  for i, n in tokens.symbolCounts:
+    result += n * lit[i].width
+  for i, n in tokens.distances:
+    result += n * dist[i].width
+
+proc writeTokens(w: var BitWriter, tokens: Tokens, lit, dist: openArray[Code]) =
+  for t in tokens.items:
+    w.put(lit[t.symbol])
+    if t.distance != 0:
+      w.put(t.lengthExtra.int, LenExtra[t.symbol.int - 257])
+      w.put(dist[t.distSymbol])
+      w.put(t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
+  w.put(lit[256])
+
+proc store(w: var BitWriter, src: openArray[byte], start, stop: int) =
+  w.put(0, 2)
+  w.align()
+  let length = stop - start
+  w.put(length, 16)
+  w.put(length xor 65535, 16)
+  for i in start ..< stop:
+    w.data.add char(src[i])
+
+proc compress(
+    w: var BitWriter, src: openArray[byte], start, stop: int, tokens: Tokens
+) =
+  let lit = buildCodes(tokens.symbolCounts, 15)
+  let dist = buildCodes(tokens.distances, 15)
+  let header = dynamicHeader(lit, dist)
+  # The final flag is already written. All three alternatives spend two
+  # more bits on the block type. Only stored blocks must then align.
+  let stored = ((-w.count - 2) and 7) + 32 + 8 * (stop - start)
+  let fixed = tokens.cost(FixedLit, FixedDist)
+  let dynamic = header.cost + tokens.cost(lit, dist)
+  if stored <= min(fixed, dynamic):
+    w.store(src, start, stop)
+  elif fixed <= dynamic:
+    w.put(1, 2)
+    w.writeTokens(tokens, FixedLit, FixedDist)
+  else:
+    w.put(2, 2)
+    w.writeHeader(header)
+    w.writeTokens(tokens, lit, dist)
+
+proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): string =
+  ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
+  ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
+  ## more of the 32 KiB history for matches. More search usually, not always,
+  ## gives smaller output. Each block costs at most as much as storing it,
+  ## with up to 65535 input bytes per block.
+  var w = BitWriter(data: newStringOfCap(min(src.len, BlockSize) + 11))
+  w.data.add char(0x78)
+  w.data.add char(Flags[level])
+  var history = History()
+  if level != 0:
+    history = History(heads: newSeq[int](Window), previous: newSeq[int](Window))
+  var start = 0
+  while true:
+    let stop = start + min(BlockSize, src.len - start)
+    w.put(ord(stop == src.len), 1)
+    if level == 0:
+      w.store(src, start, stop)
+    else:
+      let tokens = history.tokenize(src, start, stop, level)
+      w.compress(src, start, stop, tokens)
+    if stop == src.len:
+      break
+    start = stop
+  w.align()
+  let checksum = adler32(src)
+  for shift in countdown(24, 0, 8):
+    w.data.add char((checksum shr shift) and 255)
+  result = move(w.data)

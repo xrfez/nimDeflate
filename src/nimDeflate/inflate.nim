@@ -108,7 +108,7 @@ func ok*(r: InflateResult): bool {.inline.} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
 
-func adler32(data: openArray[byte]): uint32 =
+func adler32*(data: openArray[byte]): uint32 =
   ## The Adler-32 checksum of `data` (RFC 1950).
   var a = 1'u32
   var b = 0'u32

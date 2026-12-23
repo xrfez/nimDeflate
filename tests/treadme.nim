@@ -1,28 +1,34 @@
-## Compiles the README example and checks its decoded byte.
+## Compiles the README examples and checks their decoded bytes.
 ##
-## Seen to fail: with the README example's Adler-32 changed, its assertion failed.
+## Changing the Adler-32 checksum in either example failed its decoded-byte check.
 
 import std/[assertions, macros, strutils]
 
-macro readmeExample(): untyped =
-  ## The example's imports stay at the top level; the rest of it, and the check of
-  ## its result, become the body of `main`.
+macro readmeExamples(checks: varargs[untyped]): untyped =
+  ## Keep imports at the top level and run each example in its own scope.
   let readme = staticRead("../README.md")
   let fence = "```nim\n"
-  let start = readme.find(fence) + fence.len
-  let stop = readme.find("```", start)
   result = newStmtList()
   let body = newStmtList()
-  for node in parseStmt(readme.substr(start, stop - 1)):
-    if node.kind == nnkImportStmt:
-      result.add node
-    else:
-      body.add node
-  body.add quote do:
-    doAssert decoded.ok() and dst == [byte('a')]
+  var after = 0
+  for check in checks:
+    let start = readme.find(fence, after) + fence.len
+    let stop = readme.find("```", start)
+    let example = newStmtList()
+    for node in parseStmt(readme.substr(start, stop - 1)):
+      if node.kind == nnkImportStmt:
+        result.add node
+      else:
+        example.add node
+    example.add check
+    body.add newBlockStmt(example)
+    after = stop + 3
   result.add newProc(postfix(ident"main", "*"), body = body)
 
-readmeExample()
+readmeExamples(
+  doAssert(decoded.ok() and dst == [byte('a')]),
+  doAssert(decoded.ok() and dst == [byte('h'), byte('i')]),
+)
 
 when isMainModule:
   main()

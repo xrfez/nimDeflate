@@ -1,8 +1,10 @@
 # nimDeflate
 
-nimDeflate reads zlib (RFC 1950) and raw Deflate (RFC 1951) streams in pure Nim with no
-external dependencies. It currently provides decompression only.
+nimDeflate reads zlib (RFC 1950) and raw Deflate (RFC 1951) streams and writes zlib
+streams in pure Nim with no external dependencies.
 
+- Writes zlib streams with compression levels 0 to 9 (default 6). Level 0 stores
+  the input verbatim inside the zlib stream.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
 - The length of the caller-provided destination sets both the expected decoded size and
   the output limit in bytes. Pass an empty buffer for a stream that decodes to zero bytes.
@@ -14,9 +16,9 @@ external dependencies. It currently provides decompression only.
 
 ## Not yet
 
-No compression. No gzip. The decoded size must be known beforehand (no output that
-grows). No streaming: the whole input and the whole output are in memory. Preset
-dictionaries are refused.
+Still missing for writing: raw Deflate, gzip, streaming, and preset dictionaries.
+Reading also requires the decoded size up front and has no gzip, streaming, or
+preset dictionary support.
 
 ## Install
 
@@ -42,7 +44,24 @@ else:
   echo describe(decoded.status)
 ```
 
-Use `inflateRawInto` for input without the zlib wrapper. See the
+Use `inflateRawInto` for input without the zlib wrapper.
+
+## Compress and read back
+
+```nim
+import nimDeflate
+
+let data = [byte('h'), byte('i')]
+let compressed = deflate(data)
+var dst: array[data.len, byte]
+let decoded = inflateInto(compressed.toOpenArrayByte(0, compressed.high), dst)
+if decoded.ok():
+  echo char(dst[0]), char(dst[1]) # hi
+else:
+  echo describe(decoded.status)
+```
+
+See the
 [architecture and decoding contract](docs/architecture.md) for status and buffer details.
 
 ## Build

@@ -1,0 +1,192 @@
+## Removing the `deflate` export made the test fail to compile. Exposing
+## Adler-32 or Huffman helpers failed the public-surface assertions.
+## Removing match bounds caused index defects. Dropping either lazy-match
+## check missed the longer match, and using one search depth erased the
+## level difference. Removing block cost checks exceeded the stored size.
+## Disabling the Huffman width limit or the single-code fallback caused
+## index defects. Raising the header width limit produced a bad table.
+
+import std/[assertions, random, sets]
+import nimDeflate
+
+proc noise(n: int): seq[byte] =
+  var state = 12345'u32
+  result = newSeq[byte](n)
+  for b in result.mitems:
+    state = state * 1664525'u32 + 1013904223'u32
+    b = byte(state shr 24)
+
+proc pages(n: int): seq[byte] =
+  result = newSeqOfCap[byte](n)
+  var row = 0
+  while result.len < n:
+    let line =
+      "BT /F1 10 Tf 36 " & $(750 - row mod 60 * 12) & " Td (Row " & $row & "  " &
+      $(row * 37) & ".00) Tj ET\n"
+    for c in line:
+      result.add c.byte
+    inc row
+  result.setLen(n)
+
+const HeaderCounts = [
+  0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 9, 1, 1, 9, 1, 9, 1, 1, 5, 9, 1,
+  9, 17, 1, 1, 0, 1, 17, 1, 1, 9, 9, 1, 9, 9, 1, 9, 1, 1, 1, 9, 0, 1, 9, 1, 9, 9, 1, 9,
+  9, 1, 9, 9, 6, 9, 9, 1, 9, 0, 0, 9, 5, 0, 9, 9, 1, 9, 9, 1, 1, 9, 1, 9, 9, 1, 9, 9, 1,
+  9, 0, 1, 9, 1, 0, 9, 9, 1, 1, 9, 1, 1, 9, 1, 9, 9, 1, 9, 9, 1, 9, 9, 1, 1, 9, 1, 5, 1,
+  1, 9, 9, 1, 9, 9, 1, 1, 1, 1, 9, 9, 1, 1, 9, 1, 0, 9, 1, 9, 9, 1, 5, 9, 1, 9, 9, 1, 0,
+  9, 1, 1, 9, 1, 9, 9, 1, 1, 9, 1, 17, 1, 1, 1, 9, 1, 0, 9, 1, 9, 9, 1, 1, 1, 1, 5, 1,
+  1, 9, 9, 0, 9, 9, 9, 9, 9, 1, 17, 0, 1, 1, 1, 1, 1, 9, 1, 9, 9, 1, 9, 9, 1, 9, 9, 1,
+  9, 9, 1, 1, 1, 1, 0, 1, 0, 9, 9, 1, 9, 0, 9, 9, 1, 0, 5, 5, 1, 9, 9, 1, 9, 9, 1, 9, 9,
+  1, 9, 9, 1, 1, 9, 1, 1, 1, 1, 9, 9, 1, 9, 1, 1, 9, 1, 1, 1, 9, 4, 9, 1, 1, 9, 9,
+]
+
+proc headerPast7(): seq[byte] =
+  # These counts make the code-length alphabet's own tree deeper than 7 bits.
+  # Unique triples keep the block literal, so the counts reach that alphabet.
+  var bag: seq[byte] = @[]
+  for symbol, count in HeaderCounts:
+    for n in 0 ..< count:
+      bag.add byte(symbol)
+  var rng = initRand(11)
+  rng.shuffle(bag)
+  var separated = false
+  var spins = 0
+  while not separated and spins < 10000:
+    var seen = initHashSet[int]()
+    var clash = -1
+    for i in 0 .. bag.len - 3:
+      let key = (int(bag[i]) shl 16) or (int(bag[i + 1]) shl 8) or int(bag[i + 2])
+      if key in seen:
+        clash = i
+        break
+      seen.incl key
+    if clash < 0:
+      separated = true
+    else:
+      let j = rng.rand(bag.high)
+      let saved = bag[clash]
+      bag[clash] = bag[j]
+      bag[j] = saved
+      inc spins
+  doAssert separated, "could not keep every triple unique"
+  result = bag
+
+proc buriedMatch(): seq[byte] =
+  # 140 copies of each triple sit in front of the earlier run. Level 6 stops
+  # after 128 candidates, so only level 9 reaches the copy.
+  const
+    span = 24
+    decoys = 140
+  for i in 0 ..< span:
+    result.add byte(i)
+  for t in 0 ..< span - 2:
+    for k in 0 ..< decoys:
+      result.add byte(t)
+      result.add byte(t + 1)
+      result.add byte(t + 2)
+      result.add 255
+  for i in 0 ..< span:
+    result.add byte(i)
+
+proc skewed(): seq[byte] =
+  # Every triple is unique, including those straddling a pair of separators.
+  # The 18 Fibonacci counts plus the separators and end code give depth 17.
+  result = @[]
+  var a = 1
+  var b = 2
+  var i = 0
+  for symbol in 0 ..< 18:
+    for j in 0 ..< a:
+      result.add byte(symbol)
+      result.add byte(18 + i div 105)
+      result.add byte(18 + i mod 105)
+      inc i
+    (a, b) = (b, a + b)
+
+proc check(data: seq[byte], level: int): string =
+  result = deflate(data, level)
+  var dst = newSeq[byte](data.len)
+  let decoded = inflateInto(result.toOpenArrayByte(0, result.high), dst)
+  doAssert decoded.status == isOk, $decoded.status & " at size " & $data.len
+  doAssert decoded.used == result.len and decoded.written == data.len and dst == data
+  doAssert deflate(data, level) == result, "encoding changed on second run"
+  let stored = data.len + 6 + 5 * max(1, (data.len + 65534) div 65535)
+  doAssert result.len <= stored, "exceeded stored size"
+  if level == 0:
+    doAssert result.len == stored and (result[2].ord and 6) == 0,
+      "level zero must store"
+
+static:
+  doAssert compiles(deflate([1'u8, 2, 3]))
+  doAssert not compiles(adler32([1'u8]))
+  doAssert not declared(BitWriter)
+
+proc main*() =
+  block publicRoundTrip:
+    for n in [0, 1, 65535, 65536, 200000]:
+      let data = pages(n)
+      for level in 0 .. 9:
+        let z = deflate(data, level)
+        var dst = newSeq[byte](data.len)
+        let decoded = inflateInto(z.toOpenArrayByte(0, z.high), dst)
+        doAssert decoded.ok(), $decoded.status & " at size " & $n & ", level " & $level
+        doAssert decoded.used == z.len and decoded.written == n and dst == data
+
+  block lengthLimit:
+    let data = skewed()
+    let z = check(data, 6)
+    doAssert (z[2].ord and 6) == 4, "expected dynamic codes"
+    doAssert deflate(data) == z
+
+  block lazy:
+    # The last "abc" can match three bytes immediately, or wait one byte
+    # and match all of "bcdefghijklmnop".
+    var data: seq[byte] = @[]
+    for c in "abc!bcdefghijklmnop?abcdefghijklmnop":
+      data.add c.byte
+    doAssert check(data, 6).len < check(data, 1).len, "missed lazy match"
+
+  block boundaries:
+    for n in [
+      0, 1, 2, 3, 4, 7, 16, 127, 256, 257, 258, 259, 260, 261, 32767, 32768, 32769,
+      65533, 65534, 65535, 65536, 65537, 131071,
+    ]:
+      let random = noise(n)
+      let text = pages(n)
+      let run = newSeq[byte](n)
+      for level in 0 .. 9:
+        let raw = check(random, level)
+        let page = check(text, level)
+        let zeros = check(run, level)
+        if level > 0:
+          if n <= 1:
+            doAssert (raw[2].ord and 6) == 2, "expected fixed codes"
+          if n >= 32767:
+            doAssert (raw[2].ord and 6) == 0, "expected stored noise"
+            doAssert page.len < n div 4, "page did not compress"
+            doAssert zeros.len < n div 100, "run did not compress"
+
+  block headerLimit:
+    let data = headerPast7()
+    for level in 1 .. 9:
+      let z = check(data, level)
+      doAssert (z[2].ord and 6) == 4, "expected dynamic codes at level " & $level
+
+  block searchDepth:
+    let data = buriedMatch()
+    let shallow = check(data, 1)
+    let deep = check(data, 9)
+    doAssert shallow.len - deep.len >= 8,
+      "level 9 (" & $deep.len & ") was not smaller than level 1 (" & $shallow.len & ")"
+
+  block history:
+    let prefix = noise(65535)
+    let suffix = prefix[^32768 .. ^1]
+    let repeated = prefix & suffix
+    doAssert check(repeated, 6).len < 67000, "lost full-window match"
+    let expired = prefix & @[0'u8] & suffix
+    discard check(expired, 6)
+    discard check(pages(65535) & noise(65535) & pages(4096), 6)
+
+when isMainModule:
+  main()
