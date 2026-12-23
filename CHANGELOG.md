@@ -4,6 +4,9 @@
 
 ### Writing
 
+- `deflate` now returns `seq[byte]`. Update callers that expect a `string`.
+- `deflateRaw` returns a raw Deflate stream. `addDeflate` and `addDeflateRaw`
+  append zlib and raw Deflate streams directly to a string or byte sequence.
 - Compressing small inputs uses less memory and time.
 
 ## 0.2.0 (2026-12-23)

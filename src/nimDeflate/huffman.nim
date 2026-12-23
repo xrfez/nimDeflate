@@ -5,8 +5,7 @@ import std/heapqueue
 
 type
   BitWriter* = object
-    ## Low-bit-first sink. Emitted bytes are in `data`; `count` bits are still buffered.
-    data*: string
+    ## Low-bit-first writer. `count` bits are buffered for the next output byte.
     pending: int
     count*: int
 
@@ -27,22 +26,31 @@ type
 # RFC 1951 section 3.2.7 order: the code-length alphabet is stored in this sequence.
 const ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
-proc put*(w: var BitWriter, value, width: int) {.inline.} =
-  ## Appends the low `width` bits of `value`.
+proc addByte*(dst: var (string | seq[byte]), value: byte) {.inline.} =
+  ## Appends one byte to the output.
+  when dst is string:
+    dst.add char(value)
+  else:
+    dst.add value
+
+proc put*(
+    w: var BitWriter, dst: var (string | seq[byte]), value, width: int
+) {.inline.} =
+  ## Appends the low `width` bits of `value`, flushing complete bytes to `dst`.
   w.pending = w.pending or (value shl w.count)
   w.count += width
   while w.count >= 8:
-    w.data.add char(w.pending and 255)
+    dst.addByte byte(w.pending and 255)
     w.pending = w.pending shr 8
     w.count -= 8
 
-proc put*(w: var BitWriter, code: Code) {.inline.} =
-  ## Appends one Huffman code.
-  w.put(code.bits, code.width)
+proc put*(w: var BitWriter, dst: var (string | seq[byte]), code: Code) {.inline.} =
+  ## Appends one Huffman code, flushing complete bytes to `dst`.
+  w.put(dst, code.bits, code.width)
 
-proc align*(w: var BitWriter) {.inline.} =
-  ## Pads with zero bits out to a byte boundary.
-  w.put(0, (-w.count) and 7)
+proc align*(w: var BitWriter, dst: var (string | seq[byte])) {.inline.} =
+  ## Pads with zero bits and flushes the last byte to `dst`.
+  w.put(dst, 0, (-w.count) and 7)
 
 func canonical(widths: openArray[int]): seq[Code] =
   # Assign codes in symbol order within each width, then reverse them for
@@ -185,13 +193,15 @@ proc dynamicHeader*(lit, dist: openArray[Code]): DynamicHeader =
   for run in result.runs:
     result.cost += result.codes[run.symbol].width + run.width
 
-proc writeHeader*(w: var BitWriter, header: DynamicHeader) =
+proc writeHeader*(
+    w: var BitWriter, dst: var (string | seq[byte]), header: DynamicHeader
+) =
   ## Writes `header`: HLIT, HDIST, HCLEN, the code-length widths, then the runs.
-  w.put(header.literals - 257, 5)
-  w.put(header.distances - 1, 5)
-  w.put(header.count - 4, 4)
+  w.put(dst, header.literals - 257, 5)
+  w.put(dst, header.distances - 1, 5)
+  w.put(dst, header.count - 4, 4)
   for i in 0 ..< header.count:
-    w.put(header.codes[ClOrder[i]].width, 3)
+    w.put(dst, header.codes[ClOrder[i]].width, 3)
   for run in header.runs:
-    w.put(header.codes[run.symbol])
-    w.put(run.extra, run.width)
+    w.put(dst, header.codes[run.symbol])
+    w.put(dst, run.extra, run.width)

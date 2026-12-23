@@ -1,12 +1,12 @@
 # nimDeflate
 
-nimDeflate reads zlib (RFC 1950) and raw Deflate (RFC 1951) streams and writes zlib
-streams in pure Nim with no external dependencies.
+nimDeflate reads and writes zlib (RFC 1950) and raw Deflate (RFC 1951) streams in
+pure Nim with no external dependencies.
 
 - Reading is for untrusted input. It never writes past the destination and never
   raises. Every failure is a status.
-- Writes zlib streams with compression levels 0 to 9 (default 6). Level 0 stores
-  the input verbatim inside the zlib stream.
+- Writes zlib and raw Deflate streams with compression levels 0 to 9 (default 6).
+  Level 0 stores the input verbatim inside the stream.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
 - For a known decoded size, `inflateInto` and `inflateRawInto` fill a buffer of that
   exact size without heap allocation. Pass an empty buffer for a stream that decodes to
@@ -21,7 +21,7 @@ streams in pure Nim with no external dependencies.
 
 ## Not yet
 
-Writing is missing raw Deflate, gzip, streaming, and preset dictionaries.
+Writing is missing gzip, streaming, and preset dictionaries.
 Reading is missing gzip, streaming, and preset dictionaries.
 
 ## Install
@@ -34,21 +34,32 @@ In a project's nimble file:
 
     requires "https://github.com/xrfez/nimDeflate >= 0.2.0"
 
-## Example
+## Compress and read back
+
+```nim
+import nimDeflate
+
+let data = [byte('h'), byte('i')]
+let packed = deflate(data)
+let decoded = inflate(packed, limit = 100)
+if decoded.status == isOk:
+  echo char(decoded.data[0]), char(decoded.data[1]) # hi
+else:
+  echo describe(decoded.status)
+```
+
+Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
+Use `deflateRaw` or `addDeflateRaw` to write raw Deflate.
+
+## Read into a buffer
 
 ```nim
 import nimDeflate
 
 let src = [0x78'u8, 0x9C, 0x4B, 0x04, 0x00, 0x00, 0x62, 0x00, 0x62]
-let grown = inflate(src, limit = 64)
-if grown.status == isOk:
-  echo grown.data.len # 1
-else:
-  echo describe(grown.status)
-
 var dst: array[1, byte]
 let decoded = inflateInto(src, dst)
-if decoded.ok():
+if decoded.status == isOk:
   echo char(dst[0]) # a
 else:
   echo describe(decoded.status)
@@ -58,21 +69,6 @@ Use `inflateRaw` or `inflateRawInto` for input without the zlib wrapper.
 
 See the
 [architecture and decoding contract](docs/architecture.md) for status and buffer details.
-
-## Compress and read back
-
-```nim
-import nimDeflate
-
-let data = [byte('h'), byte('i')]
-let compressed = deflate(data)
-var dst: array[data.len, byte]
-let decoded = inflateInto(compressed.toOpenArrayByte(0, compressed.high), dst)
-if decoded.ok():
-  echo char(dst[0]), char(dst[1]) # hi
-else:
-  echo describe(decoded.status)
-```
 
 ## Running the tests
 
