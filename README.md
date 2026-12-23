@@ -1,12 +1,12 @@
 # nimDeflate
 
-nimDeflate reads zlib (RFC 1950) and raw Deflate (RFC 1951) streams and writes zlib
-streams in pure Nim with no external dependencies.
+nimDeflate reads and writes zlib (RFC 1950) and raw Deflate (RFC 1951) streams in
+pure Nim with no external dependencies.
 
 - Reading is for untrusted input. It never writes past the destination and never
   raises. Every failure is a status.
-- Writes zlib streams with compression levels 0 to 9 (default 6). Level 0 stores
-  the input verbatim inside the zlib stream.
+- Writes zlib and raw Deflate streams with compression levels 0 to 9 (default 6).
+  Level 0 stores the input verbatim inside the stream.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
 - For a known decoded size, `inflateInto` and `inflateRawInto` fill a buffer of that
   exact size without heap allocation. Pass an empty buffer for a stream that decodes to
@@ -21,7 +21,7 @@ streams in pure Nim with no external dependencies.
 
 ## Not yet
 
-Writing is missing raw Deflate, gzip, streaming, and preset dictionaries.
+Writing is missing gzip, streaming, and preset dictionaries.
 Reading is missing gzip, streaming, and preset dictionaries.
 
 ## Install
@@ -75,6 +75,7 @@ else:
 ```
 
 Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
+Use `deflateRaw` or `addDeflateRaw` to write raw Deflate.
 
 ## Running the tests
 

@@ -50,8 +50,9 @@ The returned sequence retains capacity of at most about twice the decoded length
 it grows, the old and the new allocation can both exist for the time of the copy.
 The fast loop borrows the buffer only while its size stays fixed.
 
-`deflate` returns a byte sequence. `addDeflate` writes directly into a caller's
-string or byte sequence after its existing bytes. Both write a complete zlib stream.
+`deflate` and `deflateRaw` return byte sequences. `addDeflate` and `addDeflateRaw`
+write directly into a caller's string or byte sequence after its existing bytes.
+The zlib encoder adds a header and checksum around the raw Deflate blocks.
 The bit writer tracks pending bits independently of the destination length.
 
 Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across

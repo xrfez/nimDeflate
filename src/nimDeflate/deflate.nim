@@ -1,4 +1,4 @@
-## Encodes byte arrays as zlib streams.
+## Encodes byte arrays as zlib and raw Deflate streams.
 ##
 ## Input is cut into blocks. Each becomes tokens: a literal byte, or a match
 ## (copy `length` bytes from `distance` back). A token with `distance` 0 is a
@@ -219,12 +219,10 @@ proc compress(
     w.writeHeader(dst, header)
     w.writeTokens(dst, tokens, lit, dist)
 
-proc encode[T; D: string | seq[byte]](
+proc encodeBlocks[T; D: string | seq[byte]](
     dst: var D, src: openArray[byte], level: range[0 .. 9]
 ) =
   var w = BitWriter()
-  dst.addByte 0x78
-  dst.addByte byte(Flags[level])
   var history = History[T]()
   if level != 0:
     history = initHistory[T](src.len)
@@ -241,23 +239,33 @@ proc encode[T; D: string | seq[byte]](
       break
     start = stop
   w.align(dst)
-  let checksum = adler32(src)
-  for shift in countdown(24, 0, 8):
-    dst.addByte byte((checksum shr shift) and 255)
 
 func needsWidePositions(size: int): bool {.inline.} =
   # One-based positions count from the start of the entire input.
   size > high(int32)
+
+proc addDeflateRaw*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) =
+  ## Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to
+  ## a byte boundary. Uses the same levels as `deflate`.
+  ## The storage for `src` must be separate from `dst`.
+  if needsWidePositions(src.len):
+    encodeBlocks[int, typeof(dst)](dst, src, level)
+  else:
+    encodeBlocks[int32, typeof(dst)](dst, src, level)
 
 proc addDeflate*(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
 ) =
   ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
   ## The storage for `src` must be separate from `dst`.
-  if needsWidePositions(src.len):
-    encode[int, typeof(dst)](dst, src, level)
-  else:
-    encode[int32, typeof(dst)](dst, src, level)
+  dst.addByte 0x78
+  dst.addByte byte(Flags[level])
+  addDeflateRaw(dst, src, level)
+  let checksum = adler32(src)
+  for shift in countdown(24, 0, 8):
+    dst.addByte byte((checksum shr shift) and 255)
 
 proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
@@ -267,3 +275,9 @@ proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## with up to 65535 input bytes per block.
   result = newSeqOfCap[byte](min(src.len, BlockSize) + 11)
   addDeflate(result, src, level)
+
+proc deflateRaw*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+  ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
+  ## Uses the same levels as `deflate`.
+  result = newSeqOfCap[byte](min(src.len, BlockSize) + 5)
+  addDeflateRaw(result, src, level)

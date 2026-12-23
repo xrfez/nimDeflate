@@ -10,10 +10,11 @@
 ## window, and forcing 32-bit positions failed the 2 GiB boundary check.
 ## The old string return type failed to compile when checked as `seq[byte]`.
 ## Clearing the zlib destination before encoding failed "append must preserve byte prefix".
+## Adding a byte to the empty raw stream failed "raw stream differs from zlib payload".
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
-from nimDeflate/deflate {.all.} import initHistory, needsWidePositions, encode
+from nimDeflate/deflate {.all.} import initHistory, needsWidePositions, encodeBlocks
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -143,6 +144,15 @@ template checkAppends(append, packed, data, level: untyped) =
   append(prefixedText, data, level)
   doAssert prefixedText == "\x00\xFFA" & text, "append must preserve string prefix"
 
+proc checkRaw(data, wrapped: seq[byte], level: int) =
+  let raw: seq[byte] = deflateRaw(data, level)
+  doAssert raw == wrapped[2 ..< wrapped.len - 4], "raw stream differs from zlib payload"
+  let decoded = inflateRaw(raw, limit = data.len)
+  doAssert decoded.status == isOk,
+    $decoded.status & " for raw size " & $data.len & ", level " & $level
+  doAssert decoded.used == raw.len and decoded.data == data
+  checkAppends(addDeflateRaw, raw, data, level)
+
 static:
   doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
   doAssert not compiles(adler32([1'u8]))
@@ -168,8 +178,8 @@ proc main*() =
       doAssert needsWidePositions(high(int32).int + 1), "2 GiB needs wide positions"
       let data = pages(70000)
       var packed: seq[byte] = @[]
-      encode[int, seq[byte]](packed, data, 6)
-      doAssert packed == deflate(data, 6), "wide search changed output"
+      encodeBlocks[int, seq[byte]](packed, data, 6)
+      doAssert packed == deflateRaw(data, 6), "wide search changed output"
 
   block publicRoundTrip:
     for n in [0, 1, 65535, 65536, 200000]:
@@ -181,12 +191,14 @@ proc main*() =
           $decoded.status & " at size " & $n & ", level " & $level
         doAssert decoded.used == z.len and decoded.data == data
         checkAppends(addDeflate, z, data, level)
+        checkRaw(data, z, level)
 
   block mixedBlocks:
     let data = pages(65535) & noise(65535) & pages(4096)
     for level in 0 .. 9:
       let z = check(data, level)
       checkAppends(addDeflate, z, data, level)
+      checkRaw(data, z, level)
 
   block lengthLimit:
     let data = skewed()
