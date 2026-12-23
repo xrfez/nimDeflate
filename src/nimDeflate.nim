@@ -1,7 +1,8 @@
-## Reads zlib and raw Deflate streams and writes zlib streams.
+## Reads zlib and raw Deflate streams into fixed buffers or bounded, growing sequences.
+## Writes zlib streams.
 
 import nimDeflate/deflate as encoder
-import nimDeflate/inflate
+import nimDeflate/inflate as decoder
 
-export inflate except adler32
+export decoder except adler32
 export encoder.deflate

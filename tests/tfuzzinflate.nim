@@ -2,7 +2,8 @@
 ## and one-bit variants of each byte.
 ##
 ## Seen to fail: with the distance check `d > o` taken out of `inflateCodes`, the probe
-## failed with "inflate status differs from reference".
+## failed with "inflate status differs from reference". Omitting growth for
+## literals put the growing output outside bounds.
 
 import utils/[deflatewrite, inflateprobe]
 

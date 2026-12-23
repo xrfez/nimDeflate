@@ -14,8 +14,8 @@
 ## Layers and import rules
 
 The reader depends only on the Nim standard library. The raw decoder reads stored, fixed,
-and dynamic blocks into the supplied destination. The zlib entry point checks the wrapper
-header, delegates to the raw decoder, and validates Adler-32 and the end of the stream.
+and dynamic blocks. Both zlib entry points check the wrapper header, delegate to the raw
+decoder, and validate Adler-32 and the end of the stream.
 
 Huffman blocks have two loops. A fast one, without bounds checks, runs while at least 8
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and
@@ -32,9 +32,23 @@ stored blocks, then fixed codes.
 
 ## Threads and data ownership
 
-Each call runs synchronously and keeps its decoding state local. Callers provide the
-compressed bytes and a separate writable destination of the exact expected size. Both
-buffers remain caller-owned. The decoder checks available output space before writing.
+Each call runs synchronously and keeps its decoding state local. The caller owns
+the compressed bytes. The decoder specializes the block readers at compile time
+for two destinations.
+
+- `inflateInto` and `inflateRawInto` write to a separate caller-owned buffer of the
+  exact expected size. They allocate no heap memory.
+- `inflate` and `inflateRaw` return an `Inflated` object that owns its `data` sequence.
+  Set `limit` to the maximum number of decoded bytes you can accept. Negative
+  limits count as zero. An empty stream can succeed at zero. A large limit
+  leaves the sequence unallocated until there is output.
+
+Only the checked loop grows the sequence for literals and matches. Stored blocks
+reserve space only for bytes present in the input and within the limit. Growth
+normally doubles the space, or makes room for the current write if it needs more.
+The returned sequence retains capacity of at most about twice the decoded length. While
+it grows, the old and the new allocation can both exist for the time of the copy.
+The fast loop borrows the buffer only while its size stays fixed.
 
 The encoder returns a new string with the entire zlib stream. While compressing,
 it keeps two 32,768-entry position tables for its 32 KiB search window and buffers
@@ -43,12 +57,26 @@ between blocks.
 
 ## Decoding contract
 
-`InflateResult.status` identifies the outcome. `written` is the number of output bytes
-written, and `used` is the number of input bytes consumed. On a failure, only `isTooShort`
-and `isTrailing` report a completed decode. Other failures can leave partial or
-unverified bytes in the destination.
+Both forms report an `InflateStatus` in `status` and the input byte count in `used`.
+`InflateResult.written` counts bytes placed in a fixed buffer. `Inflated.data.len`
+counts the returned bytes, including partial output on failure.
 
-For raw Deflate, `used` marks the byte boundary after the final block, so callers can
-locate data that follows it. For zlib, `isTrailing` means the exact expected size was
-written and the checksum matched. A shorter zlib stream with a valid checksum returns
-`isTooShort` even when bytes follow it.
+- `isOk` means the stream is complete. A fixed buffer must also be exactly full.
+  Only a fixed buffer can give `isTooShort`.
+- `isTooLong` means the output would exceed the bound. A growing destination
+  returns the entire prefix up to the limit, even within an overlapping match
+  or a stored block. A fixed destination leaves the whole offending match or
+  stored block unwritten.
+- `isTruncated` means the input ended early. A growing destination keeps available
+  stored bytes. If they exactly reach the limit and the block is incomplete,
+  the result is still `isTruncated`. A fixed destination checks room for the
+  declared block first.
+- Malformed headers, blocks, codes, tables and distances have distinct statuses.
+  Bytes returned before an error can be incomplete or unverified.
+- For raw Deflate, `used` marks the byte boundary after the final block. Following
+  bytes are ignored. For zlib, a missing or incorrect Adler-32 returns
+  `isTruncated` or `isBadAdler` with all decoded bytes unverified and `used`
+  pointing to the start of the checksum.
+- `isTrailing` means bytes follow a complete zlib stream with a valid checksum.
+  `used` includes the checksum and excludes the extra bytes. A short fixed-buffer
+  result with a valid checksum stays `isTooShort` even when bytes follow it.

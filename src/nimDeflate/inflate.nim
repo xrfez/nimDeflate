@@ -1,11 +1,10 @@
 ## Decodes zlib (RFC 1950) and raw Deflate (RFC 1951) streams in plain Nim.
 ##
-## The caller says how many bytes the stream must decode to and passes a
-## buffer of exactly that size. The decoder never writes past it and never
-## allocates: a stream that claims more (a "bomb") is refused the moment its
-## output would pass the buffer, one that decodes to less is reported with
-## the bytes it did write. Nothing here raises: every failure is a status in
-## the result, whatever the input.
+## For a known size, `inflateInto` and `inflateRawInto` fill a caller-provided
+## buffer of exactly that size without allocating. For an unknown size, `inflate`
+## and `inflateRaw` grow a sequence as bytes are decoded, up to a caller-supplied
+## limit. Both forms stop when output would exceed the bound. Nothing here raises:
+## every failure is a status in the result, beside the bytes decoded before it.
 ##
 ## Refused as damaged: a bad zlib header or a preset dictionary, a block type
 ## of 3, a stored block whose length and its complement differ, Huffman code
@@ -26,8 +25,10 @@ import std/endians
 
 type
   InflateStatus* = enum
-    ## The outcome of decoding a stream into a fixed-size buffer.
-    isOk ## the stream decoded to exactly the buffer's size
+    ## The outcome of decoding one stream.
+    isOk
+      ## the stream is complete. A fixed buffer is exactly full, and growing output
+      ## can be shorter than the limit.
     isBadHeader ## the zlib header is wrong or asks for a dictionary
     isBadBlockType ## a block of type 3
     isBadStored ## a stored block whose length and its complement differ
@@ -36,14 +37,19 @@ type
     isBadDistance ## a match reaching before the start of the output
     isTruncated ## the input ends inside the stream
     isBadAdler ## the checksum differs from the output's
-    isTooLong ## the stream decodes to more bytes than the buffer holds
-    isTooShort ## the stream ends with fewer bytes than the buffer holds
+    isTooLong ## the stream exceeds the buffer size or output limit
+    isTooShort ## the stream ends before filling the buffer (fixed buffer only)
     isTrailing ## bytes follow the checksum
 
-  InflateResult* = object ## The status and byte counts from one decode.
+  InflateResult* = object ## The status and byte counts for a fixed buffer.
     status*: InflateStatus ## outcome of the decode
     written*: int ## bytes written to the buffer (not verified after `isBadAdler`)
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
+
+  Inflated* = object ## The result of `inflate` or `inflateRaw`.
+    status*: InflateStatus ## outcome of the decode
+    data*: seq[byte] ## decoded bytes, possibly partial or unverified on failure
+    used*: int ## input bytes consumed up to the end of the stream or the failure
 
 const
   FastBits = 10
@@ -383,14 +389,25 @@ proc fastCodes(
   rd.pos = pos
   o = op
 
+proc grow(dst: var seq[byte], written, need, limit: int) {.inline.} =
+  ## Makes room for `need` bytes after the first `written`, or for as many as `limit`
+  ## allows. The length doubles, or grows by what is missing when that is more. The
+  ## increment is bounded before it is added, so no `limit` can overflow the sum.
+  let spare = dst.len - written
+  if need > spare:
+    let extra = max(dst.len, need - spare)
+    dst.setLenUninit(dst.len + min(extra, limit - dst.len))
+
 proc inflateCodes(
     src: openArray[byte],
     rd: var Reader,
-    dst: var openArray[byte],
+    dst: var auto,
+    limit: int,
     o: var int,
     lit, dist: Huff,
 ): InflateStatus =
-  ## The symbols of one Huffman-coded block, to its end-of-block symbol.
+  ## The symbols of one Huffman-coded block, to its end-of-block symbol. A `dst`
+  ## that is a seq grows up to `limit`; any other is the caller's buffer.
   var careful = 0 # symbols still to be decoded before the fast loop is tried again
   var run = CarefulRun
   while true:
@@ -411,6 +428,8 @@ proc inflateCodes(
     if sym < 0:
       return (if sym == -1: isTruncated else: isBadCode)
     if sym < 256:
+      when dst is seq[byte]:
+        dst.grow(o, 1, limit)
       if o >= dst.len:
         return isTooLong
       dst[o] = sym.byte
@@ -438,7 +457,14 @@ proc inflateCodes(
       rd.drop de
       if d > o:
         return isBadDistance
+      when dst is seq[byte]:
+        dst.grow(o, n, limit)
       if n > dst.len - o:
+        when dst is seq[byte]:
+          # the part of the match before the limit; byte by byte, it may overlap itself
+          while o < dst.len:
+            dst[o] = dst[o - d]
+            inc o
         return isTooLong
       if d >= n:
         copyMem(addr dst[o], addr dst[o - d], n)
@@ -529,12 +555,52 @@ const
   FixedLit = FixedSets[0]
   FixedDist = FixedSets[1]
 
-proc inflateRawInto*(
-    src: openArray[byte], dst: var openArray[byte]
-): InflateResult {.raises: [].} =
-  ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`.
-  ## `written` and `used` say how far it got; `isOk` means the final block ended
-  ## with `dst` exactly full. Bytes after the final block are not looked at.
+proc inflateStored(
+    src: openArray[byte], rd: var Reader, dst: var auto, limit: int, o: var int
+): InflateStatus =
+  ## One stored block: its length, the length's complement, then the bytes as they are.
+  rd.drop(rd.cnt and 7)
+  rd.refill(src)
+  if rd.cnt < 32:
+    result = isTruncated
+  else:
+    let n = int(rd.buf and 0xFFFF)
+    let nn = int((rd.buf shr 16) and 0xFFFF)
+    rd.drop 32
+    if n != (nn xor 0xFFFF):
+      result = isBadStored
+    else:
+      # the buffer holds whole bytes only now: hand them back to the input
+      rd.pos -= rd.cnt shr 3
+      rd.cnt = 0
+      rd.buf = 0
+      let room = limit - o
+      let available = src.len - rd.pos
+      result = isOk
+      var count = 0
+      when dst is seq[byte]:
+        # keep what is there; the status names the end that is met first, the input's
+        # or the limit's: the claimed length alone does not make the output too long
+        count = min(n, min(available, room))
+        if count < n:
+          result = if available <= room: isTruncated else: isTooLong
+        dst.grow(o, count, limit)
+      else:
+        # a caller's buffer gets the whole block or nothing of it
+        if n > room:
+          result = isTooLong
+        elif n > available:
+          result = isTruncated
+        else:
+          count = n
+      if count > 0:
+        copyMem(addr dst[o], addr src[rd.pos], count)
+        o += count
+        rd.pos += count
+
+proc decodeRaw(src: openArray[byte], dst: var auto, limit: int): InflateResult =
+  ## Raw deflate for both kinds of output. A `dst` that is a seq grows up to `limit`
+  ## and ends at the length decoded; any other is a buffer of `limit` bytes to fill.
   var rd = Reader()
   var o = 0
   var fin = false
@@ -549,53 +615,24 @@ proc inflateRawInto*(
       rd.drop 3
       case btype
       of 0:
-        rd.drop(rd.cnt and 7)
-        rd.refill(src)
-        if rd.cnt < 32:
-          st = isTruncated
-        else:
-          let n = int(rd.buf and 0xFFFF)
-          let nn = int((rd.buf shr 16) and 0xFFFF)
-          rd.drop 32
-          if n != (nn xor 0xFFFF):
-            st = isBadStored
-          else:
-            # the buffer holds whole bytes only now: hand them back to the input
-            rd.pos -= rd.cnt shr 3
-            rd.cnt = 0
-            rd.buf = 0
-            if n > dst.len - o:
-              st = isTooLong
-            elif n > src.len - rd.pos:
-              st = isTruncated
-            else:
-              if n > 0:
-                copyMem(addr dst[o], addr src[rd.pos], n)
-              o += n
-              rd.pos += n
+        st = inflateStored(src, rd, dst, limit, o)
       of 1:
-        st = inflateCodes(src, rd, dst, o, FixedLit, FixedDist)
+        st = inflateCodes(src, rd, dst, limit, o, FixedLit, FixedDist)
       of 2:
         var lit, dist: Huff
         st = readDynamic(src, rd, lit, dist)
         if st == isOk:
-          st = inflateCodes(src, rd, dst, o, lit, dist)
+          st = inflateCodes(src, rd, dst, limit, o, lit, dist)
       else:
         st = isBadBlockType
+  when dst is seq[byte]:
+    dst.setLen(o)
   if st == isOk and o < dst.len:
     st = isTooShort
   result = InflateResult(status: st, written: o, used: rd.pos - (rd.cnt shr 3))
 
-proc inflateInto*(
-    src: openArray[byte], dst: var openArray[byte]
-): InflateResult {.raises: [].} =
-  ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
-  ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
-  ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
-  ## follows it. On `isTooShort` `written` bytes are valid. `isTrailing` is given
-  ## only for a stream that is otherwise `isOk`: `written == dst.len` and the
-  ## checksum was verified, so a caller that accepts padding after the stream may
-  ## use the buffer. A short stream followed by bytes stays `isTooShort`.
+proc decodeZlib(src: openArray[byte], dst: var auto, limit: int): InflateResult =
+  ## `decodeRaw` between a zlib header and an Adler-32.
   if src.len < 2:
     return InflateResult(status: isTruncated)
   let cmf = src[0].int
@@ -603,7 +640,7 @@ proc inflateInto*(
   if (cmf and 15) != 8 or (cmf shr 4) > 7 or ((cmf shl 8) or flg) mod 31 != 0 or
       (flg and 0x20) != 0:
     return InflateResult(status: isBadHeader, used: 0)
-  result = inflateRawInto(src.toOpenArray(2, src.len - 1), dst)
+  result = decodeRaw(src.toOpenArray(2, src.len - 1), dst, limit)
   result.used += 2
   if result.status in {isOk, isTooShort}:
     let at = result.used
@@ -619,3 +656,43 @@ proc inflateInto*(
         result.used = at + 4
         if result.status == isOk and result.used < src.len:
           result.status = isTrailing
+
+proc inflateRawInto*(
+    src: openArray[byte], dst: var openArray[byte]
+): InflateResult {.inline, raises: [].} =
+  ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`.
+  ## `written` and `used` say how far it got; `isOk` means the final block ended
+  ## with `dst` exactly full. Bytes after the final block are not looked at.
+  decodeRaw(src, dst, dst.len)
+
+proc inflateInto*(
+    src: openArray[byte], dst: var openArray[byte]
+): InflateResult {.inline, raises: [].} =
+  ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
+  ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
+  ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
+  ## follows it. On `isTooShort` `written` bytes are valid. `isTrailing` is given
+  ## only for a stream that is otherwise `isOk`: `written == dst.len` and the
+  ## checksum was verified, so a caller that accepts padding after the stream may
+  ## use the buffer. A short stream followed by bytes stays `isTooShort`.
+  decodeZlib(src, dst, dst.len)
+
+proc inflateRaw*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
+  ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) to at most
+  ## `limit` bytes. Negative limits count as zero. On failure `data` holds the
+  ## bytes decoded so far, including the full prefix up to the limit on `isTooLong`.
+  ## Capacity grows with the output to about twice its length at most.
+  ## Bytes after the final block are ignored. `used` tells where they start.
+  var data: seq[byte] = @[]
+  let decoded = decodeRaw(src, data, max(0, limit))
+  result = Inflated(status: decoded.status, data: data, used: decoded.used)
+
+proc inflate*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
+  ## Decodes the zlib stream `src` (RFC 1950) to at most `limit` bytes, with the same
+  ## `limit` and the same bytes on failure as `inflateRaw`. A checksum that is cut off
+  ## (`isTruncated`) or wrong (`isBadAdler`) leaves all of the output in `data`,
+  ## unverified. `isTrailing` means the stream is whole and its checksum right, but
+  ## bytes follow it.
+  var data: seq[byte] = @[]
+  let decoded = decodeZlib(src, data, max(0, limit))
+  result = Inflated(status: decoded.status, data: data, used: decoded.used)
