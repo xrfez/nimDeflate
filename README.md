@@ -12,9 +12,21 @@ external dependencies. It currently provides decompression only.
   destination length. The zlib reader also checks the header and Adler-32 checksum and
   reports trailing bytes. The raw reader reports where the final block ends in `used`.
 
-## Build
+## Not yet
 
-    nim test
+No compression. No gzip. The decoded size must be known beforehand (no output that
+grows). No streaming: the whole input and the whole output are in memory. Preset
+dictionaries are refused.
+
+## Install
+
+Requires Nim 2.4.2 or newer.
+
+    nimble install https://github.com/xrfez/nimDeflate
+
+In a project's nimble file:
+
+    requires "https://github.com/xrfez/nimDeflate >= 0.1.0"
 
 ## Example
 
@@ -32,3 +44,7 @@ else:
 
 Use `inflateRawInto` for input without the zlib wrapper. See the
 [architecture and decoding contract](docs/architecture.md) for status and buffer details.
+
+## Build
+
+    nim test
