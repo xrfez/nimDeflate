@@ -41,14 +41,22 @@ for two destinations.
   exact expected size. They allocate no heap memory.
 - `inflate` and `inflateRaw` return an `Inflated` object that owns its `data` sequence.
   Set `limit` to the maximum number of decoded bytes you can accept. Negative
-  limits count as zero. An empty stream can succeed at zero. A large limit
-  leaves the sequence unallocated until there is output.
+  limits count as zero. An empty stream can succeed at zero. With the default
+  `sizeHint = 0` or a negative hint, allocation waits for the first output byte.
+
+A positive `sizeHint` reserves `min(sizeHint, limit, src.len * 1032)` bytes up front.
+Deflate can produce at most 258 bytes from a two-bit length and distance pair,
+or 1032 bytes per input byte. The decoder checks the bound by division before
+multiplying. An exact hint avoids growth and copying. An underestimate grows
+normally. The hint never changes the status, decoded bytes or input consumed.
 
 Only the checked loop grows the sequence for literals and matches. Stored blocks
 reserve space only for bytes present in the input and within the limit. Growth
 normally doubles the space, or makes room for the current write if it needs more.
-The returned sequence retains capacity of at most about twice the decoded length. While
-it grows, the old and the new allocation can both exist for the time of the copy.
+The last growth uses an exact allocation if doubling would exceed either bound.
+If capacity exceeds twice the decoded length, the decoder copies just the decoded
+bytes into a new sequence, even on failure. During growth or this final copy,
+the old and new allocations can coexist.
 The fast loop borrows the buffer only while its size stays fixed.
 
 `deflate` and `deflateRaw` return byte sequences. `addDeflate` and `addDeflateRaw`

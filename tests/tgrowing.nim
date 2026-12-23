@@ -7,6 +7,9 @@
 ## length, or attempted when empty.
 ## Keeping `isTruncated` for a cut checksum failed with the complete output.
 ## Returning false from `ok` failed for a complete empty stream.
+## Hinted calls failed to compile before sizeHint was added. Ignoring the hint,
+## dropping either cap, letting setLen double past the limit or keeping an
+## oversized buffer failed capacity checks. A negative allocation failed too.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -18,31 +21,36 @@ proc growing(src: openArray[byte], limit: int, raw: bool): Inflated {.raises: []
   else:
     result = inflate(src, limit)
 
+proc hinted(src: openArray[byte], limit: int, raw: bool, hint: int): Inflated =
+  if raw:
+    result = inflateRaw(src, limit, sizeHint = hint)
+  else:
+    result = inflate(src, limit, sizeHint = hint)
+
+proc checkHints(src: openArray[byte], limit: int, raw: bool) =
+  let expected = growing(src, limit, raw)
+  let n = expected.data.len
+  for hint in [0, -1, int.low, n div 2, n, n + 1, 3 * n + 1, int.high]:
+    let got = hinted(src, limit, raw, hint)
+    doAssert got == expected, "hint changed status, data or used"
+    doAssert got.data.capacity <= 2 * n, "kept oversized buffer"
+    if hint <= 0:
+      doAssert got.data.capacity == expected.data.capacity,
+        "nonpositive hint changed growth"
+
 proc main*() =
   let data = repeat(@[97'u8, 98, 99], 4).concat()
   for raw in [true, false]:
-    block empty:
-      doAssert growing([], 0, raw).status == isTruncated
-      for stream in [deflateStored([]), deflateFixed([]), deflateDynamic([])]:
-        let src =
-          if raw:
-            stream
-          else:
-            zlibWrap(stream, [])
-        let zero = growing(src, 0, raw)
-        doAssert zero.ok and zero.data.len == 0 and zero.used == src.len,
-          "ok must accept a complete empty stream"
-
-    block small:
-      let literals = @[1'u8, 2, 3, 4, 5, 6]
+    block reservation:
       let src =
         if raw:
-          deflateFixed(literals)
+          deflateFixed(data)
         else:
-          zlibFixed(literals)
-      let tiny = growing(src, int.high, raw)
-      doAssert tiny.data == literals and tiny.status == isOk, "lost literals"
-      doAssert tiny.data.capacity <= 2 * literals.len, "excess literal capacity"
+          zlibFixed(data)
+      doAssert hinted(src, 100, raw, data.len + 1).data.capacity == data.len + 1,
+        "initial reservation ignored"
+      doAssert hinted(src, 10, raw, 15).data.capacity == 10, "hint exceeded limit"
+      doAssert hinted(src, 10, raw, 9).data.capacity == 10, "growth exceeded limit"
 
     block bomb:
       # A dynamic block expanding to one MiB of zeros.
@@ -56,6 +64,13 @@ proc main*() =
         else:
           zlibWrap(stream, zeros)
       doAssert zeros.len >= 1000 * src.len
+      # Close enough to the expansion bound that the initial capacity survives trimming.
+      doAssert hinted(src, int.high, raw, 2_000_000).data.capacity == src.len * 1032,
+        "hint exceeded expansion bound"
+      doAssert hinted(src, int.high, raw, zeros.len - 1).data.capacity <= src.len * 1032,
+        "growth exceeded expansion bound"
+      checkHints(src, int.high, raw)
+      checkHints(src, 4097, raw)
       let full = growing(src, int.high, raw)
       doAssert full.status == isOk and full.data == zeros
       for limit in [1024, 4097, 65_537, zeros.len - 1]:
@@ -64,6 +79,45 @@ proc main*() =
           "bomb passed limit"
         doAssert part.data.capacity <= 2 * limit, "bomb holds too much memory"
         doAssert part.data == zeros[0 ..< limit]
+
+    block hintLimits:
+      let src =
+        if raw:
+          deflateFixed(data)
+        else:
+          zlibFixed(data)
+      checkHints(src, -1, raw)
+      checkHints(src, 0, raw)
+      checkHints(src, 10, raw)
+      checkHints(src, 100, raw)
+
+    block empty:
+      doAssert growing([], 0, raw).status == isTruncated
+      checkHints([], int.high, raw)
+      for stream in [deflateStored([]), deflateFixed([]), deflateDynamic([])]:
+        let src =
+          if raw:
+            stream
+          else:
+            zlibWrap(stream, [])
+        let zero = growing(src, 0, raw)
+        checkHints(src, int.high, raw)
+        doAssert zero.ok and zero.data.len == 0 and zero.used == src.len,
+          "ok must accept a complete empty stream"
+
+    block small:
+      let literals = @[1'u8, 2, 3, 4, 5, 6]
+      let src =
+        if raw:
+          deflateFixed(literals)
+        else:
+          zlibFixed(literals)
+      let tiny = growing(src, int.high, raw)
+      doAssert hinted(src, int.high, raw, literals.len).data.capacity == literals.len,
+        "exact hint ignored"
+      checkHints(src, int.high, raw)
+      doAssert tiny.data == literals and tiny.status == isOk, "lost literals"
+      doAssert tiny.data.capacity <= 2 * literals.len, "excess literal capacity"
 
     block limits:
       for stream in [deflateFixed(data), deflateDynamic(data), deflateStored(data)]:
@@ -103,6 +157,7 @@ proc main*() =
         for size in 0 ..< blockEnd:
           let cut = src[0 ..< size]
           let part = growing(cut, int.high, raw)
+          checkHints(cut, int.high, raw)
           doAssert part.status == isTruncated,
             "cut at " & $size & " gave " & $part.status
           if (stream[0] and 6) == 0:
@@ -143,6 +198,7 @@ proc main*() =
         else:
           zlibWrap(stream, data)
       let bad = growing(src, int.high, raw)
+      checkHints(src, int.high, raw)
       doAssert bad.status == isBadBlockType and bad.data == data,
         "lost block before damage"
 
@@ -150,6 +206,7 @@ proc main*() =
     var z = zlibDynamic(data)
     z[^1] = z[^1] xor 1
     let wrong = inflate(z, int.high)
+    checkHints(z, int.high, false)
     doAssert wrong.status == isBadAdler and wrong.data == data,
       "wrong checksum or lost bytes"
     doAssert wrong.used == z.len - 4
@@ -157,6 +214,7 @@ proc main*() =
       for stream in [zlibStored(output), zlibFixed(output), zlibDynamic(output)]:
         let blockEnd = stream.len - 4
         for size in blockEnd ..< stream.len:
+          checkHints(stream.toOpenArray(0, size - 1), 100, false)
           for limit in [output.len, output.len + 1, 100]:
             let missing = inflate(stream.toOpenArray(0, size - 1), limit)
             doAssert missing.status == isNoAdler, "cut checksum gave " & $missing.status
@@ -166,6 +224,7 @@ proc main*() =
             doAssert inflate(stream.toOpenArray(0, size - 1), output.len - 1).status ==
               isTooLong
     doAssert inflate([0'u8, 0], 100).status == isBadHeader
+    checkHints([0'u8, 0], int.high, false)
 
 when isMainModule:
   main()
