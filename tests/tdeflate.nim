@@ -6,9 +6,12 @@
 ## Disabling the Huffman width limit or the single-code fallback caused
 ## index defects. Raising the header width limit produced a bad table.
 ## Setting Flags[6] to 218 instead of 156 failed the level-byte check.
+## A fixed ring wasted space on short inputs. Removing its cap exceeded the
+## window, and forcing 32-bit positions failed the 2 GiB boundary check.
 
-import std/[assertions, random, sets]
+import std/[assertions, importutils, random, sets]
 import nimDeflate
+from nimDeflate/deflate {.all.} import initHistory, needsWidePositions, encode
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -125,6 +128,26 @@ static:
   doAssert not declared(BitWriter)
 
 proc main*() =
+  block historyStorage:
+    for (size, capacity) in [
+      (0, 1),
+      (1, 1),
+      (128, 128),
+      (129, 256),
+      (32767, 32768),
+      (32768, 32768),
+      (32769, 32768),
+    ]:
+      let h = initHistory[int32](size)
+      privateAccess(typeof(h))
+      doAssert h.heads.len == 32768, "changed bucket count"
+      doAssert h.previous.len == capacity, "wrong ring size for " & $size
+    doAssert not needsWidePositions(high(int32))
+    when sizeof(int) > 4:
+      doAssert needsWidePositions(high(int32).int + 1), "2 GiB needs wide positions"
+      let data = pages(70000)
+      doAssert encode[int](data, 6) == deflate(data, 6), "wide search changed output"
+
   block publicRoundTrip:
     for n in [0, 1, 65535, 65536, 200000]:
       let data = pages(n)

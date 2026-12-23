@@ -50,10 +50,12 @@ The returned sequence retains capacity of at most about twice the decoded length
 it grows, the old and the new allocation can both exist for the time of the copy.
 The fast loop borrows the buffer only while its size stays fixed.
 
-The encoder returns a new string with the entire zlib stream. While compressing,
-it keeps two 32,768-entry position tables for its 32 KiB search window and buffers
-tokens for at most one block of 65,535 input bytes. The history carries over
-between blocks.
+The encoder returns a new string with the entire zlib stream. Levels 1 through 9
+keep 32,768 hash buckets and a ring of back links across blocks. The ring rounds
+the input length up to a power of two, with at least one and at most 32,768
+entries. Both tables store one-based positions in 32 bits for inputs below
+2 GiB and in 64 bits for larger inputs. The encoder buffers tokens for at most
+one block of 65,535 input bytes. Level 0 skips both tables and the token buffer.
 
 ## Decoding contract
 
