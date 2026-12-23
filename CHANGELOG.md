@@ -9,6 +9,13 @@
   append zlib and raw Deflate streams directly to a string or byte sequence.
 - Compressing small inputs uses less memory and time.
 
+### Reading
+
+- Zlib streams with a complete final block and a missing or incomplete Adler-32
+  return `isNoAdler` with all decoded bytes. Callers that checked `isTruncated`
+  for a missing checksum should check `isNoAdler`.
+- `ok` now also accepts `Inflated` results from `inflate` and `inflateRaw`.
+
 ## 0.2.0 (2026-12-23)
 
 - Adds `deflate(src, level)` to write zlib streams with compression levels 0 to 9.

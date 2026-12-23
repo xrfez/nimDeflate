@@ -33,7 +33,9 @@ type
     isBadTable ## a code set that is over-subscribed or incomplete, or a bad repeat
     isBadCode ## a bit pattern or symbol that no code gives
     isBadDistance ## a match reaching before the start of the output
-    isTruncated ## the input ends inside the stream
+    isTruncated
+      ## the input ends before the zlib header or final Deflate block is complete
+    isNoAdler ## the final block ended with a missing or incomplete checksum
     isBadAdler ## the checksum differs from the output's
     isTooLong ## the stream decodes to more bytes than the buffer holds
     isTooShort ## the stream ends with fewer bytes than the buffer holds
@@ -90,6 +92,7 @@ func describe*(s: InflateStatus): string =
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
+  of isNoAdler: "the checksum is missing"
   of isBadAdler: "the checksum does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
@@ -407,10 +410,10 @@ proc inflateInto*(src: openArray[byte], dst: var openArray[byte]): InflateResult
   ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
   ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
   ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
-  ## follows it. On `isTooShort` `written` bytes are valid. `isTrailing` is given
-  ## only for a stream that is otherwise `isOk`: `written == dst.len` and the
-  ## checksum was verified, so a caller that accepts padding after the stream may
-  ## use the buffer. A short stream followed by bytes stays `isTooShort`.
+  ## follows it. On `isTooShort` `written` bytes are valid. `isNoAdler` gives
+  ## all decoded bytes unverified, even when the buffer is too large. `isTrailing`
+  ## means the buffer is full and the checksum was verified. A short output with
+  ## a valid checksum and following bytes gives `isTooShort`.
   if src.len < 2:
     return InflateResult(status: isTruncated)
   let cmf = src[0].int
@@ -423,7 +426,7 @@ proc inflateInto*(src: openArray[byte], dst: var openArray[byte]): InflateResult
   if result.status in {isOk, isTooShort}:
     let at = result.used
     if src.len - at < 4:
-      result.status = isTruncated
+      result.status = isNoAdler
     else:
       let want =
         (src[at].uint32 shl 24) or (src[at + 1].uint32 shl 16) or

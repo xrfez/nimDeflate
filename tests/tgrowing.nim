@@ -5,6 +5,8 @@
 ## It also failed without `Inflated`, with unnecessary growth, without match
 ## growth, and with stored copies allowed past their input, output, or declared
 ## length, or attempted when empty.
+## Keeping `isTruncated` for a cut checksum failed with the complete output.
+## Returning false from `ok` failed for a complete empty stream.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -28,7 +30,8 @@ proc main*() =
           else:
             zlibWrap(stream, [])
         let zero = growing(src, 0, raw)
-        doAssert zero.status == isOk and zero.data.len == 0 and zero.used == src.len
+        doAssert zero.ok and zero.data.len == 0 and zero.used == src.len,
+          "ok must accept a complete empty stream"
 
     block small:
       let literals = @[1'u8, 2, 3, 4, 5, 6]
@@ -92,7 +95,12 @@ proc main*() =
             stream
           else:
             zlibWrap(stream, data)
-        for size in 0 ..< src.len:
+        let blockEnd =
+          if raw:
+            src.len
+          else:
+            src.len - 4
+        for size in 0 ..< blockEnd:
           let cut = src[0 ..< size]
           let part = growing(cut, int.high, raw)
           doAssert part.status == isTruncated,
@@ -145,9 +153,18 @@ proc main*() =
     doAssert wrong.status == isBadAdler and wrong.data == data,
       "wrong checksum or lost bytes"
     doAssert wrong.used == z.len - 4
-    let missing = inflate(z.toOpenArray(0, z.high - 1), int.high)
-    doAssert missing.status == isTruncated and missing.data == data,
-      "lost bytes before checksum"
+    for output in [newSeq[byte](), data]:
+      for stream in [zlibStored(output), zlibFixed(output), zlibDynamic(output)]:
+        let blockEnd = stream.len - 4
+        for size in blockEnd ..< stream.len:
+          for limit in [output.len, output.len + 1, 100]:
+            let missing = inflate(stream.toOpenArray(0, size - 1), limit)
+            doAssert missing.status == isNoAdler, "cut checksum gave " & $missing.status
+            doAssert not missing.ok and missing.data == output and
+              missing.used == blockEnd
+          if output.len > 0:
+            doAssert inflate(stream.toOpenArray(0, size - 1), output.len - 1).status ==
+              isTooLong
     doAssert inflate([0'u8, 0], 100).status == isBadHeader
 
 when isMainModule:
