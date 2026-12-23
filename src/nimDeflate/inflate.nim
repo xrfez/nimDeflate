@@ -12,8 +12,8 @@
 ## is the single incomplete set RFC 1951 allows), a code length repeat with
 ## nothing to repeat or past the table, a symbol that has no meaning (286,
 ## 287, distance 30, 31), a distance reaching before the first byte written,
-## input that ends inside the stream, a wrong Adler-32, and bytes after the
-## Adler-32.
+## input that ends inside the zlib header or Deflate blocks, a missing or wrong
+## Adler-32, and bytes after the Adler-32.
 ##
 ## Speed: while 8 input bytes and 258 bytes of output room remain, `fastCodes` decodes
 ## literals and matches with no bounds checks, a 64-bit bit buffer refilled once per
@@ -35,7 +35,9 @@ type
     isBadTable ## a code set that is over-subscribed or incomplete, or a bad repeat
     isBadCode ## a bit pattern or symbol that no code gives
     isBadDistance ## a match reaching before the start of the output
-    isTruncated ## the input ends inside the stream
+    isTruncated
+      ## the input ends before the zlib header or final Deflate block is complete
+    isNoAdler ## the final block ended with a missing or incomplete checksum
     isBadAdler ## the checksum differs from the output's
     isTooLong ## the stream exceeds the buffer size or output limit
     isTooShort ## the stream ends before filling the buffer (fixed buffer only)
@@ -43,7 +45,7 @@ type
 
   InflateResult* = object ## The status and byte counts for a fixed buffer.
     status*: InflateStatus ## outcome of the decode
-    written*: int ## bytes written to the buffer (not verified after `isBadAdler`)
+    written*: int ## bytes written, unverified on `isNoAdler` or `isBadAdler`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
 
   Inflated* = object ## The result of `inflate` or `inflateRaw`.
@@ -105,12 +107,17 @@ func describe*(s: InflateStatus): string =
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
+  of isNoAdler: "the checksum is missing"
   of isBadAdler: "the checksum does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
   of isTrailing: "there are bytes after the end of the data"
 
 func ok*(r: InflateResult): bool {.inline.} =
+  ## Returns true when the decoder completed with status `isOk`.
+  r.status == isOk
+
+func ok*(r: Inflated): bool {.inline.} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
 
@@ -645,7 +652,7 @@ proc decodeZlib(src: openArray[byte], dst: var auto, limit: int): InflateResult 
   if result.status in {isOk, isTooShort}:
     let at = result.used
     if src.len - at < 4:
-      result.status = isTruncated
+      result.status = isNoAdler
     else:
       let want =
         (src[at].uint32 shl 24) or (src[at + 1].uint32 shl 16) or
@@ -671,10 +678,13 @@ proc inflateInto*(
   ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
   ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
   ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
-  ## follows it. On `isTooShort` `written` bytes are valid. `isTrailing` is given
-  ## only for a stream that is otherwise `isOk`: `written == dst.len` and the
-  ## checksum was verified, so a caller that accepts padding after the stream may
-  ## use the buffer. A short stream followed by bytes stays `isTooShort`.
+  ## follows it. On `isTooShort` `written` bytes are valid. `isNoAdler` means
+  ## the final block ended with a missing or incomplete checksum, even when the
+  ## output is shorter than `dst`. `written` gives the length of the complete,
+  ## unverified output, and `used` marks the end of the blocks. `isTrailing`
+  ## means `written == dst.len` and the checksum was verified, so a caller that
+  ## accepts padding after the stream may use the buffer. A short output with a
+  ## valid checksum and following bytes gives `isTooShort`.
   decodeZlib(src, dst, dst.len)
 
 proc inflateRaw*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
@@ -689,10 +699,10 @@ proc inflateRaw*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
 
 proc inflate*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
   ## Decodes the zlib stream `src` (RFC 1950) to at most `limit` bytes, with the same
-  ## `limit` and the same bytes on failure as `inflateRaw`. A checksum that is cut off
-  ## (`isTruncated`) or wrong (`isBadAdler`) leaves all of the output in `data`,
-  ## unverified. `isTrailing` means the stream is whole and its checksum right, but
-  ## bytes follow it.
+  ## `limit` and the same bytes on failure as `inflateRaw`. A missing or incomplete
+  ## checksum (`isNoAdler`) or a wrong checksum (`isBadAdler`) leaves all of the
+  ## output in `data`, unverified. `used` marks the end of the blocks in both cases.
+  ## `isTrailing` means bytes follow a complete stream with a valid checksum.
   var data: seq[byte] = @[]
   let decoded = decodeZlib(src, data, max(0, limit))
   result = Inflated(status: decoded.status, data: data, used: decoded.used)

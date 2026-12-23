@@ -31,6 +31,8 @@
 ## bounded at 5552 bytes, "fixed Adler-32 vector"; without the last `setLen` of the
 ## growing form, "growing zlib differs from fixed". Omitting either fixed stored
 ## bound raised an index defect.
+## Keeping `isTruncated` for a cut checksum failed for the fixed decoder and
+## for the reference decoder when the production decoder gave `isNoAdler`.
 ##
 ## Runs alone: one check measures time
 
@@ -538,9 +540,26 @@ proc main*() =
       bytesOf("the quick brown fox jumps over the lazy dog, the lazy dog, the lazy dog")
     for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
       doAssert status(z, data.len) == isOk
-      for cut in 0 ..< z.len:
+      for cut in 0 ..< (z.len - 4):
         let st = status(z.toOpenArray(0, cut - 1), data.len)
         doAssert st == isTruncated, "cut at " & $cut & " of " & $z.len & ": " & $st
+  block missing_checksum:
+    doAssert describe(isNoAdler) == "the checksum is missing"
+    for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:
+      for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
+        let blockEnd = z.len - 4
+        for cut in blockEnd ..< z.len:
+          for size in [data.len, data.len + 1]:
+            var g = true
+            let (r, b) = decode(z.toOpenArray(0, cut - 1), size, g)
+            doAssert r.status == isNoAdler,
+              "cut checksum gave " & $r.status & " for buffer size " & $size
+            doAssert g, "wrote past the buffer"
+            doAssert r.used == blockEnd and r.written == data.len
+            doAssert b[0 ..< r.written] == data
+            doAssert sameResults(z.toOpenArray(0, cut - 1), size, 0, false) == isNoAdler
+          if data.len > 0:
+            doAssert status(z.toOpenArray(0, cut - 1), data.len - 1) == isTooLong
   block checksum_length_and_trailing:
     let data = patterned(5000)
     for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:

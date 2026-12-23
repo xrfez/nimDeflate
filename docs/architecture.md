@@ -69,6 +69,7 @@ most one block of 65,535 input bytes. Level 0 skips both tables and the token bu
 Both forms report an `InflateStatus` in `status` and the input byte count in `used`.
 `InflateResult.written` counts bytes placed in a fixed buffer. `Inflated.data.len`
 counts the returned bytes, including partial output on failure.
+`ok` returns true for either result type when its status is `isOk`.
 
 - `isOk` means the stream is complete. A fixed buffer must also be exactly full.
   Only a fixed buffer can give `isTooShort`.
@@ -76,16 +77,20 @@ counts the returned bytes, including partial output on failure.
   returns the entire prefix up to the limit, even within an overlapping match
   or a stored block. A fixed destination leaves the whole offending match or
   stored block unwritten.
-- `isTruncated` means the input ended early. A growing destination keeps available
-  stored bytes. If they exactly reach the limit and the block is incomplete,
-  the result is still `isTruncated`. A fixed destination checks room for the
-  declared block first.
+- `isTruncated` means the input ended before both bytes of the zlib header or
+  before the end of the final Deflate block. A growing destination keeps
+  available stored bytes. If they exactly reach the limit and the block is
+  incomplete, the result is still `isTruncated`. A fixed destination checks
+  room for the declared block first.
 - Malformed headers, blocks, codes, tables and distances have distinct statuses.
   Bytes returned before an error can be incomplete or unverified.
 - For raw Deflate, `used` marks the byte boundary after the final block. Following
-  bytes are ignored. For zlib, a missing or incorrect Adler-32 returns
-  `isTruncated` or `isBadAdler` with all decoded bytes unverified and `used`
-  pointing to the start of the checksum.
+  bytes are ignored.
+- For zlib, `isNoAdler` means the final block ended with fewer than four bytes
+  of Adler-32. `isBadAdler` means the checksum differs from the output's. Both
+  statuses leave all decoded bytes unverified and `used` at the byte boundary
+  after the final block. This also applies when the output is shorter than the
+  fixed buffer. `written` gives its length.
 - `isTrailing` means bytes follow a complete zlib stream with a valid checksum.
   `used` includes the checksum and excludes the extra bytes. A short fixed-buffer
   result with a valid checksum stays `isTooShort` even when bytes follow it.
