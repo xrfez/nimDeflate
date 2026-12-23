@@ -8,6 +8,8 @@
 ## Setting Flags[6] to 218 instead of 156 failed the level-byte check.
 ## A fixed ring wasted space on short inputs. Removing its cap exceeded the
 ## window, and forcing 32-bit positions failed the 2 GiB boundary check.
+## The old string return type failed to compile when checked as `seq[byte]`.
+## Clearing the zlib destination before encoding failed "append must preserve byte prefix".
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -107,12 +109,12 @@ proc skewed(): seq[byte] =
       inc i
     (a, b) = (b, a + b)
 
-proc check(data: seq[byte], level: int): string =
+proc check(data: seq[byte], level: int): seq[byte] =
   result = deflate(data, level)
   doAssert result[1].ord == [1, 1, 94, 94, 94, 94, 156, 218, 218, 218][level],
     "level " & $level & " flag byte " & $result[1].ord
   var dst = newSeq[byte](data.len)
-  let decoded = inflateInto(result.toOpenArrayByte(0, result.high), dst)
+  let decoded = inflateInto(result, dst)
   doAssert decoded.status == isOk, $decoded.status & " at size " & $data.len
   doAssert decoded.used == result.len and decoded.written == data.len and dst == data
   doAssert deflate(data, level) == result, "encoding changed on second run"
@@ -122,8 +124,27 @@ proc check(data: seq[byte], level: int): string =
     doAssert result.len == stored and (result[2].ord and 6) == 0,
       "level zero must store"
 
+template checkAppends(append, packed, data, level: untyped) =
+  var emptyBytes: seq[byte] = @[]
+  append(emptyBytes, data, level)
+  doAssert emptyBytes == packed, "append to empty byte sequence"
+  let prefix = @[0x00'u8, 0xFF, 0x41]
+  var prefixedBytes = prefix
+  append(prefixedBytes, data, level)
+  doAssert prefixedBytes == prefix & packed, "append must preserve byte prefix"
+
+  var text = newStringOfCap(packed.len)
+  for b in packed:
+    text.add char(b)
+  var emptyText = ""
+  append(emptyText, data, level)
+  doAssert emptyText == text, "append to empty string"
+  var prefixedText = "\x00\xFFA"
+  append(prefixedText, data, level)
+  doAssert prefixedText == "\x00\xFFA" & text, "append must preserve string prefix"
+
 static:
-  doAssert compiles(deflate([1'u8, 2, 3]))
+  doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
   doAssert not compiles(adler32([1'u8]))
   doAssert not declared(BitWriter)
 
@@ -146,17 +167,26 @@ proc main*() =
     when sizeof(int) > 4:
       doAssert needsWidePositions(high(int32).int + 1), "2 GiB needs wide positions"
       let data = pages(70000)
-      doAssert encode[int](data, 6) == deflate(data, 6), "wide search changed output"
+      var packed: seq[byte] = @[]
+      encode[int, seq[byte]](packed, data, 6)
+      doAssert packed == deflate(data, 6), "wide search changed output"
 
   block publicRoundTrip:
     for n in [0, 1, 65535, 65536, 200000]:
       let data = pages(n)
       for level in 0 .. 9:
         let z = deflate(data, level)
-        var dst = newSeq[byte](data.len)
-        let decoded = inflateInto(z.toOpenArrayByte(0, z.high), dst)
-        doAssert decoded.ok(), $decoded.status & " at size " & $n & ", level " & $level
-        doAssert decoded.used == z.len and decoded.written == n and dst == data
+        let decoded = inflate(z, limit = n)
+        doAssert decoded.status == isOk,
+          $decoded.status & " at size " & $n & ", level " & $level
+        doAssert decoded.used == z.len and decoded.data == data
+        checkAppends(addDeflate, z, data, level)
+
+  block mixedBlocks:
+    let data = pages(65535) & noise(65535) & pages(4096)
+    for level in 0 .. 9:
+      let z = check(data, level)
+      checkAppends(addDeflate, z, data, level)
 
   block lengthLimit:
     let data = skewed()

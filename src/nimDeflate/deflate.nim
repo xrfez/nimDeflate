@@ -166,26 +166,40 @@ func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   for i, n in tokens.distances:
     result += n * dist[i].width
 
-proc writeTokens(w: var BitWriter, tokens: Tokens, lit, dist: openArray[Code]) =
+proc writeTokens(
+    w: var BitWriter,
+    dst: var (string | seq[byte]),
+    tokens: Tokens,
+    lit, dist: openArray[Code],
+) =
   for t in tokens.items:
-    w.put(lit[t.symbol])
+    w.put(dst, lit[t.symbol])
     if t.distance != 0:
-      w.put(t.lengthExtra.int, LenExtra[t.symbol.int - 257])
-      w.put(dist[t.distSymbol])
-      w.put(t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
-  w.put(lit[256])
+      w.put(dst, t.lengthExtra.int, LenExtra[t.symbol.int - 257])
+      w.put(dst, dist[t.distSymbol])
+      w.put(dst, t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
+  w.put(dst, lit[256])
 
-proc store(w: var BitWriter, src: openArray[byte], start, stop: int) =
-  w.put(0, 2)
-  w.align()
+proc store(
+    w: var BitWriter,
+    dst: var (string | seq[byte]),
+    src: openArray[byte],
+    start, stop: int,
+) =
+  w.put(dst, 0, 2)
+  w.align(dst)
   let length = stop - start
-  w.put(length, 16)
-  w.put(length xor 65535, 16)
+  w.put(dst, length, 16)
+  w.put(dst, length xor 65535, 16)
   for i in start ..< stop:
-    w.data.add char(src[i])
+    dst.addByte src[i]
 
 proc compress(
-    w: var BitWriter, src: openArray[byte], start, stop: int, tokens: Tokens
+    w: var BitWriter,
+    dst: var (string | seq[byte]),
+    src: openArray[byte],
+    start, stop: int,
+    tokens: Tokens,
 ) =
   let lit = buildCodes(tokens.symbolCounts, 15)
   let dist = buildCodes(tokens.distances, 15)
@@ -196,51 +210,60 @@ proc compress(
   let fixed = tokens.cost(FixedLit, FixedDist)
   let dynamic = header.cost + tokens.cost(lit, dist)
   if stored <= min(fixed, dynamic):
-    w.store(src, start, stop)
+    w.store(dst, src, start, stop)
   elif fixed <= dynamic:
-    w.put(1, 2)
-    w.writeTokens(tokens, FixedLit, FixedDist)
+    w.put(dst, 1, 2)
+    w.writeTokens(dst, tokens, FixedLit, FixedDist)
   else:
-    w.put(2, 2)
-    w.writeHeader(header)
-    w.writeTokens(tokens, lit, dist)
+    w.put(dst, 2, 2)
+    w.writeHeader(dst, header)
+    w.writeTokens(dst, tokens, lit, dist)
 
-proc encode[T](src: openArray[byte], level: range[0 .. 9]): string =
-  var w = BitWriter(data: newStringOfCap(min(src.len, BlockSize) + 11))
-  w.data.add char(0x78)
-  w.data.add char(Flags[level])
+proc encode[T; D: string | seq[byte]](
+    dst: var D, src: openArray[byte], level: range[0 .. 9]
+) =
+  var w = BitWriter()
+  dst.addByte 0x78
+  dst.addByte byte(Flags[level])
   var history = History[T]()
   if level != 0:
     history = initHistory[T](src.len)
   var start = 0
   while true:
     let stop = start + min(BlockSize, src.len - start)
-    w.put(ord(stop == src.len), 1)
+    w.put(dst, ord(stop == src.len), 1)
     if level == 0:
-      w.store(src, start, stop)
+      w.store(dst, src, start, stop)
     else:
       let tokens = history.tokenize(src, start, stop, level)
-      w.compress(src, start, stop, tokens)
+      w.compress(dst, src, start, stop, tokens)
     if stop == src.len:
       break
     start = stop
-  w.align()
+  w.align(dst)
   let checksum = adler32(src)
   for shift in countdown(24, 0, 8):
-    w.data.add char((checksum shr shift) and 255)
-  result = move(w.data)
+    dst.addByte byte((checksum shr shift) and 255)
 
 func needsWidePositions(size: int): bool {.inline.} =
   # One-based positions count from the start of the entire input.
   size > high(int32)
 
-proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): string =
+proc addDeflate*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) =
+  ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
+  ## The storage for `src` must be separate from `dst`.
+  if needsWidePositions(src.len):
+    encode[int, typeof(dst)](dst, src, level)
+  else:
+    encode[int32, typeof(dst)](dst, src, level)
+
+proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
   ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
   ## more of the 32 KiB history for matches. More search usually, not always,
   ## gives smaller output. Each block costs at most as much as storing it,
   ## with up to 65535 input bytes per block.
-  if needsWidePositions(src.len):
-    result = encode[int](src, level)
-  else:
-    result = encode[int32](src, level)
+  result = newSeqOfCap[byte](min(src.len, BlockSize) + 11)
+  addDeflate(result, src, level)

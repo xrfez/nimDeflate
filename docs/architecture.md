@@ -2,7 +2,7 @@
 
 ## Modules
 
-- `src/nimDeflate.nim` re-exports the decoding API and the `deflate` proc.
+- `src/nimDeflate.nim` re-exports the decoding and encoding APIs.
 - `src/nimDeflate/inflate.nim` decodes raw Deflate and validates the zlib wrapper.
 - `src/nimDeflate/deflate.nim` builds blocks from bytes and writes the zlib wrapper.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
@@ -23,7 +23,7 @@ decides every failure.
 
 The encoder imports `huffman` and the Adler-32 helper from `inflate`. Both encoder
 modules use only the standard library beyond those imports. The public facade
-exports the compressor entry point and keeps the encoding helpers internal.
+exports the compressor entry points and keeps the encoding helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
 cost of storing the bytes (including alignment), using fixed Huffman codes, and
@@ -50,8 +50,12 @@ The returned sequence retains capacity of at most about twice the decoded length
 it grows, the old and the new allocation can both exist for the time of the copy.
 The fast loop borrows the buffer only while its size stays fixed.
 
-The encoder returns a new string with the entire zlib stream. Levels 1 through 9
-keep 32,768 hash buckets and a ring of back links across blocks. The ring rounds
+`deflate` returns a byte sequence. `addDeflate` writes directly into a caller's
+string or byte sequence after its existing bytes. Both write a complete zlib stream.
+The bit writer tracks pending bits independently of the destination length.
+
+Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across
+blocks. The ring rounds
 the input length up to a power of two, with at least one and at most 32,768
 entries. Both tables store one-based positions in 32 bits for inputs below
 2 GiB and in 64 bits for larger inputs. The encoder buffers tokens for at most

@@ -67,12 +67,14 @@ import nimDeflate
 let data = [byte('h'), byte('i')]
 let compressed = deflate(data)
 var dst: array[data.len, byte]
-let decoded = inflateInto(compressed.toOpenArrayByte(0, compressed.high), dst)
+let decoded = inflateInto(compressed, dst)
 if decoded.ok():
   echo char(dst[0]), char(dst[1]) # hi
 else:
   echo describe(decoded.status)
 ```
+
+Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
 
 ## Running the tests
 
