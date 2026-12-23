@@ -19,7 +19,8 @@
 ## input and output in allocations of exactly their size (an address sanitizer
 ## then sees a read or write past either).
 ## Status, both counts and every byte of the buffer (and of the guard behind it) must be
-## equal. `-d:inflateDiffInputs=N` runs N inputs (the suite runs a few seconds' worth).
+## equal. The growing form decodes each input again, limited to the buffer's size.
+## `-d:inflateDiffInputs=N` runs N inputs (the suite runs a few seconds' worth).
 ##
 ## Seen to fail: with the over-subscription test in `build` taken out, the
 ## three sets of ones were taken ("over-subscribed code lengths: isOk");
@@ -27,13 +28,15 @@
 ## distance check `d > o` dropped, an index defect (in a danger build, "wrote past
 ## the buffer" and the assertion expecting `isBadDistance`); with the Adler-32
 ## comparison dropped, "wrong Adler-32 must be refused"; with its batches no longer
-## bounded at 5552 bytes, "fixed Adler-32 vector".
+## bounded at 5552 bytes, "fixed Adler-32 vector"; without the last `setLen` of the
+## growing form, "growing zlib differs from fixed". Omitting either fixed stored
+## bound raised an index defect.
 ##
 ## Runs alone: one check measures time
 
-import std/[sequtils, times]
+import std/[assertions, sequtils, times]
 import nimDeflate/inflate
-import utils/deflatewrite
+import utils/[deflatewrite, inflateprobe]
 from utils/inflateref import nil
 
 const Guard = 64
@@ -101,6 +104,12 @@ proc roundTrip(data: seq[byte]) =
       doAssert r.status == isOk, "kind " & $kind & " of " & $data.len & ": " & $r.status
       doAssert r.written == data.len and r.used == z.len
       doAssert g and back == data, "kind " & $kind & " of " & $data.len & " differs"
+      let grown = inflate(z, int.high)
+      doAssert grown.status == r.status and grown.used == r.used and grown.data == back,
+        "growing zlib differs from fixed"
+      let raw = z.toOpenArray(2, z.len - 5).inflateRaw(int.high)
+      doAssert raw.status == isOk and raw.used == z.len - 6 and raw.data == back,
+        "growing raw differs from fixed"
 
 proc dynamicHeader(w: var BitWriter, litLens, distLens: openArray[int], final = true) =
   ## A dynamic block header writing every length with a 4-bit code for 0..15.
@@ -241,6 +250,7 @@ proc sameResults(z: openArray[byte], size, seed: int, raw: bool): InflateStatus 
   doAssert a == b,
     "raw " & $raw & " size " & $size & " status " & $ra.status & " written " &
       $ra.written & ": the buffers differ"
+  checkGrowing(zs, ra, a.toOpenArray(0, size - 1), not raw)
   result = ra.status
 
 proc differential(inputs: int): int =
