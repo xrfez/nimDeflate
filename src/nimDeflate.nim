@@ -1,5 +1,5 @@
-## A zlib and raw Deflate reader in plain Nim, for input that cannot be trusted
+## Reads zlib and raw Deflate streams into caller-provided buffers.
 
-proc greeting*(name: string): string =
-  ## The greeting for `name`.
-  "Hello, " & name
+import nimDeflate/inflate
+
+export inflate
