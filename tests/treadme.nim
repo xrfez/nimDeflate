@@ -1,7 +1,7 @@
 ## Compiles the README examples and checks their decoded bytes.
 ##
 ## Changing the Adler-32 checksum in either example failed its decoded-byte check.
-## Setting the first example's limit to zero failed "README growing decode".
+## Setting the first example's limit to zero failed "README round trip".
 
 import std/[assertions, macros, strutils]
 
@@ -27,12 +27,8 @@ macro readmeExamples(checks: varargs[untyped]): untyped =
   result.add newProc(postfix(ident"main", "*"), body = body)
 
 readmeExamples(
-  (
-    block:
-      doAssert decoded.ok() and dst == [byte('a')]
-      doAssert grown.status == isOk and grown.data == @dst, "README growing decode"
-  ),
-  doAssert(decoded.ok() and dst == [byte('h'), byte('i')]),
+  doAssert(decoded.status == isOk and decoded.data == @data, "README round trip"),
+  doAssert(decoded.status == isOk and dst == [byte('a')], "README buffer decode"),
 )
 
 when isMainModule:

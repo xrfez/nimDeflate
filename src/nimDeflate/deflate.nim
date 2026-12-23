@@ -94,6 +94,7 @@ proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int):
   if limit >= 3:
     # Index skipped bytes only when the next search needs them. This also
     # inserts triples that straddle a block boundary.
+    # The ring length is a power of two, so `and mask` wraps an index.
     let mask = h.previous.len - 1
     while h.indexed < pos:
       let key = bucket(src, h.indexed)

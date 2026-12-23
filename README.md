@@ -34,21 +34,32 @@ In a project's nimble file:
 
     requires "https://github.com/xrfez/nimDeflate >= 0.2.0"
 
-## Example
+## Compress and read back
+
+```nim
+import nimDeflate
+
+let data = [byte('h'), byte('i')]
+let packed = deflate(data)
+let decoded = inflate(packed, limit = 100)
+if decoded.status == isOk:
+  echo char(decoded.data[0]), char(decoded.data[1]) # hi
+else:
+  echo describe(decoded.status)
+```
+
+Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
+Use `deflateRaw` or `addDeflateRaw` to write raw Deflate.
+
+## Read into a buffer
 
 ```nim
 import nimDeflate
 
 let src = [0x78'u8, 0x9C, 0x4B, 0x04, 0x00, 0x00, 0x62, 0x00, 0x62]
-let grown = inflate(src, limit = 64)
-if grown.status == isOk:
-  echo grown.data.len # 1
-else:
-  echo describe(grown.status)
-
 var dst: array[1, byte]
 let decoded = inflateInto(src, dst)
-if decoded.ok():
+if decoded.status == isOk:
   echo char(dst[0]) # a
 else:
   echo describe(decoded.status)
@@ -58,24 +69,6 @@ Use `inflateRaw` or `inflateRawInto` for input without the zlib wrapper.
 
 See the
 [architecture and decoding contract](docs/architecture.md) for status and buffer details.
-
-## Compress and read back
-
-```nim
-import nimDeflate
-
-let data = [byte('h'), byte('i')]
-let compressed = deflate(data)
-var dst: array[data.len, byte]
-let decoded = inflateInto(compressed, dst)
-if decoded.ok():
-  echo char(dst[0]), char(dst[1]) # hi
-else:
-  echo describe(decoded.status)
-```
-
-Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
-Use `deflateRaw` or `addDeflateRaw` to write raw Deflate.
 
 ## Running the tests
 

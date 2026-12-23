@@ -4,7 +4,8 @@
 
 - `src/nimDeflate.nim` re-exports the decoding and encoding APIs.
 - `src/nimDeflate/inflate.nim` decodes raw Deflate and validates the zlib wrapper.
-- `src/nimDeflate/deflate.nim` builds blocks from bytes and writes the zlib wrapper.
+- `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the zlib wrapper
+  for zlib streams.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
 - `tests/utils/deflatewrite.nim` writes fixtures. `tests/utils/inflateref.nim` is the
   byte-at-a-time reference used to compare status, counts, and destination bytes.
@@ -52,15 +53,16 @@ The fast loop borrows the buffer only while its size stays fixed.
 
 `deflate` and `deflateRaw` return byte sequences. `addDeflate` and `addDeflateRaw`
 write directly into a caller's string or byte sequence after its existing bytes.
-The zlib encoder adds a header and checksum around the raw Deflate blocks.
-The bit writer tracks pending bits independently of the destination length.
+The source and destination must use separate storage. The same block writer
+serves all four calls. It tracks pending bits independently of the destination
+length and pads the final block to a byte boundary. The zlib encoder writes a
+two-byte header before the blocks and a four-byte Adler-32 checksum afterward.
 
-Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across
-blocks. The ring rounds
-the input length up to a power of two, with at least one and at most 32,768
-entries. Both tables store one-based positions in 32 bits for inputs below
-2 GiB and in 64 bits for larger inputs. The encoder buffers tokens for at most
-one block of 65,535 input bytes. Level 0 skips both tables and the token buffer.
+Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across blocks.
+The ring rounds the input length up to a power of two, with at least one and at
+most 32,768 entries. Both tables store one-based positions in 32 bits for inputs
+below 2 GiB and in 64 bits for larger inputs. The encoder buffers tokens for at
+most one block of 65,535 input bytes. Level 0 skips both tables and the token buffer.
 
 ## Decoding contract
 

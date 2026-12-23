@@ -7,10 +7,12 @@
 ## index defects. Raising the header width limit produced a bad table.
 ## Setting Flags[6] to 218 instead of 156 failed the level-byte check.
 ## A fixed ring wasted space on short inputs. Removing its cap exceeded the
-## window, and forcing 32-bit positions failed the 2 GiB boundary check.
+## window. The 2 GiB boundary check covers only `needsWidePositions` and failed
+## when that predicate always selected 32-bit positions.
 ## The old string return type failed to compile when checked as `seq[byte]`.
 ## Clearing the zlib destination before encoding failed "append must preserve byte prefix".
 ## Adding a byte to the empty raw stream failed "raw stream differs from zlib payload".
+## Sending a byte directly to string.add failed to compile with a type mismatch.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
