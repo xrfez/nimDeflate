@@ -107,7 +107,7 @@ func describe*(s: InflateStatus): string =
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
-  of isNoAdler: "the checksum is missing"
+  of isNoAdler: "the checksum is missing or incomplete"
   of isBadAdler: "the checksum does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"

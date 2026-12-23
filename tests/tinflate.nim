@@ -31,8 +31,9 @@
 ## bounded at 5552 bytes, "fixed Adler-32 vector"; without the last `setLen` of the
 ## growing form, "growing zlib differs from fixed". Omitting either fixed stored
 ## bound raised an index defect.
-## Keeping `isTruncated` for a cut checksum failed for the fixed decoder and
-## for the reference decoder when the production decoder gave `isNoAdler`.
+## A cut checksum that gives `isTruncated` again fails `r.status == isNoAdler`
+## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoAdler)`
+## still saying "the checksum is missing" fails that block's description check.
 ##
 ## Runs alone: one check measures time
 
@@ -544,7 +545,7 @@ proc main*() =
         let st = status(z.toOpenArray(0, cut - 1), data.len)
         doAssert st == isTruncated, "cut at " & $cut & " of " & $z.len & ": " & $st
   block missing_checksum:
-    doAssert describe(isNoAdler) == "the checksum is missing"
+    doAssert describe(isNoAdler) == "the checksum is missing or incomplete"
     for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:
       for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
         let blockEnd = z.len - 4

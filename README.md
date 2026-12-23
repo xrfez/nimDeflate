@@ -18,6 +18,8 @@ pure Nim with no external dependencies.
   differs from the buffer's size. The zlib reader also checks the header and Adler-32
   checksum and reports trailing bytes. The raw reader reports where the final block ends
   in `used`.
+- A stream whose data is complete but whose checksum is missing or wrong is told apart
+  from one that ends too soon (`isNoAdler`, `isBadAdler`, `isTruncated`).
 
 ## Not yet
 
@@ -32,7 +34,7 @@ Requires Nim 2.4.2 or newer.
 
 In a project's nimble file:
 
-    requires "https://github.com/xrfez/nimDeflate >= 0.2.0"
+    requires "https://github.com/xrfez/nimDeflate >= 0.3.0"
 
 ## Compress and read back
 
@@ -42,7 +44,7 @@ import nimDeflate
 let data = [byte('h'), byte('i')]
 let packed = deflate(data)
 let decoded = inflate(packed, limit = 100)
-if decoded.status == isOk:
+if decoded.ok:
   echo char(decoded.data[0]), char(decoded.data[1]) # hi
 else:
   echo describe(decoded.status)
@@ -59,7 +61,7 @@ import nimDeflate
 let src = [0x78'u8, 0x9C, 0x4B, 0x04, 0x00, 0x00, 0x62, 0x00, 0x62]
 var dst: array[1, byte]
 let decoded = inflateInto(src, dst)
-if decoded.status == isOk:
+if decoded.ok:
   echo char(dst[0]) # a
 else:
   echo describe(decoded.status)

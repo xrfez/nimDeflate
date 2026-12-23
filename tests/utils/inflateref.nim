@@ -19,8 +19,8 @@
 ## is the single incomplete set RFC 1951 allows), a code length repeat with
 ## nothing to repeat or past the table, a symbol that has no meaning (286,
 ## 287, distance 30, 31), a distance reaching before the first byte written,
-## input that ends inside the stream, a wrong Adler-32, and bytes after the
-## Adler-32.
+## input that ends inside the stream, a missing or incomplete Adler-32
+## (`isNoAdler`), a wrong Adler-32, and bytes after the Adler-32.
 
 import std/endians
 
@@ -43,7 +43,7 @@ type
 
   InflateResult* = object
     status*: InflateStatus
-    written*: int ## bytes written to the buffer (valid up to a refusal)
+    written*: int ## bytes written, unverified on `isNoAdler` or `isBadAdler`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
 
 const
@@ -92,7 +92,7 @@ func describe*(s: InflateStatus): string =
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
-  of isNoAdler: "the checksum is missing"
+  of isNoAdler: "the checksum is missing or incomplete"
   of isBadAdler: "the checksum does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
