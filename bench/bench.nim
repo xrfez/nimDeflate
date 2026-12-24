@@ -17,6 +17,8 @@ type
     raw, encoded: seq[string]
     buffer: seq[byte]
 
+  CheckError = object of CatchableError
+
 const
   Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9]
   Rounds = 10
@@ -60,6 +62,74 @@ when defined(zippy):
     else:
       for record in batch.raw:
         result += compress(record, Levels[op], dfZlib).len
+
+proc toText(bytes: openArray[byte]): string =
+  result = newString(bytes.len)
+  for i, b in bytes:
+    result[i] = char(b)
+
+proc deflated(raw: seq[string], level: range[0 .. 9]): seq[string] =
+  for record in raw:
+    result.add toText(deflate(bytesOf(record), level))
+
+proc inflated(packed, raw: seq[string]): seq[string] =
+  # Each packed record goes back through this library, limited to its original size.
+  for i, record in packed:
+    result.add toText(inflate(bytesOf(record), limit = raw[i].len).data)
+
+proc nimOutput(batch: var Batch, op: Operation): seq[string] =
+  case op
+  of Into:
+    for record in batch.encoded:
+      let decoded = inflateInto(bytesOf(record), batch.buffer)
+      result.add toText(batch.buffer.toOpenArray(0, decoded.written - 1))
+  of Limited:
+    for record in batch.encoded:
+      result.add toText(inflate(bytesOf(record), limit = batch.buffer.len).data)
+  of Level1, Level6, Level9:
+    result = inflated(deflated(batch.raw, Levels[op]), batch.raw)
+
+proc zlibOutput(p: Process, dir: string, op: Operation, raw: seq[string]): seq[string] =
+  p.inputStream.writeLine("check " & $Levels[op])
+  p.inputStream.flush()
+  discard p.outputStream.readLine()
+  let saved = load(dir / "python-out")
+  if Levels[op] == 0:
+    result = saved
+  else:
+    result = inflated(saved, raw)
+
+when defined(zippy):
+  proc zippyOutput(batch: Batch, op: Operation): seq[string] =
+    if Levels[op] == 0:
+      for record in batch.encoded:
+        result.add uncompress(record, dfZlib)
+    else:
+      var packed: seq[string]
+      for record in batch.raw:
+        packed.add compress(record, Levels[op], dfZlib)
+      result = inflated(packed, batch.raw)
+
+proc verify(name: string, op: Operation, side: string, got, want: seq[string]) =
+  # Stops at the first record that differs from its original, naming row and side.
+  if got.len != want.len:
+    raise newException(
+      CheckError,
+      &"check failed: {name} {$op}, {side} side: {got.len} records, expected {want.len}",
+    )
+  for i in 0 ..< want.len:
+    if got[i] != want[i]:
+      raise newException(
+        CheckError,
+        &"check failed: {name} {$op}, {side} side: record {i} differs from the original",
+      )
+
+proc verifyRow(batch: var Batch, p: Process, dir, name: string, op: Operation) =
+  # Runs before the timed rounds: every side must give back the original records.
+  verify(name, op, "Nim", nimOutput(batch, op), batch.raw)
+  verify(name, op, "zlib", zlibOutput(p, dir, op, batch.raw), batch.raw)
+  when defined(zippy):
+    verify(name, op, "zippy", zippyOutput(batch, op), batch.raw)
 
 proc sampleZlib(p: Process, op: Operation): tuple[measured: Sample, loopNs: int64] =
   p.inputStream.writeLine(Levels[op])
@@ -110,6 +180,7 @@ proc meetsBar(op: Operation, tiny: bool, timeRatio, sizeRatio: float): bool =
 proc row(
     batch: var Batch, p: Process, dir, name, valgrind: string, op: Operation
 ): bool =
+  verifyRow(batch, p, dir, name, op)
   var ours, baseline: Sample = (int64.high, 0)
   var loopNs = int64.high
   when defined(zippy):
@@ -158,6 +229,8 @@ proc row(
     line.add &" {other.ns.float / 1e6:>9.3f}"
     if comp:
       line.add &" {other.bytes:>10}"
+    else:
+      line.add " ".repeat(11)
   if valgrind.len != 0:
     line.add &" {instructions(valgrind, dir, op):>14}"
   echo line
@@ -219,4 +292,8 @@ when isMainModule:
       bytes = batch.run(op)
     echo bytes
   else:
-    benchmark("--ir" in args)
+    try:
+      benchmark("--ir" in args)
+    except CheckError as err:
+      echo err.msg
+      quit 1

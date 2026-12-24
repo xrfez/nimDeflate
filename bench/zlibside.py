@@ -40,16 +40,28 @@ def save(path, records):
     with path.open("wb") as out:
         for record in records:
             out.write(str(len(record)).encode() + b"\n" + record)
+
+def outputs(level, raw, encoded, size):
+    """What a row's run produces: the records decoded at level 0, else compressed."""
+    if level:
+        return [zlib.compress(record, level) for record in raw]
+    return [zlib.decompress(record, 15, size) for record in encoded]
+
 raw = corpus(sys.argv[1])
 directory = Path(sys.argv[2])
 encoded = [zlib.compress(record, 6) for record in raw]
+size = len(raw[0])
 save(directory / "raw", raw)
 save(directory / "zlib", encoded)
 print(sys.version.split()[0], zlib.ZLIB_RUNTIME_VERSION, flush=True)
 for line in sys.stdin:
+    if line.startswith("check "):
+        level = int(line.split()[1])
+        save(directory / "python-out", outputs(level, raw, encoded, size))
+        print("saved", flush=True)
+        continue
     level = int(line)
     records = raw if level else encoded
-    size = len(raw[0])
     start = time.perf_counter_ns()
     if level:
         total = sum(len(zlib.compress(record, level)) for record in records)

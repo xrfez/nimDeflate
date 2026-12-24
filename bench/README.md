@@ -16,8 +16,18 @@ The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
 128-byte text records and 64 KiB of text. Both Nim decoders use the same zlib
 level-6 streams. `inflateInto` reuses a preallocated buffer and `inflate`
-receives an exact output limit. Compression rows report total zlib-format bytes
-and time at levels 1, 6 and 9.
+receives an exact output limit. `zlib.decompress` gives a fresh `bytes` for every
+call, while `inflateInto` fills a buffer that is reused; the `inflate` row
+allocates its output for each record, like zlib's row. Compression rows report
+total zlib-format bytes and time at levels 1, 6 and 9.
+
+Before any timing, each row checks every side's output against the original
+records, length included. A decode must give back the original bytes; a
+compressed stream, decoded by this library, must give back the original. The
+zippy column is checked the same way. A mismatch stops the run with a line
+naming the row and the side (for example
+`check failed: text inflateInto, zlib side: record 0 differs from the original`)
+and exits with code 1.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation, alternating the order of nimDeflate
