@@ -11,7 +11,7 @@
 
 from std/bitops import fastLog2
 from std/math import nextPowerOfTwo
-from ./inflate import adler32
+from ./adler32 import adler32
 import ./huffman
 
 const
