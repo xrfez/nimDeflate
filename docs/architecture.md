@@ -36,6 +36,7 @@
 - `tests/fuzz/fdeflate.nim` is the compressor's libFuzzer target. It and
   `tests/tfuzzdeflate.nim` share `tests/utils/deflateprobe.nim`, which reads back what
   the zlib and raw Deflate writers wrote.
+- `tools/fuzz.nim` is `nim fuzz`: it builds both targets, seeds them and runs them side by side.
 
 ## Layers and import rules
 
