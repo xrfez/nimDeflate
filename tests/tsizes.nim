@@ -1,4 +1,4 @@
-## Bounds on the sizes of deterministic inputs at levels 1, 6, and 9: five kinds
+## Bounds on the sizes of deterministic inputs at levels 1, 6, 7, and 9: five kinds
 ## of 150,000 bytes and two noisy images of 20,000.
 ## Removing the limit on three-byte matches at levels 4 to 9 exceeded the bounds
 ## of JSON and base64 at levels 6 and 9. Applying it at levels 1 to 3 too
@@ -125,19 +125,19 @@ proc dna(g: var Generator): string =
   result.setLen(DataSize)
 
 proc main*() =
-  ## Checks compressed size bounds at levels 1, 6, and 9 for JSON, base64,
+  ## Checks compressed size bounds at levels 1, 6, 7, and 9 for JSON, base64,
   ## noisy grayscale, flat UI, FASTA, and small noisy RGB and grayscale images.
   const
-    Levels = [1, 6, 9]
+    Levels = [1, 6, 7, 9]
     # Each limit is the measured byte count plus at most 0.3%.
-    Bounds: array[Kind, array[3, int]] = [
-      [34638, 26737, 25175], # JSON
-      [116257, 113649, 113649], # base64
-      [113847, 120360, 120360], # noisy grayscale
-      [3399, 1165, 1144], # flat UI
-      [50985, 38542, 27524], # FASTA
-      [16674, 16924, 16924], # 20,000-byte RGB
-      [17057, 17363, 17363], # 20,000-byte grayscale
+    Bounds: array[Kind, array[4, int]] = [
+      [34638, 27215, 26508, 25175], # JSON
+      [116257, 113649, 113940, 113649], # base64
+      [113847, 120360, 120360, 120360], # noisy grayscale
+      [3399, 1165, 1146, 1144], # flat UI
+      [50985, 38542, 32849, 27524], # FASTA
+      [16674, 16924, 16924, 16924], # 20,000-byte RGB
+      [17057, 17363, 17386, 17363], # 20,000-byte grayscale
     ]
   for kind in Kind:
     var g = Generator(state: 0x9E3779B9'u32)
