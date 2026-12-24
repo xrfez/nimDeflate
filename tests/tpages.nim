@@ -1,5 +1,5 @@
 ## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
-## a link leads nowhere, when a page cannot be reached from docs/index.md, when README.md grows past
+## a link leads to a missing file or heading, when a page is unreachable, when README.md grows past
 ## `ReadmeLines` or does not lead to docs/index.md, when docs/api.md is not what `nim apidoc` writes,
 ## and when an example does not compile and run.
 ##
@@ -13,8 +13,10 @@
 ## fences also ran, and an example without its own import failed to compile.
 ## Changing a fence to ```nim extra, ```nim,extra or ```nim fragment more made this
 ## test fail with the page name.
+## Removing the heading assertion made the missing-heading checks fail.
 
-import std/[algorithm, os, osproc, sets, strutils, tempfiles]
+import std/[algorithm, os, osproc, sequtils, sets, strutils, tables, tempfiles]
+from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
 import ../tools/apidoc
 
 const
@@ -65,7 +67,7 @@ iterator places(page: string): (Place, string) =
       yield (text, line)
 
 proc links(page: string): seq[string] =
-  ## The files the Markdown links of `page` name, code blocks left out.
+  ## The local Markdown link destinations of `page`, including headings, outside code blocks.
   for place, line in page.places:
     if place != text:
       continue
@@ -74,10 +76,46 @@ proc links(page: string): seq[string] =
       let stop = line.find(')', at)
       if stop < 0:
         break
-      let target = line[at + 2 ..< stop].split('#')[0]
-      if target.len > 0 and ":" notin target:
+      let target = line[at + 2 ..< stop]
+      let separator = target.find({':', '#'})
+      if target.len > 0 and (separator < 0 or target[separator] == '#'):
         result.add target
       at = line.find("](", stop)
+
+proc headings(page: string): HashSet[string] =
+  ## Repository heading IDs use lowercase, hyphens for spaces, and numeric suffixes for repeats.
+  var seen: CountTable[string]
+  for place, line in page.places:
+    if place == text:
+      let title = line.strip(trailing = false, chars = {'#'})
+      if title.len < line.len and title.startsWith(" "):
+        var name = ""
+        for letter in title.strip.runes:
+          if letter == Rune(' '):
+            name.add '-'
+          elif letter.isAlpha or letter.size > 1 or char(letter) in Digits + {'-', '_'}:
+            name.add $letter.toLower
+        let count = seen[name]
+        result.incl(
+          if count == 0:
+            name
+          else:
+            name & "-" & $count
+        )
+        seen.inc name
+
+proc checkLink(root, page, link: string) =
+  let parts = link.split('#', maxsplit = 1)
+  let target =
+    if parts[0].len == 0:
+      page
+    else:
+      page.parentDir / parts[0]
+  doAssert fileExists(target) or dirExists(target),
+    page.relativePath(root) & " links to " & link & ", which is not there"
+  if parts.len == 2 and target.endsWith(".md"):
+    doAssert parts[1] in target.headings,
+      page.relativePath(root) & " links to " & link & ", a heading that is not there"
 
 iterator examples(page: string): string =
   ## Each complete example is a separate Nim program.
@@ -96,16 +134,14 @@ iterator examples(page: string): string =
 proc checkLinks(root, index: string, pages: seq[string]) =
   for page in pages:
     for link in page.links:
-      let target = page.parentDir / link
-      doAssert fileExists(target) or dirExists(target),
-        page.relativePath(root) & " links to " & link & ", which is not there"
+      checkLink(root, page, link)
 
   var reached = [index].toHashSet
   var next = @[index]
   while next.len > 0:
     let page = next.pop
     for link in page.links:
-      let target = normalizedPath(page.parentDir / link)
+      let target = normalizedPath(page.parentDir / link.split('#', maxsplit = 1)[0])
       if target.endsWith(".md") and fileExists(target) and
           not reached.containsOrIncl(target):
         next.add target
@@ -153,11 +189,16 @@ proc main*() =
     if page.endsWith(".md"):
       pages.add page
   pages.sort
+  doAssertRaises(AssertionDefect):
+    checkLink(root, index, "limits.md#no-such-heading")
+  doAssertRaises(AssertionDefect):
+    checkLink(root, index, "#no-such-heading")
   checkLinks(root, index, pages)
 
   doAssert readFile(readme).countLines <= ReadmeLines,
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
-  doAssert "docs/index.md" in readme.links, "README.md does not lead to docs/index.md"
+  doAssert readme.links.anyIt(it.split('#', maxsplit = 1)[0] == "docs/index.md"),
+    "README.md does not lead to docs/index.md"
 
   when not defined(windows): # The compiler words some effects by platform.
     doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
