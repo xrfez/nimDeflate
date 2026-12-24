@@ -6,9 +6,9 @@ wrapped then raw, then one gzip stream with window 31). Then decode the Nim
 streams in order (levels 0..9, zlib then raw then gzip, return value then byte
 and string appends). Each reply
 gives the bytes used (little-endian uint32, zero on rejection) and an output
-blob. With the flag set, follow each zlib or raw triple of replies with ten damaged
-streams from each writer (Nim then zlib), each with its own reply.
-End each mutated level with ten damaged gzip streams from zlib.
+blob; for a rejected stream the blob is what zlib gave before it stopped.
+With the flag set, follow each triple of replies with ten damaged streams from
+each writer (Nim then zlib), each with its own reply.
 """
 
 import random
@@ -33,12 +33,25 @@ def compress(out, data):
                 write_blob(out, encoder.compress(data) + encoder.flush())
 
 
+def decode_prefix(stream, window):
+    """What zlib gives before it raises. The raising call's output is lost, so
+    the stream is fed one byte at a time."""
+    decoder = zlib.decompressobj(window)
+    data = bytearray()
+    try:
+        for start in range(len(stream)):
+            data += decoder.decompress(stream[start:start + 1])
+    except zlib.error:
+        pass
+    return bytes(data)
+
+
 def decode(stream, window, exact):
     decoder = zlib.decompressobj(window)
     try:
         data = decoder.decompress(stream)
     except zlib.error:
-        data = b""
+        return 0, decode_prefix(stream, window)
     used = len(stream) - len(decoder.unused_data) if decoder.eof else 0
     if exact and decoder.unused_data:
         used = 0
@@ -78,20 +91,17 @@ def check(src, out, mutate, rng, gzip_rng):
     data = read_blob(src)
     compress(out, data)
     for level in range(10):
-        for window in (15, -15):
+        for window in (15, -15, 31):
             stream = read_blob(src)
             reply(out, stream, window)
             reply(out, read_blob(src), window)
             reply(out, read_blob(src), window)
             if mutate:
                 encoder = zlib.compressobj(level, wbits=window)
-                damage(out, stream, window, rng)
-                damage(out, encoder.compress(data) + encoder.flush(), window, rng)
-        for _ in range(3):
-            reply(out, read_blob(src), 31)
-        if mutate:
-            encoder = zlib.compressobj(level, wbits=31)
-            damage(out, encoder.compress(data) + encoder.flush(), 31, gzip_rng)
+                # Its own generator keeps gzip from moving the other formats' damage.
+                chosen = gzip_rng if window == 31 else rng
+                damage(out, stream, window, chosen)
+                damage(out, encoder.compress(data) + encoder.flush(), window, chosen)
 
 
 # A complete zlib member alone cannot prove the writer stopped there.

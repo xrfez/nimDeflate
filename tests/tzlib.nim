@@ -1,10 +1,13 @@
 ## All six Nim readers decode streams made by zlib. zlib reads each Nim writer's output to
-## the exact end. On damaged streams, both must agree on success, data and bytes used.
+## the exact end. Cut and changed streams of both writers get the same verdict from zlib
+## and from us. For an accepted stream the data and the bytes used are equal. For a
+## refused one, what zlib gave before it stopped is the beginning of our data.
 ## Nim writes requests, one Python process answers, and Nim compares the results.
 ## Without Python 3.8 or newer with zlib, skip locally and fail if CI is set.
 ## The gzip comparisons failed to compile without gunzip and gunzipInto.
 ## The writer comparison failed to compile without gzip and addGzip.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
+## The refused comparison failed when a failed decode returned its first byte changed.
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
 import nimDeflate
@@ -140,8 +143,8 @@ proc checkDamage(f: File, window: int, label: string) =
     let context = label & " mutation " & $i
     doAssert decoded.ok == (used != 0),
       context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
-    # zlib answers with an empty blob when it refuses, so a buffer of that
-    # size is isTooLong and hides a check the fixed reader skipped.
+    # zlib's data for a refused stream may be short, and a buffer of that size
+    # is isTooLong, which hides a check the fixed reader skipped.
     var dst = newSeq[byte](decoded.data.len)
     let fixed = readFixed(stream, dst, window)
     doAssert fixed.ok == (used != 0),
@@ -150,6 +153,12 @@ proc checkDamage(f: File, window: int, label: string) =
       doAssert decoded.used == used and decoded.data == data,
         context & " input " & $stream
       doAssert fixed.used == used and fixed.written == data.len and dst == data, context
+    else:
+      # zlib gives no `used` here, and loses the output of the call that raises,
+      # so its data is only a prefix. `limit` is never below its length, so
+      # reaching our limit cannot make ours the shorter one.
+      doAssert decoded.data.len >= data.len and decoded.data[0 ..< data.len] == data,
+        context & " " & $decoded.status & " prefix " & $data.len & " input " & $stream
 
 proc checkWritten(f: File, input: Sample, label: string) =
   for path in ["return", "append bytes", "append string"]:
@@ -160,15 +169,12 @@ proc checkWritten(f: File, input: Sample, label: string) =
 proc checkWriters(f: File, input: Sample) =
   for level in 0 .. 9:
     let label = input.name & " level " & $level
-    for window in [15, -15]:
+    for window in [15, -15, 31]:
       let format = label & " window " & $window
       f.checkWritten(input, format)
       if input.mutate:
         for writer in ["Nim", "zlib"]:
           f.checkDamage(window, format & " " & writer)
-    f.checkWritten(input, label & " gzip")
-    if input.mutate:
-      f.checkDamage(31, label & " gzip")
 
 proc pythonCode(
     python: string, args: openArray[string]
