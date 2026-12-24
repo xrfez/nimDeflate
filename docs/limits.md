@@ -39,9 +39,10 @@ Both forms report an `InflateStatus` in `status` and the input byte count in `us
 counts the returned bytes, including partial output on failure.
 `ok` returns true for either result type when its status is `isOk`.
 
-`feed` reports the same statuses in a `FeedResult`. Its `status` is the outcome once `state`
-is `fsDone` and `isTruncated` before that; `ok` is true only then and with `isOk`. Its `used` and `total` count the
-whole stream, `consumed` and `written` one call. It never gives `isTooShort`.
+`feed` reports the same statuses in a `FeedResult`. Its `status` is the outcome once
+`state` is `fsDone` and `isTruncated` before that; `ok` is true only then and with
+`isOk`. Its `used` and `total` count the whole stream, `consumed` and `written` one
+call. It never gives `isTooShort`.
 
 Use `describe(status)` for a short diagnostic.
 

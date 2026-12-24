@@ -14,6 +14,9 @@ type
 
   FeedResult* = object ## Progress in one call and cumulative stream counts.
     state*: FeedState
+      ## `fsNeedInput`: offer more input, or `final` with empty input.
+      ## `fsNeedOutput`: offer fresh room and the unconsumed suffix with the
+      ## same `final` flag. `fsDone`: read `status`.
     outcome: InflateStatus # meaningful only at fsDone; read it through `status`
     consumed*: int ## Input bytes accepted in this call.
     written*: int
@@ -54,7 +57,7 @@ func status*(r: FeedResult): InflateStatus {.inline, raises: [].} =
   # A default field value would not do: `var r: FeedResult` ignores it.
   if r.state == fsDone: r.outcome else: isTruncated
 
-func ok*(r: FeedResult): bool {.inline.} =
+func ok*(r: FeedResult): bool {.inline, raises: [].} =
   ## True when the stream is complete and verified: `state` is `fsDone` and
   ## `status` is `isOk`.
   r.state == fsDone and r.status == isOk
@@ -241,10 +244,11 @@ proc feed*(
   ## `consumed` and take `written` bytes on every return; they stand at the
   ## start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input
   ## or signal `final` with empty input. On `fsNeedOutput`, offer fresh room
-  ## and the unconsumed suffix with the same `final` flag. Raw streams leave any suffix to the caller. Zlib and gzip
-  ## require `final` for `isOk`. Gzip checks all members and may accept tentative
-  ## padding or the first magic byte of a new member ahead of `used`.
-  ## After `fsDone`, subsequent calls return the same outcome and zero deltas.
+  ## and the unconsumed suffix with the same `final` flag. Raw streams leave
+  ## any suffix to the caller. Zlib and gzip require `final` for `isOk`. Gzip
+  ## checks all members and may accept tentative padding or the first magic
+  ## byte of a new member ahead of `used`. After `fsDone`, subsequent calls
+  ## return the same outcome and zero deltas.
   var pos, written: int
   var stop = fsNeedInput
   while true:
@@ -282,6 +286,12 @@ proc feed*(
         used: s.used,
         total: s.total,
       )
+  # `$` prints `outcome`; its enum default is `isOk`, which a pause is not.
   result = FeedResult(
-    state: stop, consumed: pos, written: written, used: s.used, total: s.total
+    state: stop,
+    outcome: isTruncated,
+    consumed: pos,
+    written: written,
+    used: s.used,
+    total: s.total,
   )

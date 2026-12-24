@@ -120,8 +120,7 @@ doAssert r.ok
 
 `isTrailing` means that something other than another gzip member or zero padding follows a
 verified member, or that any byte follows a zlib stream. What was written, in this call too,
-is verified, and
-`used` is where the extra bytes begin. The program above rejects such a file; if your format
-allows a suffix, accept `isTrailing` there.
+is verified, and `used` is where the extra bytes begin. The program above rejects such a
+file; if your format allows a suffix, accept `isTrailing` there.
 
 [Limits and errors](../limits.md) says what every status means.
