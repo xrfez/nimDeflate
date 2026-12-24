@@ -11,7 +11,8 @@
 
 ### Reading
 
-- Process Adler-32 in 16-byte blocks to speed up zlib reads and writes.
+- Speed up zlib reads and writes on larger buffers with a faster Adler-32 checksum,
+  including in programs compiled for `x86-64-v3`.
 - Decoding into a growing result takes fewer instructions when the last growth
   stops at the limit or an oversized buffer is released.
 

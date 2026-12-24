@@ -15,7 +15,8 @@
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
 - `src/nimDeflate/adler32.nim` computes Adler-32 in one call or continues a checksum
-  over successive pieces.
+  over successive pieces. Short inputs use a byte loop. Larger inputs use the same
+  32-lane loop in every build and fold the lanes once per batch of up to 5,552 bytes.
 - `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
 - `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
   tables built at compile time and can continue an earlier checksum.
