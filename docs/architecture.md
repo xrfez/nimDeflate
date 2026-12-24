@@ -22,6 +22,10 @@ Huffman blocks have two loops. A fast one, without bounds checks, runs while at 
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and
 decides every failure.
 
+Both loops look a code up in a first-level table indexed with as many bits as the longest
+code of its set has, at most 10. Only those entries are filled, and longer codes are
+decoded bit by bit in the checked loop.
+
 The encoder imports `huffman` and the Adler-32 helper from `inflate`. Both encoder
 modules use only the standard library beyond those imports. The public facade
 exports the compressor entry points and keeps the encoding helpers internal.
@@ -44,7 +48,8 @@ for two destinations.
   limits count as zero. An empty stream can succeed at zero. With the default
   `sizeHint = 0` or a negative hint, allocation waits for the first output byte.
 
-A positive `sizeHint` reserves `min(sizeHint, limit, src.len * 1032)` bytes up front.
+A positive `sizeHint` reserves `min(sizeHint, max(0, limit), src.len * 1032)` bytes
+up front.
 Deflate can produce at most 258 bytes from a two-bit length and distance pair,
 or 1032 bytes per input byte. The decoder checks the bound by division before
 multiplying. An exact hint avoids growth and copying. An underestimate grows
@@ -53,6 +58,7 @@ normally. The hint never changes the status, decoded bytes or input consumed.
 Only the checked loop grows the sequence for literals and matches. Stored blocks
 reserve space only for bytes present in the input and within the limit. Growth
 normally doubles the space, or makes room for the current write if it needs more.
+A literal that finds no room left asks for 128 bytes; the limit and the input's bound may allow less.
 The last growth uses an exact allocation if doubling would exceed either bound.
 If capacity exceeds twice the decoded length, the decoder copies just the decoded
 bytes into a new sequence, even on failure. During growth or this final copy,

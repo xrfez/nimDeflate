@@ -19,8 +19,9 @@ pure Nim with no external dependencies.
   differs from the buffer's size. The zlib reader also checks the header and Adler-32
   checksum and reports trailing bytes. The raw reader reports where the final block ends
   in `used`.
-- A stream whose data is complete but whose checksum is missing or wrong is told apart
-  from one that ends too soon (`isNoAdler`, `isBadAdler`, `isTruncated`).
+- Checksum failures have their own statuses. When the data is complete, `isNoAdler` means
+  the checksum is missing or incomplete, and `isBadAdler` that it is wrong. `isTruncated`
+  means the header or the data ends too soon.
 
 ## Not yet
 
@@ -51,7 +52,8 @@ else:
   echo describe(decoded.status)
 ```
 
-Use `addDeflate(dst, data)` to append a zlib stream directly to a string or byte sequence.
+Use `addDeflate(dst, src)` to append a zlib stream directly to a string or byte sequence.
+`src` must not be a view into `dst`.
 Use `deflateRaw` or `addDeflateRaw` to write raw Deflate.
 
 ## Read into a buffer

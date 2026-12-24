@@ -35,10 +35,18 @@
 ## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoAdler)`
 ## still saying "the checksum is missing" fails that block's description check.
 ##
+## The first-level tables hold as many entries as the longest code needs. With the lookup
+## of `decodeSym` masked to 10 bits whatever the set, a stream with one distance code of
+## one bit gave `isBadCode`. With either mask of `fastCodes` so widened, "an unfilled entry
+## was read". With the size of the tables not capped at 10 bits, an index defect. Taking
+## any checksum for an empty output failed "wrong checksum of no bytes".
+## With `build` filling all 1024 entries and a mask of 1023 for every set that has a
+## code, the check against the generator's longest code failed.
+##
 ## Runs alone: one check measures time
 
-import std/[assertions, sequtils, times]
-import nimDeflate/inflate
+import std/[assertions, importutils, sequtils, times]
+import nimDeflate/inflate {.all.}
 import utils/[deflatewrite, inflateprobe]
 from utils/inflateref import nil
 
@@ -294,6 +302,83 @@ proc differential(inputs: int): int =
           inc done
   result = seen.card
 
+proc chainLens(symbols: openArray[int], longest, n: int): seq[int] =
+  ## Code lengths 1, 2, 3 .. `longest`, `longest` for the first `longest + 1` symbols: a
+  ## complete set whose longest code has exactly `longest` bits.
+  result = newSeq[int](n)
+  for i in 0 .. longest:
+    result[symbols[i]] = min(i + 1, longest)
+
+func longestCode(lens: openArray[int]): int =
+  ## The longest code in `lens`, or 0 when the set has none.
+  result = 0
+  for length in lens:
+    if length > result:
+      result = length
+
+proc chainStream(
+    rng: var Lcg, longest: int, distLens: seq[int]
+): tuple[raw: seq[byte], litLongest, distLongest: int] =
+  ## A raw dynamic block with literal and length codes of up to `longest` bits and the
+  ## distance codes `distLens`, using each code it has. Matches use the distances there
+  ## are only when there is a length code; with a longest code of 1 bit the stream has
+  ## one literal and the end. Hands back the longest code made for each set, 0 when
+  ## that set has no code, so a filled-out table is not hidden by the decoder's mask.
+  const symbols =
+    [97, 256, 257, 98, 270, 99, 265, 100, 284, 101, 0, 258, 102, 255, 285, 103]
+  let lens = chainLens(symbols, longest, 286)
+  let codes = codesOf(lens)
+  let distCodes = codesOf(distLens)
+  let distances = toSeq(0 ..< distLens.len).filterIt(distLens[it] > 0)
+  let usable =
+    symbols[0 .. longest].filterIt(it < 256 or (it > 256 and distances.len > 0))
+  var w = BitWriter()
+  w.dynamicHeader(lens, distLens)
+  for i in 0 ..< 556:
+    # 256 literals first: then no distance used here reaches before the start
+    let sym =
+      if i < 256:
+        97
+      else:
+        usable[rng.next() mod usable.len]
+    w.putCode(codes[sym], lens[sym])
+    if sym > 256:
+      let lenBits = LenExtra[sym - 257].int
+      w.put(rng.next() mod (1 shl lenBits), lenBits)
+      let d = distances[rng.next() mod distances.len]
+      w.putCode(distCodes[d], distLens[d])
+      w.put(rng.next() mod (1 shl DistExtra[d].int), DistExtra[d].int)
+  w.putCode(codes[256], lens[256])
+  result =
+    (raw: w.finish(), litLongest: longestCode(lens), distLongest: longestCode(distLens))
+
+proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
+  ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
+  ## overwritten by a valid one of one bit: the output shows if one is ever read.
+  ## The longest codes are the generator's, not the decoder's masks: a table filled out
+  ## to 10 bits would otherwise poison nothing and still pass.
+  privateAccess(Huff)
+  var rd = Reader()
+  var lit, dist: Huff
+  var header: int
+  doAssert rd.getBits(raw, 3, header)
+  doAssert readDynamic(raw, rd, lit, dist) == isOk
+  doAssert lit.mask.int == (1 shl min(litLongest, 10)) - 1,
+    "literal mask is not its longest code"
+  doAssert dist.mask.int == (1 shl min(distLongest, 10)) - 1,
+    "distance mask is not its longest code"
+  for j in lit.mask.int + 1 ..< lit.fast.len:
+    lit.fast[j] = (90 shl 4) or 1
+    lit.wide[j] = (90 shl 16) or KindLiteral or 1
+  for j in dist.mask.int + 1 ..< dist.fast.len:
+    dist.fast[j] = 1
+    dist.wide[j] = (1 shl 16) or 1
+  var dst = newSeq[byte](want.len + 300)
+  var o = 0
+  let st = inflateCodes(raw, rd, dst.toOpenArray(0, dst.high), dst.len, o, lit, dist)
+  doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
+    "an unfilled entry was read"
+
 proc main*() =
   block adler:
     # Fixed RFC 1950 checksum vectors, including inputs longer than the 5552-byte batch.
@@ -304,6 +389,8 @@ proc main*() =
 
     check(bytesOf("Wikipedia"), [0x11'u8, 0xE6, 0x03, 0x98])
     check(@[], [0'u8, 0, 0, 1])
+    doAssert inflate(@[0x78'u8, 0x9C] & deflateStored([]) & @[0'u8, 0, 0, 2], 0).status ==
+      isBadAdler, "wrong checksum of no bytes"
     check(repeat(0xFF'u8, 1 shl 20), [0x8E'u8, 0x88, 0xEF, 0x11])
     check(repeat(0xFF'u8, 100_000), [0x14'u8, 0x9A, 0x30, 0x2C])
   block round_trips:
@@ -361,6 +448,32 @@ proc main*() =
     var g = true
     let (r, b) = decode(z, 4, g)
     doAssert r.status == isOk and b == bytesOf("aaaa"), $r.status
+  block longest_code_of_each_length:
+    var rng = Lcg(s: 15)
+    # no distance code, the lone one of one bit, then a longest one of 1 to 15 bits
+    var distSets = @[@[0], @[1]]
+    for longest in 1 .. 15:
+      distSets.add chainLens(toSeq(0 .. 15), longest, 16)
+    for longest in 1 .. 15:
+      for distLens in distSets:
+        let (raw, litLongest, distLongest) = chainStream(rng, longest, distLens)
+        var data = newSeq[byte](100_000)
+        data.setLen inflateref.inflateRawInto(raw, data).written
+        for size in [data.len, data.len - 1, data.len + 300]:
+          let expected =
+            if size < data.len:
+              isTooLong
+            elif size > data.len:
+              isTooShort
+            else:
+              isOk
+          doAssert sameResults(raw, size, size, true) == expected
+          doAssert sameResults(zlibWrap(raw, data), size, size, false) == expected
+          var bad = raw
+          bad[rng.next() mod bad.len] = byte(rng.next())
+          discard sameResults(bad, size, size, true)
+          discard sameResults(raw[0 ..< rng.next() mod raw.len], size, size, true)
+        poisoned(raw, data, litLongest, distLongest)
   block rfc_corners:
     # distance 32768, length 258 and 3, empty blocks, many blocks
     let far = randomBytes(32768, 9) & randomBytes(5, 9)
