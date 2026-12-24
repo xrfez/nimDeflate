@@ -7,8 +7,13 @@
 ## Passing no `level`, `sizeHint` or `final` on from a text form failed the
 ## assertion for its call. Without the length check in `toString` an empty result
 ## raised an index defect. A name added to or dropped from the exports failed "public names".
+## Without the check for shared storage `addDeflate`, `addDeflateRaw` and `addGzip` each
+## failed "whole, spare 0", and under `nim asan` read freed memory. Taking only a source
+## that begins where the target does for a shared one failed for the slices, and
+## not copying in a `const` "a slice of the target in a const". Without its test for
+## empty input and target the check raised an index defect.
 
-import std/[algorithm, assertions, sequtils, strutils]
+import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
 
 const
@@ -164,6 +169,66 @@ proc checkStringOutput() =
   doAssert inflateInto(Zlib, text.toOpenArrayByte(0, text.high)).ok
   doAssert text == Text and literal == "............", "string as dst"
 
+proc withRoom[T: string | seq[byte]](data: T, spare: int): T =
+  ## A copy of `data` with capacity for `spare` more bytes, and no more.
+  result =
+    when T is string:
+      newStringOfCap(data.len + spare)
+    else:
+      newSeqOfCap[byte](data.len + spare)
+  result.add data
+  doAssert result.capacity == data.len + spare
+
+template checkOwn(call, view, data: untyped) =
+  ## `call` with a target that is also its source gives what a copy of the source gives.
+  ## Without spare room the target moves at the first byte appended, with 8 bytes
+  ## during the header or the blocks, with 40,000 never.
+  for spare in [0, 8, 40_000]:
+    for level in [0, 6]:
+      var expected = data
+      call(expected, data, level)
+      var whole = data.withRoom(spare)
+      call(whole, whole, level)
+      doAssert whole == expected, astToStr(call) & ", whole, spare " & $spare
+      for part in [0 .. 0, 4 .. data.high - 4, data.high .. data.high, 7 .. 6]:
+        let input = data[part]
+        expected = data
+        call(expected, input, level)
+        var own = data.withRoom(spare)
+        call(own, own.view(part.a, part.b), level)
+        doAssert own == expected, astToStr(call) & ", " & $part & ", spare " & $spare
+
+proc checkOneStorage() =
+  ## `src` in the storage of `dst`: the text form on a `string`, the byte form on both.
+  ## The long input makes two blocks at level 6. The tokens of the second fit where the
+  ## target was before it moved, so a read of freed memory shows without a sanitizer.
+  var random = initRand(1)
+  for size in [200, 18_400]:
+    let data = newSeqWith(size, byte(random.rand(255)))
+    let text = data.chars
+    checkOwn(addDeflate, toOpenArray, text)
+    checkOwn(addDeflateRaw, toOpenArray, text)
+    checkOwn(addGzip, toOpenArray, text)
+    checkOwn(addDeflate, toOpenArrayByte, text)
+    checkOwn(addDeflateRaw, toOpenArrayByte, text)
+    checkOwn(addGzip, toOpenArrayByte, text)
+    checkOwn(addDeflate, toOpenArray, data)
+    checkOwn(addDeflateRaw, toOpenArray, data)
+    checkOwn(addGzip, toOpenArray, data)
+  var empty = newString(0)
+  addGzip(empty, empty)
+  doAssert empty == gzip("").chars, "an empty string as source and target"
+
+func appendedToItself(): (string, seq[byte]) =
+  result = (Text, Text.bytes)
+  addGzip(result[0], result[0])
+  addDeflate(result[1], result[1].toOpenArray(1, 3))
+
+proc checkOneStorageInConst() =
+  const Own = appendedToItself()
+  doAssert Own[0] == Text & gzip(Text).chars, "a string as source and target in a const"
+  doAssert Own[1] == Text.bytes & deflate("ell"), "a slice of the target in a const"
+
 proc checkToString() =
   let packed = gzip(Text)
   doAssert gunzip(packed, Limit).toString == Text, "good stream"
@@ -209,5 +274,7 @@ checkWriters()
 checkReaders()
 checkConst()
 checkStringOutput()
+checkOneStorage()
+checkOneStorageInConst()
 checkToString()
 checkNames()

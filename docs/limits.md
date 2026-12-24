@@ -29,8 +29,8 @@ the input's maximum expansion.
 
 Pass a separate destination of the exact expected size to a fixed-buffer
 decoder. These calls allocate no heap memory. An empty buffer can accept an
-empty decoded stream. Keep the source and destination in separate storage
-when appending compressed bytes with `addDeflate`, `addDeflateRaw` or `addGzip`.
+empty decoded stream. For these calls and for `feed`, input and output must not
+overlap, also when the output buffer is a `string`.
 
 ## What a status means
 

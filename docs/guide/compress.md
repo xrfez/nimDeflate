@@ -41,7 +41,7 @@ opens the file later lacks. Store those sizes beside the records, or choose a li
 ([decode with a size limit](unknown-size.md)).
 
 The append calls avoid a temporary compressed result, though growing `dst` may reallocate its storage.
-Keep the whole `src` in memory for the duration of the call. The compressor reads it in place and
-leaves it unchanged.
+The whole `src` has to be in memory. The compressor reads it in place, or copies it first when
+it is `dst` or a slice of `dst`.
 See [output and buffers](../limits.md#output-and-buffers) and [common mistakes](../limits.md#common-mistakes).
 The [buffer guide](into-a-buffer.md) shows a byte sequence with a raw Deflate stream.

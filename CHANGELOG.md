@@ -32,6 +32,8 @@
 
 ### Writing
 
+- `addDeflate`, `addDeflateRaw` and `addGzip` accept their target, or a slice of it, as
+  the source, as in `addGzip(s, s)`. Until now that could read freed memory.
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
 - Text and JSON compress faster at levels 6 and 7 with a shorter second match search.
 - Sizes from `deflate`, `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw` and

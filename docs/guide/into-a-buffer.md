@@ -19,7 +19,7 @@ doAssert decoded.ok and dst == [byte('a')], "buffer decode"
 
 Use `inflateRawInto` when the container carries raw Deflate. Here the stream is appended after a
 one-byte record type, and the decoder starts at the stream offset. The output buffer holds bytes;
-`toOpenArrayByte` offers a `string` of the right size as one.
+`toOpenArrayByte` offers a `string` of the right size as one. It must not overlap the input.
 
 ```nim
 import nimDeflate

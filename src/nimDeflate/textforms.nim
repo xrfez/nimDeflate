@@ -65,25 +65,28 @@ proc inflateInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
   ## The same for text. To decode into a `string`, size it first and pass
-  ## `text.toOpenArrayByte(0, text.high)` as `dst`.
+  ## `text.toOpenArrayByte(0, text.high)` as `dst`. It must not overlap `src`.
   inflateInto(src.toOpenArrayByte(0, src.high), dst)
 
 proc inflateRawInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
-  ## The same for text. A `string` serves as `dst` as with `inflateInto`.
+  ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
+  ## not overlap `src`.
   inflateRawInto(src.toOpenArrayByte(0, src.high), dst)
 
 proc gunzipInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
-  ## The same for text. A `string` serves as `dst` as with `inflateInto`.
+  ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
+  ## not overlap `src`.
   gunzipInto(src.toOpenArrayByte(0, src.high), dst)
 
 proc feed*[C: char](
     s: var Inflater, src: openArray[C], dst: var openArray[byte], final = false
 ): FeedResult {.inline, raises: [].} =
-  ## The same for text. A `string` serves as `dst` as with `inflateInto`.
+  ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
+  ## not overlap `src`.
   s.feed(src.toOpenArrayByte(0, src.high), dst, final)
 
 func toString*(r: Inflated): string {.raises: [].} =

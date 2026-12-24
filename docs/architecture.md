@@ -121,6 +121,10 @@ bytes into a new sequence, even on failure. During growth or this final copy,
 the old and new allocations can coexist.
 The fast loop borrows the buffer only while its size stays fixed.
 
+Growing the target of an append call can move it. A source that begins inside the
+target is therefore copied before the first byte is appended. The encoder compares
+addresses to find out. A `const` has none, so there it always copies.
+
 The same block writer serves all six encoding calls. It tracks pending bits
 independently of the destination length and pads the final block to a byte boundary.
 
