@@ -33,6 +33,7 @@ proc header(src: openArray[byte], pos: var int): InflateStatus =
     return isBadHeader
   require(7)
   pos += 7
+  # The order of the file (RFC 1952), not of the bits.
   for flag in [Extra, Name, Comment, HeaderCrc]:
     if (flags.int and flag) != 0:
       case flag
@@ -88,7 +89,11 @@ proc decodeGzip(src: openArray[byte], dst: var auto, limit: int): InflateResult 
     result.used += pos
     if not result.ok:
       return
-    checkWrapper trailer(src, dst.toOpenArray(start, result.written - 1), result.used)
+    if result.written == start:
+      # an empty member may have no storage to take a view of
+      checkWrapper trailer(src, src.toOpenArray(0, -1), result.used)
+    else:
+      checkWrapper trailer(src, dst.toOpenArray(start, result.written - 1), result.used)
     result.used += 8
     if not nextMember(src, result.used):
       break
