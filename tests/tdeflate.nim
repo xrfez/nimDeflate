@@ -22,10 +22,11 @@
 ## Removing the workspace bound raised an index defect for 287 symbols.
 ## Sorting only before the first tree build or rounding the halved weights down
 ## changed the expected widths at the 7-bit limit.
-## Forcing gzip to level 6 for all nonzero levels changed its raw Deflate payload.
+## Forcing gzip to level 6 for all nonzero levels failed "three-byte matches
+## at distance 4097 in a later block, level 1, gzip".
 ## Shortening a match by one when byte eight differed failed the match length check.
 ## Keeping the 65535-byte cut failed "compressible input fits in one token block".
-## Removing the token limit failed "first stored block has too many input bytes".
+## Removing the token limit failed "nearby triples after cheap literals at level 4".
 ## Removing the input end check caused an index defect in the dynamic byte fixture.
 ## Removing the reach check let a three-byte match at distance 4097 through.
 ## Applying the reach limit to longer matches discarded a four-byte match.
@@ -35,7 +36,8 @@
 ## matches at distance 4097 in a later block, level 4, deflateRaw"; narrowing
 ## it by them rejected nearby three-byte matches after cheap literals.
 ## Allowing one extra token with `<=` made the first block of 16,384 literals final.
-## Setting the final flag one byte before the end failed the noise sizes round 16383.
+## Setting the final flag one byte before the end failed "16,384 literals
+## require a nonfinal first block at level 1, deflateRaw".
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
