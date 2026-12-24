@@ -245,8 +245,9 @@ proc compress(
     src: openArray[byte],
     start: int,
     tokens: Tokens,
-    lit, dist: openArray[Code],
 ) =
+  let lit = buildCodes(tokens.symbolCounts, 15)
+  let dist = buildCodes(tokens.distances, 15)
   let header = dynamicHeader(lit, dist)
   # The final flag is already written. All three alternatives spend two
   # more bits on the block type. Only stored blocks must then align.
@@ -279,11 +280,9 @@ proc encodeBlocks[T; D: string | seq[byte]](
       w.store(dst, src, start, stop)
     else:
       let tokens = history.tokenize(src, start, level)
-      let lit = buildCodes(tokens.symbolCounts, 15)
-      let dist = buildCodes(tokens.distances, 15)
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
-      w.compress(dst, src, start, tokens, lit, dist)
+      w.compress(dst, src, start, tokens)
     if stop == src.len:
       break
     start = stop
