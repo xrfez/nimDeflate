@@ -22,9 +22,12 @@ and time at levels 1, 6 and 9.
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation, alternating the order of nimDeflate
 and zlib. The tiny-stream zlib times include Python calls and subtract the fastest
-matching loop over record lengths. Ratios divide nimDeflate by zlib. D7 allows
+matching loop over record lengths. Ratios divide nimDeflate by zlib. The target
+is the time and size, beside zlib's, that this library aims for. It allows
 up to 1.2× for decode (1.0× for tiny parity) and up to 1.5× in time and 1.005×
-in output size for encode. Misses are reported without affecting the exit code.
+in output size for encode. A target column marks each row met or missed, and one
+line under the table says how many rows miss it. Misses are reported without
+affecting the exit code.
 
 On a busy machine, rerun close ratios before reading them as changes.
 `--ir` runs more slowly and subtracts a setup-only run from a one-batch run.

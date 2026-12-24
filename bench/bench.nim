@@ -107,7 +107,9 @@ proc meetsBar(op: Operation, tiny: bool, timeRatio, sizeRatio: float): bool =
   else:
     result = timeRatio <= 1.5 and sizeRatio <= 1.005
 
-proc row(batch: var Batch, p: Process, dir, name, valgrind: string, op: Operation) =
+proc row(
+    batch: var Batch, p: Process, dir, name, valgrind: string, op: Operation
+): bool =
   var ours, baseline: Sample = (int64.high, 0)
   var loopNs = int64.high
   when defined(zippy):
@@ -147,10 +149,11 @@ proc row(batch: var Batch, p: Process, dir, name, valgrind: string, op: Operatio
         &"{ours.bytes:>8}/{baseline.bytes:<8} {sizeRatio:>7.3f}"
       else:
         " ".repeat(25)
-    bar = if meetsBar(op, tiny, timeRatio, sizeRatio): "yes" else: "no"
+    met = meetsBar(op, tiny, timeRatio, sizeRatio)
+    mark = if met: "met" else: "missed"
   var line =
     &"{name:<7} {$op:<11} {ours.ns.float / 1e6:>9.3f} " &
-    &"{baseline.ns.float / 1e6:>9.3f} {timeRatio:>7.3f} {size} {bar:>3}"
+    &"{baseline.ns.float / 1e6:>9.3f} {timeRatio:>7.3f} {size} {mark:<6}"
   when defined(zippy):
     line.add &" {other.ns.float / 1e6:>9.3f}"
     if comp:
@@ -158,6 +161,7 @@ proc row(batch: var Batch, p: Process, dir, name, valgrind: string, op: Operatio
   if valgrind.len != 0:
     line.add &" {instructions(valgrind, dir, op):>14}"
   echo line
+  result = not met
 
 proc benchmark(wantIr: bool) =
   let valgrind =
@@ -172,6 +176,7 @@ proc benchmark(wantIr: bool) =
   let dir = createTempDir("deflate-bench-", "", scratch)
   defer:
     removeDir(dir)
+  var missed = 0
   for idx, name in ["text", "floats", "noise", "zeros", "tiny", "text64"]:
     let p = startProcess(
       "python3",
@@ -187,16 +192,22 @@ proc benchmark(wantIr: bool) =
     if idx == 0:
       echo &"Nim {NimVersion} release | Python / zlib {versions} | best of {Rounds} rounds"
       echo "Tiny zlib ms includes Python loop overhead with a measured empty-loop time subtracted."
-      echo "D7 allows 1.2x decode time (1.0x tiny) and 1.5x encode time with 1.005x bytes."
+      echo "The target allows 1.2x decode time (1.0x tiny) and 1.5x encode time with 1.005x bytes."
       var header =
-        "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x  D7"
+        "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x target"
       when defined(zippy):
         header.add "  zippy ms    zippy B"
       if valgrind.len != 0:
         header.add "         Nim Ir"
       echo header
     for op in Operation:
-      row(batch, p, dir, name, valgrind, op)
+      let miss = row(batch, p, dir, name, valgrind, op)
+      if miss:
+        missed += 1
+  if missed == 1:
+    echo "1 row misses the target."
+  else:
+    echo &"{missed} rows miss the target."
 
 when isMainModule:
   let args = commandLineParams()
