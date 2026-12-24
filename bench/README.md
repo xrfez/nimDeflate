@@ -1,0 +1,35 @@
+# Deflate benchmark
+
+From the checkout root, run `nim bench` with Python 3.9 or newer available as
+`python3`. Nim builds in release mode. To include zippy, supply its source path.
+With Valgrind installed, `--ir` adds a Cachegrind instruction count for nimDeflate.
+
+```sh
+nim bench
+nim bench -- --ir
+nim bench -d:zippy --path:/path/to/zippy/src
+```
+
+The `--` separator forwards `--ir` past Nim's compiler option parser.
+
+The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
+random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
+128-byte text records and 64 KiB of text. Both Nim decoders use the same zlib
+level-6 streams. `inflateInto` reuses a preallocated buffer and `inflate`
+receives an exact output limit. Compression rows report total zlib-format bytes
+and time at levels 1, 6 and 9.
+
+Times are milliseconds per batch. Each row discards a warmup and takes the
+fastest of ten rounds per implementation, alternating the order of nimDeflate
+and zlib. The tiny-stream zlib times include Python calls and subtract the fastest
+matching loop over record lengths. Ratios divide nimDeflate by zlib. D7 allows
+up to 1.2× for decode (1.0× for tiny parity) and up to 1.5× in time and 1.005×
+in output size for encode. Misses are reported without affecting the exit code.
+
+On a busy machine, rerun close ratios before reading them as changes.
+`--ir` runs more slowly and subtracts a setup-only run from a one-batch run.
+Compare instruction counts on the same toolchain and input. Copy and clear
+instructions can contribute many counted iterations per machine instruction.
+
+Tried on Linux x86-64 with Nim 2.4.2, Python 3.11.2, zlib 1.2.13,
+zippy 0.10.20 and Valgrind 3.19.0.
