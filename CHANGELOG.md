@@ -2,60 +2,72 @@
 
 ## Unreleased
 
-### Reading
+Unpacks files larger than memory, accepts text wherever it takes bytes, and
+fixes a memory fault when a buffer is appended to itself. Compressed bytes
+differ from 0.5.0.
 
-- `initInflater` and `feed` decode raw Deflate, zlib and gzip a buffer at a time under
-  an output limit, so a file or stream can be larger than memory. Choose a `DeflateFormat`
-  and use the `FeedState` in each `FeedResult` to decide what to do next. `status` is
-  never `isOk` before the end, and `ok` reports a finished, verified stream. See
-  [decode in pieces](docs/guide/large-files.md).
-  `feed` takes fewer instructions on compressed text, especially with small buffers.
-  Decoding into a growing result takes fewer instructions when the last growth stops
-  at the limit or an oversized buffer is released.
+### Fixed
 
-### Writing
+- `addDeflate`, `addDeflateRaw` and `addGzip` could read freed memory when the
+  source was the target or a slice of it, as in `addGzip(s, s)`. The
+  documentation forbade such calls. They now copy the input first and
+  are safe.
 
-- `addDeflate`, `addDeflateRaw` and `addGzip` accept their target or a slice of it as
-  the source, as in `addGzip(s, s)`. The input is copied before the target grows.
-- Compression compares matches eight bytes at a time to speed up the search.
-  Levels 6 and 7 trade a little size for speed on some inputs by shortening the
-  second match search, which speeds up text and JSON compression.
-- Compressed bytes differ from 0.5.0. At levels 4 to 9 a three-byte match is taken
-  only within 4,096 bytes, as in zlib.
-  Across three seeds, JSON is 0.8% smaller at level 4, 1.3% smaller at 5, 0.2%
-  larger at 6 (the default), 0.6% smaller at 7, and 1.6% to 1.8% smaller at 8 and 9.
-  Plain text is about 0.35% smaller at levels 6 and 7 and about 0.5% smaller
-  at 4, 5, 8 and 9. Logs are 0.4% smaller at level 4, 0.3% smaller at 5, 0.1%
-  larger at 6, 0.3% smaller at 7, and 0.7% smaller at 8 and 9. DNA with repeats is
-  0.75% larger at level 7, matching zlib. Noisy 8-bit grayscale images are up to
-  8% larger, and noisy 16-bit images and audio about 0.5% larger, also at zlib's
-  size. Base64 and noisy RGBA images are about 2% smaller, and drawings in flat
-  colours are up to 7% smaller.
-- At levels 1 to 3, sizes usually stay within about 0.5% of 0.5.0, and within 2%
-  for drawings in flat colours. Large, highly repetitive inputs can shrink much more.
-  At levels 1 to 9, 4 MiB of zeros shrinks by 17% and 4 MiB of a repeated RGBA pixel
-  by 18%. A file that changes its kind of data can grow by about 3 KB for each change.
-- A faster Adler-32 speeds up zlib reads and writes on larger buffers, including
-  in programs compiled for `x86-64-v3`. Processing CRC-32 in 16-byte blocks speeds
-  up gzip reads and writes.
+### New
 
-### Text
+- Every call that takes bytes as input also takes a `string`, a slice of one,
+  or an array or `seq` of `char`. `gzip("hello")` and
+  `gunzip(readFile("a.gz"), limit = n)` compile, and `toString` gives a result
+  as a `string`.
+- `initInflater` and `feed` unpack raw Deflate, zlib and gzip a buffer at a time
+  under an output limit, so a file or stream can be larger than memory.
+  `status` is never `isOk` before the end, and `ok` reports a finished,
+  verified stream. See [Unpack a large file](docs/guide/large-files.md).
+- Guides for each task, a page on what each status means, and a reference
+  of every call are all reached from [docs/index.md](docs/index.md).
+- [contrib/devcontainer](contrib/devcontainer) provides a container to build
+  and test in without installing Nim, for an editor or for Docker alone.
 
-- Every call that takes bytes also accepts a `string`, a slice of one, or an array
-  or `seq` of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)`
-  compile. `toString` gives the decoded bytes of a result as a `string`. The six
-  writing calls declare `{.raises: [].}`, as the reading calls do.
-- With two forms of `gzip`, `let pack = gzip` is ambiguous. An explicit proc type
-  selects the byte form.
-  `let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.nimcall, raises: [].} = gzip`.
-  For text, wrap the call in a proc such as `proc (s: string): seq[byte] = gzip(s)`.
+### Changed
 
-### Guides and builds
+- An overloaded compression proc needs an explicit type when stored in a
+  variable. The signature below selects the byte overload.
 
-Added task guides, a status reference, and a generated API reference. Build and test
-without installing Nim using Docker or an editor that reads devcontainer files. See
-`contrib/devcontainer`. Git inside the container accepts repositories owned by another
-user, including those mounted from a Windows drive.
+  ```nim fragment
+  let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
+    nimcall, raises: []
+  .} = gzip
+  ```
+
+  For text, use a wrapper such as `proc (s: string): seq[byte] = gzip(s)`.
+- The table compares compressed sizes with 0.5.0.
+
+  | Data | Level 6, the default | Levels 4, 5, 7, 8 and 9 |
+  |---|---|---|
+  | JSON | 0.2% larger | 0.6 to 1.8% smaller |
+  | Logs | 0.1% larger | 0.3 to 0.7% smaller |
+  | Plain text | 0.35% smaller | 0.35 to 0.5% smaller |
+  | Base64, noisy RGBA images | about 2% smaller | about 2% smaller |
+  | Drawings in flat colours | up to 7% smaller | up to 7% smaller |
+  | Noisy 16-bit images, audio | about 0.5% larger | about 0.5% larger |
+  | Noisy 8-bit grayscale images | up to 8% larger | up to 8% larger |
+
+  The larger results are about the same size as zlib's. DNA with repeats
+  comes out 0.75% larger at level 7, matching zlib. At levels 1 to 3, sizes
+  usually stay within about 0.5%, or within 2% for drawings. Large, highly
+  repetitive inputs can shrink at every level from 1 to 9. For example,
+  4 MiB of zeros shrinks by 17%. A file that changes its kind of data
+  midway can grow by about 3 KB for each change.
+- The six writing calls, `describe` and `ok` declare `{.raises: [].}`, as
+  the other reading calls did.
+
+### Faster
+
+- Text and JSON compress faster at levels 6 and 7.
+- Adler-32 for zlib is faster, especially on larger buffers and in programs
+  compiled for `x86-64-v3`. CRC-32 for gzip is faster too.
+- Decoding into a growing result does less work when growth reaches the
+  output limit or the decoder releases excess capacity.
 
 ## 0.5.0 (2026-12-24)
 
