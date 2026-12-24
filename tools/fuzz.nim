@@ -1,19 +1,23 @@
 ## `nim fuzz [SECONDS]`: build the libFuzzer targets in tests/fuzz with the address and
 ## undefined behaviour sanitizers (clang), seed them, and run them side by side for
-## SECONDS each (60 by default). Everything goes into a new folder under the temporary
-## directory, which is removed when neither target finds anything and kept otherwise.
+## SECONDS each (60 by default). An input that takes 10 seconds is a finding, as a crash is
+## (`-timeout=10`; libFuzzer looks every 6 seconds, so an endless loop ends within 16).
+## Everything goes into a new folder under the temporary directory. It is removed when
+## neither target finds anything; a finding, a failed build and an interrupted run leave it.
+## SIGTERM to the outer `nim` (`timeout 60 nim fuzz`) leaves the targets running for SECONDS.
 
 import std/[cmdline, os, osproc, strutils, tempfiles]
 
 type Target = object
   name: string
   buildFlags: string ## what this target's build needs beyond the common flags
-  runFlags: string ## its libFuzzer limits
+  runFlags: string ## its libFuzzer limits beyond the common one
   seeds: seq[tuple[name, bytes: string]]
 
 const
   Usage = "usage: nim fuzz [SECONDS], a whole number from 1"
   Sanitizers = "-fsanitize=fuzzer,address,undefined"
+  TimeLimit = "-timeout=10" ## for one input, in seconds; without it 1,200 hold
   Targets = [
     Target(
       name: "fdeflate",
@@ -50,11 +54,10 @@ proc seconds*(args: openArray[string]): int =
     raise newException(ValueError, Usage)
 
 proc findings*(folder, target: string): seq[string] =
-  ## The inputs in `folder` on which `target` failed. A slow input does not fail a run.
+  ## The inputs `target` saved in `folder`.
   result = @[]
   for path in walkFiles(folder / target & "-*"):
-    if not path.extractFilename.startsWith(target & "-slow-unit-"):
-      result.add path
+    result.add path
 
 proc build(root, scratch: string, target: Target) =
   let command =
@@ -75,24 +78,29 @@ proc start(scratch: string, target: Target, time: int): Process =
   for seed in target.seeds:
     writeFile(corpus / seed.name, seed.bytes)
   let command =
-    quoteShell(scratch / target.name) & " " & target.runFlags & " -max_total_time=" &
-    $time & " " & quoteShell(
-      "-artifact_prefix=" & scratch / "found" / target.name & "-"
-    ) & " " & quoteShell(corpus) & " > " & quoteShell(scratch / target.name & ".log") &
-    " 2>&1"
+    quoteShell(scratch / target.name) & " " & TimeLimit & " " & target.runFlags &
+    " -max_total_time=" & $time & " " &
+    quoteShell("-artifact_prefix=" & scratch / "found" / target.name & "-") & " " &
+    quoteShell(corpus) & " > " & quoteShell(scratch / target.name & ".log") & " 2>&1"
   result = startProcess(command, options = {poEvalCommand, poParentStreams})
 
-proc report(scratch, target: string, code: int) =
+proc report*(scratch, target: string, code: int): bool =
+  ## Prints how the run of `target` that ended with `code` went. True when it found nothing.
   let log = readFile(scratch / target & ".log").strip.splitLines
-  if code == 0:
+  let inputs = findings(scratch / "found", target)
+  # An input that ends between two looks of libFuzzer's timer is saved as a slow unit, and
+  # the run still ends with 0.
+  result = code == 0 and inputs.len == 0
+  if result:
     echo target, ": ", log[^1]
   else:
     echo log[max(0, log.len - 60) .. ^1].join("\n")
     echo target,
-      " failed with exit code ", code, "; the whole output: ", scratch / target & ".log"
-    for input in findings(scratch / "found", target):
+      " failed (exit code ", code, "); the whole output: ", scratch / target & ".log"
+    for input in inputs:
       echo "found input: ", input
-      echo "replay it:   ", quoteShell(scratch / target), " ", quoteShell(input)
+      echo "replay it:   ",
+        quoteShell(scratch / target), " ", TimeLimit, " ", quoteShell(input)
 
 proc main() =
   var time = 0
@@ -113,8 +121,8 @@ proc main() =
   for i, run in runs:
     let code = run.waitForExit
     run.close
-    report(scratch, Targets[i].name, code)
-    failed = failed or code != 0
+    if not report(scratch, Targets[i].name, code):
+      failed = true
   if failed:
     quit QuitFailure
   removeDir(scratch)

@@ -1,8 +1,9 @@
-## The parts of tools/fuzz.nim that need no clang: the run time it accepts and which files
-## count as a finding.
+## The parts of tools/fuzz.nim that need no clang: the run time it accepts and which runs
+## count as failed.
 ##
-## Seen to fail: without `result < 1` in `seconds`, "0 s was accepted"; without the
-## slow-unit test in `findings`, "a slow input counted as a finding".
+## Seen to fail: without `result < 1` in `seconds`, "0 s was accepted"; without
+## `inputs.len == 0` in `report`, "a saved slow input passed"; without `code == 0` there,
+## "exit code 1 passed".
 
 import std/[assertions, os, tempfiles]
 
@@ -19,11 +20,15 @@ block run_time:
       accepted = false
     doAssert not accepted, args[0] & " s was accepted"
 
-block what_counts:
+block what_fails:
   let folder = createTempDir("nimDeflate-tfuzztool-", "")
-  for name in ["finflate-crash-1", "finflate-slow-unit-2", "fdeflate-oom-3"]:
-    writeFile(folder / name, "")
-  doAssert findings(folder, "finflate") == @[folder / "finflate-crash-1"],
-    "a slow input counted as a finding"
-  doAssert findings(folder, "fdeflate") == @[folder / "fdeflate-oom-3"]
+  createDir(folder / "found")
+  for target in ["fdeflate", "finflate"]:
+    writeFile(folder / target & ".log", "Done 4 runs in 12 second(s)\n")
+  let slow = folder / "found" / "finflate-slow-unit-1"
+  writeFile(slow, "")
+  doAssert findings(folder / "found", "finflate") == @[slow]
+  doAssert not report(folder, "finflate", 0), "a saved slow input passed"
+  doAssert report(folder, "fdeflate", 0), "the other target's input counted"
+  doAssert not report(folder, "fdeflate", 1), "exit code 1 passed"
   removeDir(folder)

@@ -2,7 +2,7 @@
 ## how far the rest is repeated and at what distance (see `probeDeflate`).
 ##
 ## `nim fuzz [SECONDS]`, run from the package root, builds this target, seeds it and runs
-## it (tools/fuzz.nim holds the flags, the seeds and the limits). A finding ends the run.
+## it (tools/fuzz.nim holds the flags, the seeds and the limits). A finding fails the run.
 ##
 ## `-d:fuzzStandalone` builds a program that replays the files named by its arguments
 ## without libFuzzer, here with the same sanitizers. W is a writable scratch directory
