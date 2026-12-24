@@ -3,6 +3,9 @@
 ## header, trailer, member or padding checks changed the status or byte counts.
 ## Trimming after every member failed the five-second bound.
 ## The CRC and block tests failed to compile without crc32 and decodeBlocks.
+## Changing table 15's zero entry changed a split CRC. Using the word at
+## byte 4 twice changed the 16-byte CRC. Removing the full-block or tail
+## length checks made the nine-byte CRC read beyond the input.
 ## Allowing a distance into the preceding output in either loop accepted a match
 ## at the start of a new stream. Trimming per stream discarded spare room.
 ## Writing consecutive members failed to compile before addGzip was exported.
@@ -10,11 +13,11 @@
 import std/[assertions, monotimes, sequtils, strutils, times]
 import nimDeflate
 from utils/inflateprobe import probeInflate
-from nimDeflate/crc32 import crc32
+from nimDeflate/crc32 import crc32, crc32Update
 from nimDeflate/inflate import decodeBlocks
 
-func bitCrc(data: openArray[byte]): uint32 =
-  result = uint32.high
+func bitCrc(data: openArray[byte], checksum = 0'u32): uint32 =
+  result = not checksum
   for b in data:
     result = result xor b.uint32
     for _ in 0 ..< 8:
@@ -27,12 +30,41 @@ func bitCrc(data: openArray[byte]): uint32 =
 block crc:
   const Digits = "123456789"
   doAssert crc32(Digits.toOpenArrayByte(0, Digits.high)) == 0xcbf43926'u32
-  var data: array[18, byte]
-  for i in 0 .. data.high:
-    data[i] = byte((i * 197) and 255)
-  for n in 0 .. 17:
+  var data: array[4098, byte]
+  var random = 0x4f3e792b'u32
+  for value in data.mitems:
+    random = random xor (random shl 13)
+    random = random xor (random shr 17)
+    random = random xor (random shl 5)
+    value = byte(random and 255)
+  const Seed = 0xef036db2'u32
+  for n in 0 .. 300:
     doAssert crc32(data.toOpenArray(1, n)) == bitCrc(data.toOpenArray(1, n)),
       "CRC length " & $n
+    doAssert crc32Update(data.toOpenArray(1, n), Seed) ==
+      bitCrc(data.toOpenArray(1, n), Seed), "seeded CRC length " & $n
+  for n in [0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64, 65, 299, 300]:
+    let expected = bitCrc(data.toOpenArray(1, n), Seed)
+    for cut in 0 .. n:
+      let checksum = crc32Update(data.toOpenArray(1, cut), Seed)
+      doAssert crc32Update(data.toOpenArray(cut + 1, n), checksum) == expected,
+        "split CRC length " & $n & " at " & $cut
+  for n in [999, 1000, 1001, 4095, 4096, 4097]:
+    doAssert crc32(data.toOpenArray(1, n)) == bitCrc(data.toOpenArray(1, n)),
+      "CRC length " & $n
+
+block crcTableEntries:
+  # An all-ones checksum starts with a zero remainder, so one nonzero byte
+  # isolates the entry for its value and position in the block.
+  var data: array[32, byte]
+  for n in [8, 16, 32]:
+    for i in 0 ..< n:
+      for value in 0 .. 255:
+        data[i] = byte(value)
+        doAssert crc32Update(data.toOpenArray(0, n - 1), uint32.high) ==
+          bitCrc(data.toOpenArray(0, n - 1), uint32.high),
+          "CRC table for length " & $n & ", byte " & $i & ", value " & $value
+      data[i] = 0
 
 block independentBlocks:
   var dst = newSeq[byte](300)

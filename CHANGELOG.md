@@ -34,6 +34,8 @@
 
 ### gzip
 
+- Process CRC-32 in 16-byte blocks to speed up gzip reads and writes.
+
 ## 0.5.0 (2026-12-24)
 
 ### Reading

@@ -1,10 +1,10 @@
 ## Computes the CRC-32 of a gzip header or member (RFC 1952).
 
-from std/endians import littleEndian64
+const BlockBytes = 16
 
 const Tables = block:
   # Table k advances the CRC of one byte past another k zero bytes.
-  var tables: array[8, array[256, uint32]]
+  var tables: array[BlockBytes, array[256, uint32]]
   for i in 0 .. 255:
     var c = i.uint32
     for _ in 0 ..< 8:
@@ -14,30 +14,48 @@ const Tables = block:
         else:
           (c shr 1) xor 0xedb88320'u32
     tables[0][i] = c
-  for k in 1 .. 7:
+  for k in 1 ..< tables.len:
     for i in 0 .. 255:
       let c = tables[k - 1][i]
       tables[k][i] = (c shr 8) xor tables[0][c and 255]
   tables
 
-template accumulate(data: openArray[byte], seed: uint32): uint32 =
+func loadWord(data: openArray[byte], at: static int): uint32 {.inline.} =
+  result =
+    data[at].uint32 or (data[at + 1].uint32 shl 8) or (data[at + 2].uint32 shl 16) or
+    (data[at + 3].uint32 shl 24)
+
+func foldWord(word: uint32, trailing: static int): uint32 {.inline.} =
+  result =
+    Tables[trailing + 3][word and 255] xor Tables[trailing + 2][(word shr 8) and 255] xor
+    Tables[trailing + 1][(word shr 16) and 255] xor Tables[trailing][word shr 24]
+
+func slice8(data: openArray[byte], c: uint32): uint32 {.inline.} =
+  foldWord(loadWord(data, 4), 0) xor foldWord(loadWord(data, 0) xor c, 4)
+
+func slice16(data: openArray[byte], c: uint32): uint32 {.inline.} =
+  # The incoming remainder is XORed into the first word. Each byte's effect
+  # depends on how many bytes follow it, so the four word CRCs can be combined
+  # by XOR using the tables for their positions.
+  result =
+    foldWord(loadWord(data, 12), 0) xor foldWord(loadWord(data, 8), 4) xor
+    foldWord(loadWord(data, 4), 8) xor foldWord(loadWord(data, 0) xor c, 12)
+
+proc accumulate(data: openArray[byte], seed: uint32): uint32 {.inline, raises: [].} =
   var c = seed
   var i = 0
+  # Round down to a complete block. Each increment fits within data.len.
+  let blockEnd = data.len and not (BlockBytes - 1)
+  while i < blockEnd:
+    c = slice16(data.toOpenArray(i, i +% (BlockBytes - 1)), c)
+    i = i +% BlockBytes
   while i <= data.len - 8:
-    var raw, word: uint64
-    copyMem(addr raw, addr data[i], 8)
-    littleEndian64(addr word, addr raw)
-    let v = word xor c.uint64
-    c =
-      Tables[7][v and 255] xor Tables[6][(v shr 8) and 255] xor
-      Tables[5][(v shr 16) and 255] xor Tables[4][(v shr 24) and 255] xor
-      Tables[3][(v shr 32) and 255] xor Tables[2][(v shr 40) and 255] xor
-      Tables[1][(v shr 48) and 255] xor Tables[0][v shr 56]
-    i += 8
+    c = slice8(data.toOpenArray(i, i +% 7), c)
+    i = i +% 8
   while i < data.len:
     c = (c shr 8) xor Tables[0][(c xor data[i].uint32) and 255]
-    inc i
-  not c
+    i = i +% 1
+  result = not c
 
 proc crc32*(data: openArray[byte]): uint32 {.raises: [].} =
   ## Returns the gzip checksum of `data`, zero for empty input.

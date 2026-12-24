@@ -19,8 +19,9 @@
   over successive pieces. Short inputs use a byte loop. Larger inputs use the same
   32-lane loop in every build and fold the lanes once per batch of up to 5,552 bytes.
 - `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
-- `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
-  tables built at compile time and can continue an earlier checksum.
+- `src/nimDeflate/crc32.nim` computes CRC-32 in 16-byte blocks using 16 KiB
+  of tables built at compile time. It reuses those tables for shorter inputs
+  and can continue an earlier checksum.
 - `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the wrappers
   for zlib streams and gzip members.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
