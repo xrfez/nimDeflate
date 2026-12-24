@@ -24,6 +24,8 @@
 ## changed the expected widths at the 7-bit limit.
 ## Forcing gzip to level 6 for all nonzero levels changed its raw Deflate payload.
 ## Shortening a match by one when byte eight differed failed the match length check.
+## Keeping the 65535-byte cut failed "compressible input fits in one token block".
+## Removing the token limit failed "first stored block has too many input bytes".
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -134,7 +136,8 @@ proc check(data: seq[byte], level: int): seq[byte] =
   doAssert decoded.status == isOk, $decoded.status & " at size " & $data.len
   doAssert decoded.used == result.len and decoded.written == data.len and dst == data
   doAssert deflate(data, level) == result, "encoding changed on second run"
-  let stored = data.len + 6 + 5 * max(1, (data.len + 65534) div 65535)
+  let blockBytes = if level == 0: 65535 else: 16383
+  let stored = data.len + 6 + 5 * max(1, (data.len + blockBytes - 1) div blockBytes)
   doAssert result.len <= stored, "exceeded stored size"
   if level == 0:
     doAssert result.len == stored and (result[2].ord and 6) == 0,
@@ -274,6 +277,20 @@ proc main*() =
       let z = check(data, level)
       checkAppends(addDeflate, z, data, level)
       checkRaw(data, z, level)
+
+  block tokenBlocks:
+    let repeated = newSeq[byte](200000)
+    let stored = deflateRaw(noise(65536), 0)
+    doAssert stored[0 .. 2] == @[0'u8, 255, 255], "level zero keeps its byte cut"
+    let random = noise(60000)
+    for level in 1 .. 9:
+      let packed = deflateRaw(repeated, level)
+      doAssert (packed[0] and 1) == 1, "compressible input fits in one token block"
+      let blocks = deflateRaw(random, level)
+      doAssert (blocks[0] and 6) == 0, "noise starts with a stored block"
+      let len = blocks[1].int or (blocks[2].int shl 8)
+      doAssert len in 16383 ..< 17000, "first stored block has too many input bytes"
+      doAssert (blocks[0] and 1) == 0, "first noise block must be nonfinal"
 
   block gzipBytes:
     const Abc = [byte('a'), byte('b'), byte('c')]

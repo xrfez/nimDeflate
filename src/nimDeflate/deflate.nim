@@ -18,8 +18,11 @@ import ./huffman
 
 const
   Window = 32768
-  BlockSize = 65535
+  StoredSize = 65535
   MaxMatch = 258
+  # A block ends at this many tokens, plus any literals and match already
+  # being emitted by one lazy search.
+  BlockTokens = 16383
   # Maximum number of candidates to examine in the hash chain at each level.
   SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
   # Try the next byte only when the current match is shorter than this limit.
@@ -63,6 +66,7 @@ type
 
   Tokens = object
     items: seq[Token]
+    stop: int ## first source byte after these tokens
     symbolCounts: array[286, int] ## bytes, the end mark (256) and length classes
     distances: array[30, int]
     extraBits: int
@@ -74,6 +78,13 @@ func lengthSymbols(): array[MaxMatch + 1, int] =
       result[n] = i
 
 const LengthSymbol = lengthSymbols()
+
+# Each fixed-code token costs at most 31 bits (8 for length, 5 for distance,
+# and up to 5 + 13 extra bits). Even with MaxMatch extra tokens from a lazy
+# search and the 7-bit end mark, this is cheaper than storing StoredSize bytes.
+# A longer block therefore always has a compressed form cheaper than stored.
+static:
+  doAssert 31 * (BlockTokens + MaxMatch) + 7 <= 8 * StoredSize
 
 func distanceSymbol(d: int): int {.inline.} =
   # Two symbols per extra bit count, selected by the next most significant bit.
@@ -91,7 +102,7 @@ func bucket(src: openArray[byte], pos: int): int {.inline.} =
   result = int((key * 0x9E3779B1'u32) shr 17)
 
 proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline.} =
-  # The caller limits the later position to the block end. Since candidate
+  # The caller limits the later position to the source end. Since candidate
   # precedes pos, the same check keeps both loads inside src.
   result = 0
   while result <= limit - 8:
@@ -158,17 +169,16 @@ proc addMatch(tokens: var Tokens, m: Match) =
     distSymbol: uint8(distance),
   )
 
-proc tokenize[T](
-    h: var History[T], src: openArray[byte], start, stop, level: int
-): Tokens =
-  result = Tokens(items: newSeqOfCap[Token](stop - start))
+proc tokenize[T](h: var History[T], src: openArray[byte], start, level: int): Tokens =
+  let room = min(BlockTokens + MaxMatch, src.len - start)
+  result = Tokens(items: newSeqOfCap[Token](room))
   result.symbolCounts[256] = 1 # end of block
   var pos = start
-  while pos < stop:
-    var best = h.longest(src, pos, stop, SearchDepth[level])
+  while pos < src.len and result.items.len < BlockTokens:
+    var best = h.longest(src, pos, src.len, SearchDepth[level])
     # Emit one literal when waiting buys a longer match at the next byte.
     while best.length > 1 and best.length < LazyLimit[level]:
-      let next = h.longest(src, pos + 1, stop, SearchDepth[level])
+      let next = h.longest(src, pos + 1, src.len, SearchDepth[level])
       if next.length <= best.length:
         break
       result.addLiteral(src[pos])
@@ -179,6 +189,7 @@ proc tokenize[T](
     else:
       result.addMatch(best)
     pos += best.length
+  result.stop = pos
 
 func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   ## Bit cost of these tokens under `lit` and `dist`, extra bits included.
@@ -220,7 +231,7 @@ proc compress(
     w: var BitWriter,
     dst: var (string | seq[byte]),
     src: openArray[byte],
-    start, stop: int,
+    start: int,
     tokens: Tokens,
 ) =
   let lit = buildCodes(tokens.symbolCounts, 15)
@@ -228,11 +239,11 @@ proc compress(
   let header = dynamicHeader(lit, dist)
   # The final flag is already written. All three alternatives spend two
   # more bits on the block type. Only stored blocks must then align.
-  let stored = ((-w.count - 2) and 7) + 32 + 8 * (stop - start)
+  let stored = ((-w.count - 2) and 7) + 32 + 8 * (tokens.stop - start)
   let fixed = tokens.cost(FixedLit, FixedDist)
   let dynamic = header.cost + tokens.cost(lit, dist)
   if stored <= min(fixed, dynamic):
-    w.store(dst, src, start, stop)
+    w.store(dst, src, start, tokens.stop)
   elif fixed <= dynamic:
     w.put(dst, 1, 2)
     w.writeTokens(dst, tokens, FixedLit, FixedDist)
@@ -250,13 +261,16 @@ proc encodeBlocks[T; D: string | seq[byte]](
     history = initHistory[T](src.len)
   var start = 0
   while true:
-    let stop = start + min(BlockSize, src.len - start)
-    w.put(dst, ord(stop == src.len), 1)
+    var stop: int
     if level == 0:
+      stop = start + min(StoredSize, src.len - start)
+      w.put(dst, ord(stop == src.len), 1)
       w.store(dst, src, start, stop)
     else:
-      let tokens = history.tokenize(src, start, stop, level)
-      w.compress(dst, src, start, stop, tokens)
+      let tokens = history.tokenize(src, start, level)
+      stop = tokens.stop
+      w.put(dst, ord(stop == src.len), 1)
+      w.compress(dst, src, start, tokens)
     if stop == src.len:
       break
     start = stop
@@ -307,19 +321,20 @@ proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
   ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
   ## more of the 32 KiB history for matches. More search usually, not always,
-  ## gives smaller output. Each block costs at most as much as storing it,
-  ## with up to 65535 input bytes per block.
-  result = newSeqOfCap[byte](min(src.len, BlockSize) + 11)
+  ## gives smaller output. Beyond the six zlib wrapper bytes, worst-case
+  ## growth is five bytes per 16,383 input bytes (65,535 at level 0),
+  ## rounding up to at least one block.
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
   addDeflate(result, src, level)
 
 proc deflateRaw*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
   ## Uses the same levels as `deflate`.
-  result = newSeqOfCap[byte](min(src.len, BlockSize) + 5)
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + 5)
   addDeflateRaw(result, src, level)
 
 proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
   ## Uses the same levels as `deflate`.
-  result = newSeqOfCap[byte](min(src.len, BlockSize) + 23)
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)
   addGzip(result, src, level)

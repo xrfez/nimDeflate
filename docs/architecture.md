@@ -126,8 +126,11 @@ Calling `addGzip` again on the same destination appends another member.
 Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across blocks.
 The ring rounds the input length up to a power of two, with at least one and at
 most 32,768 entries. Both tables store one-based positions in 32 bits for inputs
-below 2 GiB and in 64 bits for larger inputs. The encoder buffers tokens for at
-most one block of 65,535 input bytes. Level 0 skips both tables and the token buffer.
+below 2 GiB and in 64 bits for larger inputs. A block ends after 16,383 tokens,
+finishing any lazy match already in progress. A block covering more than
+65,535 input bytes always costs fewer bits with fixed codes than as stored
+bytes. Level 0 skips both tables and the token buffer and stores up to 65,535
+bytes per block.
 
 ## Gzip members
 
