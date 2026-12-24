@@ -2,9 +2,12 @@
 
 ## Supported streams
 
-Every call takes the whole input at once. Streaming requires a different library.
+`initInflater` and `feed` decode a stream in pieces, so neither input nor output has to
+fit in memory; see [Unpack a large file](guide/large-files.md). Every other call takes its
+whole input at once, so compressing does too. Preset dictionaries are unsupported: a zlib
+stream that needs one cannot be decoded.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
-Choose the decoder for the wrapper your input uses. Preset dictionaries are unsupported.
+Choose the decoder for the wrapper your input uses.
 ZIP and tar archives require an archive library. Supported targets are 64-bit
 Linux, Windows and macOS, and 32-bit Linux.
 
@@ -36,6 +39,10 @@ Both forms report an `InflateStatus` in `status` and the input byte count in `us
 counts the returned bytes, including partial output on failure.
 `ok` returns true for either result type when its status is `isOk`.
 
+`feed` reports the same statuses in a `FeedResult`, which has a `status` only when its
+`state` is `fsDone`; `ok` is true only then and with `isOk`. Its `used` and `total` count the
+whole stream, `consumed` and `written` one call. It never gives `isTooShort`.
+
 Use `describe(status)` for a short diagnostic.
 
 | Status | What happened | What to do |
@@ -57,7 +64,7 @@ Use `describe(status)` for a short diagnostic.
 - `isTooLong` means the output would exceed the bound. A growing destination
   returns the entire prefix up to the limit, even within an overlapping match
   or a stored block. A fixed destination leaves the whole offending match or
-  stored block unwritten.
+  stored block unwritten. `feed` writes exactly up to its limit, like a growing destination.
 - `isTruncated` means the input ended inside a zlib or gzip header or
   before the end of the final Deflate block. A growing destination keeps
   available stored bytes. If they exactly reach the limit and the block is
@@ -69,7 +76,8 @@ Use `describe(status)` for a short diagnostic.
 
 ## The wrong decoder
 
-Each format has its own decoder, and no call guesses the format. Find your input's row
+Each format has its own decoder, and no call guesses the format. `feed` takes the format
+in `initInflater`, and each column below covers that format there too. Find your input's row
 and retry with a decoder in the column marked **decodes**. The table shows the usual
 results for valid streams with a large enough limit or an exact-size buffer.
 
