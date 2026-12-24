@@ -46,16 +46,16 @@
 ## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
 ## "build filled past the mask" or "buildWide filled past the mask", respectively.
 ##
-## The Adler-32 reference check failed with 5553 bytes per batch on an all-255 input,
-## with the batch cap removed, with the starting weight set to 15, with the scalar
-## tail skipped, or with the short-input loop used for every length. Treating a
-## partial block as a full one raised an index defect.
+## The Adler-32 tests failed with a 5553-byte batch, with the cap removed, with
+## the batch tail skipped, and with each lane weighted one less. Removing the
+## kernel's length assertion let a partial step through. Skipping normalization
+## in the short continuation loop changed the checksum across a split.
 ##
 ## Runs alone: one check measures time
 
 import nimDeflate
 import std/[assertions, sequtils, times]
-from nimDeflate/adler32 import adler32
+import nimDeflate/adler32 {.all.}
 from nimDeflate/deflate import deflate
 import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
@@ -401,13 +401,26 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
     "an unfilled entry was read"
 
-proc checkAdler32(data: openArray[byte], kind: string) =
+func adlerStep(previous: uint32, value: byte): uint32 =
+  let a = ((previous and 0xFFFF) + value.uint32) mod 65521
+  let b = ((previous shr 16) + a) mod 65521
+  (b shl 16) or a
+
+proc checkAdler32(data: openArray[byte], kind: string, splits = false) =
   # The fixture writer applies the RFC 1950 recurrence modulo 65521 after each byte.
   var expected = 0'u32
   for value in adlerBytes(data):
     expected = (expected shl 8) or value.uint32
   doAssert adler32(data) == expected,
     "Adler-32 mismatch for " & kind & ", length " & $data.len
+  if splits:
+    var previous = 1'u32
+    for cut in 0 .. data.len:
+      doAssert adler32Update(data.toOpenArray(cut, data.high), previous) == expected,
+        "continued Adler-32 mismatch for " & kind & ", length " & $data.len & ", cut " &
+          $cut
+      if cut < data.len:
+        previous = adlerStep(previous, data[cut])
 
 proc checkDecoders() =
   ## The wrong decoder table in docs/limits.md rests on these results.
@@ -434,21 +447,37 @@ proc checkDecoders() =
         doAssert gunzipInto(stream, dst).status == want[row][2]
 
 proc main*() =
+  block adler_partial_step:
+    doAssertRaises AssertionDefect:
+      discard batchSums([1'u8])
+  block adler_batch_limit:
+    const Previous = 0xFFF0FFF0'u32
+    let data = repeat(0xFF'u8, 5553)
+    var expected = Previous
+    for value in data:
+      expected = adlerStep(expected, value)
+    doAssert adler32Update(data, Previous) == expected,
+      "continued Adler-32 batch overflow"
   block adler_batches:
     let
-      random = randomBytes(4 * 5552 + 32, 741, 256)
-      highBytes = repeat(0xFF'u8, random.len)
-    for size in 0 .. 200:
-      checkAdler32(random.toOpenArray(1, size), "random")
-      checkAdler32(highBytes.toOpenArray(1, size), "all 255")
-    for offset in 0 ..< 16:
-      # Consecutive offsets cover every alignment of a 16-byte load.
-      for size in [31, 32, 33]:
-        checkAdler32(random.toOpenArray(offset, offset + size - 1), "offset " & $offset)
-    for batch in 1 .. 4:
-      for size in batch * 5552 - 1 .. batch * 5552 + 1:
-        checkAdler32(random.toOpenArray(1, size), "random")
-        checkAdler32(highBytes.toOpenArray(1, size), "all 255")
+      size = 4 * 5552 + 32
+      random = randomBytes(size, 741, 256)
+      highBytes = repeat(0xFF'u8, size)
+      zeros = newSeq[byte](size)
+    for (data, kind) in [
+      (random, "random"), (highBytes, "all 255"), (zeros, "all zero")
+    ]:
+      for length in 0 .. 300:
+        checkAdler32(data.toOpenArray(1, length), kind, splits = true)
+      for batch in 1 .. 4:
+        for length in batch * 5552 - 1 .. batch * 5552 + 1:
+          checkAdler32(data.toOpenArray(1, length), kind, splits = true)
+    for offset in 0 ..< 32:
+      # Consecutive offsets cover every alignment of a 32-byte load.
+      for length in [287, 288, 289]:
+        checkAdler32(
+          random.toOpenArray(offset, offset + length - 1), "offset " & $offset
+        )
     checkAdler32(repeat(0xFF'u8, 1 shl 20), "all 255")
   block adler:
     # Fixed RFC 1950 checksum vectors, including inputs longer than the 5552-byte batch.
