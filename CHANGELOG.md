@@ -9,16 +9,13 @@
 
 ### Reading
 
-- Reading zlib data is faster: the Adler-32 checksum is summed in 16-byte blocks
-  from 32 bytes on.
+- Process Adler-32 in 16-byte blocks to speed up zlib reads and writes.
 - Decoding into a growing result takes fewer instructions when the last growth
   stops at the limit or an oversized buffer is released.
 
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
-- Writing zlib data is faster for the same reason: longer inputs are checksummed
-  a block at a time.
 
 ### gzip
 
