@@ -14,10 +14,17 @@
 ## Clearing the zlib destination before encoding failed "append must preserve byte prefix".
 ## Adding a byte to the empty raw stream failed "raw stream differs from zlib payload".
 ## Sending a byte directly to string.add failed to compile with a type mismatch.
+## Removing the symbol tie-break or taking a branch before an equally weighted
+## leaf changed the expected Huffman widths.
+## Taking from an exhausted queue, skipping the sort comparison or keeping
+## zero frequencies also changed the widths. Removing the sort index bound
+## or assigning a canonical code to width zero raised an index defect.
+## Removing the workspace bound raised an index defect for 287 symbols.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
 from nimDeflate/deflate {.all.} import initHistory, needsWidePositions, encodeBlocks
+from nimDeflate/huffman import buildCodes
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -156,6 +163,50 @@ proc checkRaw(data, wrapped: seq[byte], level: int) =
   doAssert decoded.used == raw.len and decoded.data == data
   checkAppends(addDeflateRaw, raw, data, level)
 
+proc checkWidths(freq, widths: openArray[int], message: string) =
+  let codes = buildCodes(freq, 15)
+  doAssert codes.len == widths.len, message
+  for i, width in widths:
+    doAssert codes[i].width == width, message
+
+proc checkHuffmanCodes() =
+  checkWidths([0, 0, 0], [1, 0, 0], "empty alphabet needs a fallback code")
+  checkWidths([0, 8, 0], [0, 1, 0], "single symbol needs a one-bit code")
+  checkWidths(
+    [2, 1, 1, 1, 1], [2, 3, 3, 2, 2], "equal-weight leaves must follow symbol order"
+  )
+  checkWidths([2, 0, 2, 1, 1], [2, 0, 2, 2, 2], "leaves must win ties with branches")
+  checkWidths(
+    [1, 1, 1, 1, 2], [3, 3, 2, 2, 2], "equal-weight branches must follow creation order"
+  )
+
+  var wide: array[287, int]
+  for count in wide.mitems:
+    count = 1
+  let codes = buildCodes(wide, 15)
+  for i, code in codes:
+    doAssert code.width == (if i < 62: 9 else: 8),
+      "wrong width past the DEFLATE alphabet"
+
+  var runs: array[33, byte]
+  for i in 0 .. runs.high:
+    runs[i] = byte(i div 4)
+  let raw = @[
+    0x0D'u8, 0xC0, 0x05, 0x01, 0x00, 0x30, 0x08, 0x00, 0xB0, 0x0B, 0xD6, 0x3F, 0x31,
+    0xDB, 0xE1, 0xF2, 0xF8, 0x04, 0x49, 0xD1, 0xCC, 0x02,
+  ]
+  let data = @runs
+  for level in 1 .. 9:
+    let wrapped = check(data, level)
+    doAssert wrapped[2 ..< wrapped.len - 4] == raw, "dynamic block bytes changed"
+    checkAppends(addDeflate, wrapped, data, level)
+    checkRaw(data, wrapped, level)
+
+  let skew = skewed()
+  let z = check(skew, 6)
+  doAssert (z[2].ord and 6) == 4, "expected dynamic codes"
+  doAssert deflate(skew) == z
+
 static:
   doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
   doAssert not compiles(adler32([1'u8]))
@@ -163,6 +214,8 @@ static:
   doAssert not declared(BitWriter)
 
 proc main*() =
+  checkHuffmanCodes()
+
   block historyStorage:
     for (size, capacity) in [
       (0, 1),
@@ -203,12 +256,6 @@ proc main*() =
       let z = check(data, level)
       checkAppends(addDeflate, z, data, level)
       checkRaw(data, z, level)
-
-  block lengthLimit:
-    let data = skewed()
-    let z = check(data, 6)
-    doAssert (z[2].ord and 6) == 4, "expected dynamic codes"
-    doAssert deflate(data) == z
 
   block lazy:
     # The last "abc" can match three bytes immediately, or wait one byte
