@@ -308,7 +308,7 @@ Raises nothing.
 proc deflate[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
 ```
 
-The same for text.
+`deflate` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -318,7 +318,7 @@ Raises nothing.
 proc deflateRaw[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
 ```
 
-The same for text.
+`deflateRaw` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -328,7 +328,7 @@ Raises nothing.
 proc gzip[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
 ```
 
-The same for text.
+`gzip` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -339,7 +339,7 @@ proc addDeflate[C: char](dst: var (string | seq[byte]); src: openArray[C];
                          level: range[0 .. 9] = 6)
 ```
 
-The same for text.
+`addDeflate` for text. Copies the input first if it shares storage with `dst`.
 
 Raises nothing.
 
@@ -350,7 +350,7 @@ proc addDeflateRaw[C: char](dst: var (string | seq[byte]); src: openArray[C];
                             level: range[0 .. 9] = 6)
 ```
 
-The same for text.
+`addDeflateRaw` for text. Copies the input first if it shares storage with `dst`.
 
 Raises nothing.
 
@@ -361,7 +361,7 @@ proc addGzip[C: char](dst: var (string | seq[byte]); src: openArray[C];
                       level: range[0 .. 9] = 6)
 ```
 
-The same for text.
+`addGzip` for text. Copies the input first if it shares storage with `dst`.
 
 Raises nothing.
 
@@ -371,7 +371,7 @@ Raises nothing.
 proc inflate[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
 ```
 
-The same for text.
+`inflate` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -381,7 +381,7 @@ Raises nothing.
 proc inflateRaw[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
 ```
 
-The same for text.
+`inflateRaw` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -391,7 +391,7 @@ Raises nothing.
 proc gunzip[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
 ```
 
-The same for text.
+`gunzip` for text. Reads its bytes in place.
 
 Raises nothing.
 
@@ -401,7 +401,7 @@ Raises nothing.
 proc inflateInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
 ```
 
-The same for text. To decode into a `string`, size it first and pass `text.toOpenArrayByte(0, text.high)` as `dst`. It must not overlap `src`.
+`inflateInto` for text. Reads its bytes in place. To decode into a `string`, size it first and pass `text.toOpenArrayByte(0, text.high)` as `dst`. It must not overlap `src`.
 
 Raises nothing.
 
@@ -411,7 +411,7 @@ Raises nothing.
 proc inflateRawInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
 ```
 
-The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+`inflateRawInto` for text. Reads its bytes in place. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
 
 Raises nothing.
 
@@ -421,7 +421,7 @@ Raises nothing.
 proc gunzipInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
 ```
 
-The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+`gunzipInto` for text. Reads its bytes in place. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
 
 Raises nothing.
 
@@ -432,7 +432,7 @@ proc feed[C: char](s: var Inflater; src: openArray[C]; dst: var openArray[byte];
                    final = false): FeedResult
 ```
 
-The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+`feed` for text. Reads its bytes in place. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
 
 Raises nothing.
 

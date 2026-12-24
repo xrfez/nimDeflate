@@ -45,3 +45,17 @@ The whole `src` has to be in memory. The compressor reads it in place, or copies
 it is `dst` or a slice of `dst`.
 See [output and buffers](../limits.md#output-and-buffers) and [common mistakes](../limits.md#common-mistakes).
 The [buffer guide](into-a-buffer.md) shows a byte sequence with a raw Deflate stream.
+
+To store a compression call in a variable, give its byte form an explicit proc type.
+Assigning `gzip` directly to a proc type for text gives a type mismatch. Use a wrapper
+for text, as in the second assignment below.
+
+```nim
+import nimDeflate
+
+let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
+  nimcall, raises: []
+.} = gzip
+let packText = proc (s: string): seq[byte] = gzip(s)
+doAssert pack([byte('h'), byte('i')], 6) == packText("hi")
+```

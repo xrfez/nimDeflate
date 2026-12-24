@@ -14,6 +14,8 @@
 ## that begins where the target does for a shared one failed for the slices, and
 ## not copying in a `const` "a slice of the target in a const". Without its test for
 ## empty input and target the check raised an index defect.
+## Comparing the slice offset with the source length failed "addDeflate, 101 .. 199,
+## spare 0". Treating separate buffers as shared failed "addGzip copied a separate source".
 ## Under `nim asan` a view on the bytes of an empty `string` stopped at "applying zero
 ## offset to null pointer".
 
@@ -200,7 +202,13 @@ template checkOwn(call, view, data: untyped) =
       var whole = data.withRoom(spare)
       call(whole, whole, level)
       doAssert whole == expected, astToStr(call) & ", whole, spare " & $spare
-      for part in [0 .. 0, 4 .. data.high - 4, data.high .. data.high, 7 .. 6]:
+      for part in [
+        data.len div 2 + 1 .. data.high,
+        0 .. 0,
+        4 .. data.high - 4,
+        data.high .. data.high,
+        7 .. 6,
+      ]:
         let input = data[part]
         expected = data
         call(expected, input, level)
@@ -238,6 +246,18 @@ proc checkOneStorageInConst() =
   const Own = appendedToItself()
   doAssert Own[0] == Text & gzip(Text).chars, "a string as source and target in a const"
   doAssert Own[1] == Text.bytes & deflate("ell"), "a slice of the target in a const"
+
+when declared(getMaxMem) and not defined(useMalloc):
+  proc checkSeparateStorage() =
+    const Size = 2 * 1024 * 1024
+    let data = newString(Size)
+    # Level 0 stores the input, and this capacity includes room for the gzip
+    # header, stored-block headers and trailer.
+    var target = newStringOfCap(Size + 1024)
+    target.add 'x'
+    let before = getMaxMem()
+    addGzip(target, data, level = 0)
+    doAssert getMaxMem() - before < Size, "addGzip copied a separate source"
 
 proc checkProcValue() =
   ## A call kept in a variable needs its type spelled out, and is the byte form.
@@ -290,6 +310,8 @@ proc checkNames() =
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
   doAssert not ok(Inflated(status: isTruncated))
 
+when declared(checkSeparateStorage):
+  checkSeparateStorage()
 checkWriters()
 checkReaders()
 checkConst()
