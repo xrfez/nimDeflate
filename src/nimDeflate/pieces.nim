@@ -8,12 +8,14 @@ export FeedState, InflateStatus
 
 type
   InflateFormat* = enum ## The expected input format.
-    ifRaw
-    ifZlib
+    ifRaw ## raw Deflate: the caller keeps any bytes after the final block
+    ifZlib ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
 
   FeedResult* = object ## Progress in one call and cumulative stream counts.
     consumed*: int64 ## Input bytes accepted in this call.
-    written*: int64 ## Output bytes written in this call, provisional until success.
+    written*: int64
+      ## Output bytes written in this call. Take them on every return, also
+      ## when the stream ends in `isNoChecksum`. Until `isOk` they are unverified.
     used*: int64 ## Input offset reached, with wrapper failures marked at their start.
     total*: int64 ## Output bytes since initialization.
     case state*: FeedState
@@ -77,6 +79,8 @@ proc feedBlocks(
   let r = s.blocks.resumeBlocks(src.toOpenArray(pos, src.high), dst, final)
   pos += r.consumed
   written = r.written
+  # The block decoder counts from the first block, so the header is added
+  # again on every call, not once.
   s.used = r.used
   s.total = r.total
   if s.format == ifZlib:
@@ -94,12 +98,13 @@ proc feed*(
     s: var Inflater, src: openArray[byte], dst: var openArray[byte], final = false
 ): FeedResult {.raises: [].} =
   ## Decodes as far as disjoint input and output buffers allow. Advance by
-  ## `consumed` and take `written` bytes on every return. On `fsNeedInput`, offer
-  ## more input or signal `final` with empty input. On `fsNeedOutput`, offer fresh
-  ## room and the unconsumed suffix with the same `final` flag.
-  ## Raw streams leave any suffix to the caller. Zlib waits for `final` after
-  ## its trailer and reports `isTrailing` if another byte arrives. After
-  ## `fsDone`, subsequent calls return the same outcome and zero deltas.
+  ## `consumed` and take `written` bytes on every return; they stand at the
+  ## start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input
+  ## or signal `final` with empty input. On `fsNeedOutput`, offer fresh room
+  ## and the unconsumed suffix with the same `final` flag. `status` exists only
+  ## with `fsDone`. Raw streams leave any suffix to the caller. Zlib waits for
+  ## `final` after its trailer and reports `isTrailing` if another byte arrives.
+  ## After `fsDone`, subsequent calls return the same outcome and zero deltas.
   var pos, written: int
   var stop = fsNeedInput
   while true:

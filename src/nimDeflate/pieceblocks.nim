@@ -10,9 +10,9 @@ const
 
 type
   FeedState* = enum ## What the caller can do after a decode call.
-    fsNeedInput
-    fsNeedOutput
-    fsDone
+    fsNeedInput ## offer input
+    fsNeedOutput ## offer room
+    fsDone ## read `status`
 
   BlockResult* = object ## Progress in one call and cumulative stream counts.
     stop*: FeedState

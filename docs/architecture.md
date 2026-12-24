@@ -48,8 +48,9 @@ The raw stream ends at the final block, leaving any suffix available to the
 caller. For zlib, the decoder checks both header bytes together, refuses
 preset dictionaries, and updates the checksum over the output of each call.
 It accepts the trailer byte by byte. After a valid trailer it waits for
-`final` or reports `isTrailing` if another byte arrives. Output is provisional
-until the terminal status is `isOk`.
+`final` or reports `isTrailing` if another byte arrives. Take the written
+bytes on every return, also when the stream ends in `isNoChecksum`. Until
+`isOk` they are unverified.
 
 `decodeBlocks` starts a fresh match history at the supplied output offset and
 leaves spare space in the destination. The raw wrapper trims a growing sequence
