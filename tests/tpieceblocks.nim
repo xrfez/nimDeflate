@@ -8,6 +8,10 @@
 ## before HCLEN lost a truncation. Reversing stored input precedence masked
 ## missing bytes. Bypassing the budget or terminal limit let output exceed it.
 ## Skipping final-input handling left an empty final call unfinished.
+## Making `if first < written` in `remember` false lost bytes a write carried
+## past the ring's end. Making `if first < fromHistory` in `resumeMatch` false
+## lost bytes a read carried past that end. Removing `s.clLengths = default(...)`
+## in `readTableCounts` kept the first block's lengths past the second HCLEN.
 
 import std/[assertions, random, sequtils]
 
@@ -350,7 +354,115 @@ proc emptyBlocksAtLimit() =
   w.putDynamic([], true)
   everyPair(w.finish(), 1, "empty blocks at limit")
 
+const ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+proc putLenBlock(w: var BitWriter, final: bool, cl: openArray[int], hclen: int) =
+  w.put(ord(final), 1)
+  w.put(2, 2)
+  w.put(0, 5)
+  w.put(0, 5)
+  w.put(hclen - 4, 4)
+  for i in 0 ..< hclen:
+    w.put(cl[ClOrder[i]], 3)
+  var lit = newSeq[int](257)
+  for i in 1 .. 256:
+    lit[i] = 8
+  let clCodes = codesOf(cl)
+  for length in lit:
+    w.putCode(clCodes[length], cl[length])
+  w.putCode(clCodes[0], cl[0])
+  let litCodes = codesOf(lit)
+  w.putCode(litCodes[65], 8)
+  w.putCode(litCodes[256], 8)
+
+proc twoDynamicBlocks(): seq[byte] =
+  # Symbols 7 and 9 sit past HCLEN 5. Left in place they over-subscribe the next table.
+  var w: BitWriter
+  var first: array[19, int]
+  first[0] = 2
+  first[7] = 2
+  first[8] = 2
+  first[9] = 2
+  w.putLenBlock(false, first, 19)
+  var second: array[19, int]
+  second[0] = 1
+  second[8] = 1
+  w.putLenBlock(true, second, 5)
+  result = w.finish()
+
+proc ringCrossStream(): seq[byte] =
+  # A match whose source crosses a window boundary, farther back than any output piece.
+  var w: BitWriter
+  const fill = 40000
+  var data = newSeq[byte](fill)
+  for i in 0 ..< fill:
+    data[i] = byte((i * 131 + 17) mod 251)
+  w.putStored(data, false)
+  var
+    tokens: seq[Token]
+    pos = fill
+  tokens.add Token(value: 40, dist: pos - 32760)
+  pos += 40
+  const distances = [
+    1, 2, 3, 4, 5, 8, 13, 16, 32, 64, 100, 128, 200, 255, 256, 257, 300, 511, 512, 1000,
+    1024, 2000, 2048, 3000, 4000, 4095, 4096, 8000, 8192, 16000, 16384, 24576, 32767,
+    32768,
+  ]
+  var n = 0
+  while pos < 70000:
+    let dist = distances[n mod distances.len]
+    let length = 3 + (n * 17) mod 256
+    tokens.add Token(value: length, dist: dist)
+    pos += length
+    inc n
+  tokens.add Token(value: 40, dist: pos - 65528)
+  w.putFixed(tokens, true)
+  result = w.finish()
+
+proc ringEnds() =
+  let raw = ringCrossStream()
+  let want = inflateRaw(raw, 80000)
+  doAssert want.status == isOk and want.data.len > 65536,
+    "ring fixture: " & $want.status & " len " & $want.data.len
+  var dst = newSeq[byte](want.data.len + 2)
+  # Widths do not divide the ring, and each is shorter than the wrapping distance.
+  for outChunk in [200, 400, 700, 1000, 1600, 2500, 3200, 4000]:
+    check(
+      raw,
+      want.data.len,
+      want,
+      Cuts(firstIn: raw.len, firstOut: outChunk, inChunk: raw.len, outChunk: outChunk),
+      "ring end " & $outChunk,
+      dst,
+    )
+
+proc secondDynamic() =
+  let raw = twoDynamicBlocks()
+  let want = inflateRaw(raw, 8)
+  doAssert want.status == isOk and want.data == @[65'u8, 65],
+    "two dynamic blocks: " & $want.status
+  var dst = newSeq[byte](8)
+  check(
+    raw,
+    want.data.len,
+    want,
+    Cuts(firstIn: raw.len, firstOut: 4, inChunk: raw.len, outChunk: 4),
+    "second dynamic block",
+    dst,
+  )
+  check(
+    raw,
+    want.data.len,
+    want,
+    Cuts(firstIn: 1, firstOut: 1, inChunk: 1, outChunk: 1),
+    "second dynamic block cuts",
+    dst,
+    late = true,
+  )
+
 proc main*() =
+  ringEnds()
+  secondDynamic()
   readerPauses()
   emptyAndReset()
   independentCopy()

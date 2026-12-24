@@ -7,7 +7,7 @@
   wrapper.
 - `src/nimDeflate/pieceblocks.nim` resumes raw Deflate blocks with caller-owned buffers and a 32 KiB history ring.
 - `src/nimDeflate/private/inflatekernel.nim` provides the bit reader, Huffman symbol
-  decoder and fast loop used by `inflate`.
+  decoder and fast loop used by `inflate` and `pieceblocks`.
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
 - `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
@@ -29,7 +29,8 @@
 ## Layers and import rules
 
 `inflate` imports `hufftables`, `adler32` and `private/inflatekernel`. The kernel also
-imports `hufftables`. The raw decoder reads stored, fixed and dynamic blocks. Both
+imports `hufftables`. `pieceblocks` imports `hufftables`, `inflate` (for the status) and
+the kernel. The raw decoder reads stored, fixed and dynamic blocks. Both
 zlib entry points check the wrapper header, delegate to the raw decoder, and
 validate Adler-32 and the end of the stream.
 
