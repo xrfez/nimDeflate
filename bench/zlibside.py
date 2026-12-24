@@ -41,32 +41,42 @@ def save(path, records):
         for record in records:
             out.write(str(len(record)).encode() + b"\n" + record)
 
-def outputs(level, raw, encoded, size):
+def compress(record, level, wbits):
+    if wbits == 15:
+        return zlib.compress(record, level)
+    # zlib.compress takes wbits only from Python 3.11.
+    packer = zlib.compressobj(level, zlib.DEFLATED, wbits)
+    return packer.compress(record) + packer.flush()
+
+def outputs(level, wbits, raw, packed, size):
     """What a row's run produces: the records decoded at level 0, else compressed."""
     if level:
-        return [zlib.compress(record, level) for record in raw]
-    return [zlib.decompress(record, 15, size) for record in encoded]
+        return [compress(record, level, wbits) for record in raw]
+    return [zlib.decompress(record, wbits, size) for record in packed]
 
 raw = corpus(sys.argv[1])
 directory = Path(sys.argv[2])
-encoded = [zlib.compress(record, 6) for record in raw]
+encoded = {wbits: [compress(record, 6, wbits) for record in raw] for wbits in (15, 31)}
 size = len(raw[0])
 save(directory / "raw", raw)
-save(directory / "zlib", encoded)
+save(directory / "zlib", encoded[15])
+save(directory / "gzip", encoded[31])
 print(sys.version.split()[0], zlib.ZLIB_RUNTIME_VERSION, flush=True)
 for line in sys.stdin:
-    if line.startswith("check "):
-        level = int(line.split()[1])
-        save(directory / "python-out", outputs(level, raw, encoded, size))
+    words = line.split()
+    level, wbits = int(words[-2]), int(words[-1])
+    if words[0] == "check":
+        save(directory / "python-out", outputs(level, wbits, raw, encoded[wbits], size))
         print("saved", flush=True)
         continue
-    level = int(line)
-    records = raw if level else encoded
+    records = raw if level else encoded[wbits]
     start = time.perf_counter_ns()
-    if level:
+    if level and wbits == 15:
         total = sum(len(zlib.compress(record, level)) for record in records)
+    elif level:
+        total = sum(len(compress(record, level, wbits)) for record in records)
     else:
-        total = sum(len(zlib.decompress(record, 15, size)) for record in records)
+        total = sum(len(zlib.decompress(record, wbits, size)) for record in records)
     end = time.perf_counter_ns()
     sum(len(r) for r in records)
     print(end - start, total, time.perf_counter_ns() - end, flush=True)

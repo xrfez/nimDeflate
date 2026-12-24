@@ -11,16 +11,20 @@ type
     Level1 = "deflate-1"
     Level6 = "deflate-6"
     Level9 = "deflate-9"
+    Gunzip = "gunzip"
+    GunzipInto = "gunzipInto"
+    Gzip = "gzip"
 
   Sample = tuple[ns: int64, bytes: int]
   Batch = object
-    raw, encoded: seq[string]
+    raw, encoded, members: seq[string] # members: each record as a gzip file
     buffer: seq[byte]
 
   CheckError = object of CatchableError
 
 const
-  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9]
+  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6]
+  GzipOps = {Gunzip, GunzipInto, Gzip}
   Rounds = 10
   BenchDir = currentSourcePath.parentDir
 
@@ -32,7 +36,9 @@ proc load(path: string): seq[string] =
     result.add stream.readStr(line.parseInt)
 
 proc loadBatch(dir: string): Batch =
-  result = Batch(raw: load(dir / "raw"), encoded: load(dir / "zlib"))
+  result = Batch(
+    raw: load(dir / "raw"), encoded: load(dir / "zlib"), members: load(dir / "gzip")
+  )
   result.buffer = newSeq[byte](result.raw[0].len)
 
 template bytesOf(s: string): untyped =
@@ -53,15 +59,33 @@ proc run(batch: var Batch, op: Operation): int =
   of Level1, Level6, Level9:
     for record in batch.raw:
       result += deflate(bytesOf(record), Levels[op]).len
+  of GunzipInto:
+    for record in batch.members:
+      let decoded = gunzipInto(bytesOf(record), batch.buffer)
+      doAssert decoded.status == isOk, $decoded.status
+      result += decoded.written
+  of Gunzip:
+    for record in batch.members:
+      let decoded = gunzip(bytesOf(record), limit = batch.buffer.len)
+      doAssert decoded.status == isOk, $decoded.status
+      result += decoded.data.len
+  of Gzip:
+    for record in batch.raw:
+      result += gzip(bytesOf(record), Levels[op]).len
 
 when defined(zippy):
+  proc zippyFormat(op: Operation): CompressedDataFormat =
+    if op in GzipOps: dfGzip else: dfZlib
+
   proc runZippy(batch: Batch, op: Operation): int =
+    let format = zippyFormat(op)
     if Levels[op] == 0:
-      for record in batch.encoded:
-        result += uncompress(record, dfZlib).len
+      let records = if op in GzipOps: batch.members else: batch.encoded
+      for record in records:
+        result += uncompress(record, format).len
     else:
       for record in batch.raw:
-        result += compress(record, Levels[op], dfZlib).len
+        result += compress(record, Levels[op], format).len
 
 proc toText(bytes: openArray[byte]): string =
   result = newString(bytes.len)
@@ -77,6 +101,21 @@ proc inflated(packed, raw: seq[string]): seq[string] =
   for i, record in packed:
     result.add toText(inflate(bytesOf(record), limit = raw[i].len).data)
 
+proc gzipped(raw: seq[string], level: range[0 .. 9]): seq[string] =
+  for record in raw:
+    result.add toText(gzip(bytesOf(record), level))
+
+proc gunzipped(packed, raw: seq[string]): seq[string] =
+  for i, record in packed:
+    result.add toText(gunzip(bytesOf(record), limit = raw[i].len).data)
+
+proc decoded(packed, raw: seq[string], op: Operation): seq[string] =
+  # Compressed records of the row's format, back through this library.
+  if op in GzipOps:
+    result = gunzipped(packed, raw)
+  else:
+    result = inflated(packed, raw)
+
 proc nimOutput(batch: var Batch, op: Operation): seq[string] =
   case op
   of Into:
@@ -88,27 +127,43 @@ proc nimOutput(batch: var Batch, op: Operation): seq[string] =
       result.add toText(inflate(bytesOf(record), limit = batch.buffer.len).data)
   of Level1, Level6, Level9:
     result = inflated(deflated(batch.raw, Levels[op]), batch.raw)
+  of GunzipInto:
+    for record in batch.members:
+      let member = gunzipInto(bytesOf(record), batch.buffer)
+      result.add toText(batch.buffer.toOpenArray(0, member.written - 1))
+  of Gunzip:
+    for record in batch.members:
+      result.add toText(gunzip(bytesOf(record), limit = batch.buffer.len).data)
+  of Gzip:
+    result = gunzipped(gzipped(batch.raw, Levels[op]), batch.raw)
+
+proc zlibRequest(op: Operation): string =
+  # zlibside.py takes the level (0: decode) and zlib's wbits (31: gzip).
+  let wbits = if op in GzipOps: 31 else: 15
+  &"{Levels[op]} {wbits}"
 
 proc zlibOutput(p: Process, dir: string, op: Operation, raw: seq[string]): seq[string] =
-  p.inputStream.writeLine("check " & $Levels[op])
+  p.inputStream.writeLine("check " & zlibRequest(op))
   p.inputStream.flush()
   discard p.outputStream.readLine()
   let saved = load(dir / "python-out")
   if Levels[op] == 0:
     result = saved
   else:
-    result = inflated(saved, raw)
+    result = decoded(saved, raw, op)
 
 when defined(zippy):
   proc zippyOutput(batch: Batch, op: Operation): seq[string] =
+    let format = zippyFormat(op)
     if Levels[op] == 0:
-      for record in batch.encoded:
-        result.add uncompress(record, dfZlib)
+      let records = if op in GzipOps: batch.members else: batch.encoded
+      for record in records:
+        result.add uncompress(record, format)
     else:
       var packed: seq[string]
       for record in batch.raw:
-        packed.add compress(record, Levels[op], dfZlib)
-      result = inflated(packed, batch.raw)
+        packed.add compress(record, Levels[op], format)
+      result = decoded(packed, batch.raw, op)
 
 proc verify(name: string, op: Operation, side: string, got, want: seq[string]) =
   # Stops at the first record that differs from its original, naming row and side.
@@ -132,7 +187,7 @@ proc verifyRow(batch: var Batch, p: Process, dir, name: string, op: Operation) =
     verify(name, op, "zippy", zippyOutput(batch, op), batch.raw)
 
 proc sampleZlib(p: Process, op: Operation): tuple[measured: Sample, loopNs: int64] =
-  p.inputStream.writeLine(Levels[op])
+  p.inputStream.writeLine(zlibRequest(op))
   p.inputStream.flush()
   let fields = p.outputStream.readLine().splitWhitespace()
   result = ((fields[0].parseBiggestInt, fields[1].parseInt), fields[2].parseBiggestInt)

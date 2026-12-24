@@ -21,6 +21,13 @@ call, while `inflateInto` fills a buffer that is reused; the `inflate` row
 allocates its output for each record, like zlib's row. Compression rows report
 total zlib-format bytes and time at levels 1, 6 and 9.
 
+The `gunzip`, `gunzipInto` and `gzip` rows are the gzip format, whose checksum
+is CRC-32 where zlib's is Adler-32. Each record is one gzip member, which Python
+handles with `wbits=31`. The two decoding rows read Python's level-6 members,
+and `gzip` compresses at level 6. They have the same targets as the rows for
+`inflate`, `inflateInto` and `deflate-6`. Python's side of the `gzip` row goes
+through `zlib.compressobj`, which adds some call overhead on the tiny records.
+
 Before any timing, each row checks every side's output against the original
 records, length included. A decode must give back the original bytes; a
 compressed stream, decoded by this library, must give back the original. The
