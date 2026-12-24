@@ -4,24 +4,41 @@
 ## and when an example does not compile and run.
 ##
 ## Each fenced Nim example compiles and runs in its own empty folder. Mark a snippet
-## that is part of an example as ```nim fragment. Any other second word on a Nim
-## fence fails with the page name.
+## that is part of an example as ```nim fragment. Anything else after `nim` on a
+## fence, a mark or a word, fails with the page name. A longer word such as `nimble`
+## is another language.
 ##
 ## Breaking a link, unlinking a page, changing api.md, or making a Nim example
 ## fail to compile or fail an assertion made this test fail. Tilde and spaced
 ## fences also ran, and an example without its own import failed to compile.
-## Changing a fence to ```nim extra made this test fail with the page name.
+## Changing a fence to ```nim extra, ```nim,extra or ```nim fragment more made this
+## test fail with the page name.
 
 import std/[algorithm, os, osproc, sets, strutils, tempfiles]
 import ../tools/apidoc
 
-const ReadmeLines = 150
+const
+  ReadmeLines = 150
+  Alphanumeric = Letters + Digits
 
 type Place = enum
   text ## an ordinary line
   fence ## the line that opens or closes a code block
   code ## a line of a block that is no whole Nim example
   example ## a line of a whole Nim example
+
+proc blockKind(page: string, info: openArray[string]): Place =
+  ## What the lines of a block are, from the words `info` after its opening mark.
+  result = code
+  if info.len > 0:
+    let language = info[0].toLowerAscii
+    if language.startsWith("nim") and
+        (language.len == 3 or language[3] notin Alphanumeric):
+      let extra = info[1 .. ^1].join(" ")
+      doAssert language == "nim" and extra in ["", "fragment"],
+        "In " & page & ", a Nim fence is `nim` or `nim fragment`, not " & $info
+      if extra.len == 0:
+        result = example
 
 iterator places(page: string): (Place, string) =
   ## Each line of `page` with where it stands. A block opens with three or more backticks or
@@ -37,13 +54,7 @@ iterator places(page: string): (Place, string) =
     let info = bare[mark.len .. ^1].splitWhitespace
     if open.len == 0 and mark.len > 0:
       open = mark
-      inside =
-        if info.len > 0 and info[0].toLowerAscii == "nim":
-          doAssert info.len == 1 or info[1] == "fragment",
-            "In " & page & ", the only Nim fence modifier is fragment"
-          if info.len == 1: example else: code
-        else:
-          code
+      inside = page.blockKind(info)
       yield (fence, line)
     elif open.len > 0 and mark.startsWith(open) and info.len == 0:
       open = ""
