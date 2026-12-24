@@ -5,7 +5,7 @@
 ##   nim apidoc          # or: nim r tools/apidoc.nim
 ##
 ## What is public is read from the `export` statements of src/nimDeflate.nim: whole modules, modules
-## with `except`, and single symbols.
+## with `except`, and single symbols from their exporting modules.
 
 import std/[algorithm, json, os, osproc, sequtils, strutils, tables, tempfiles]
 
@@ -14,7 +14,8 @@ const Main = "nimDeflate"
 type Exported = object
   modules: OrderedTable[string, seq[string]]
     ## path below src/ → the names it leaves out
-  symbols: seq[string]
+  symbols: seq[tuple[modulePath, name: string]]
+    ## Path below src/ when the export names a module, and the symbol name.
 
 proc statements(source, keyword: string): seq[string] =
   ## Each top-level `keyword` statement of `source` on one line, without the keyword.
@@ -56,11 +57,14 @@ proc exported(source: string): Exported =
       else:
         @[]
     for name in halves[0].split(','):
-      let last = name.strip.split('.')[^1].strip(chars = {'`'})
-      if last in modules and '.' notin name:
+      let parts = name.strip.split('.', maxsplit = 1)
+      let last = parts[^1].strip(chars = {'`'})
+      if parts.len == 2:
+        result.symbols.add (modules.getOrDefault(parts[0].strip), last)
+      elif last in modules:
         result.modules[modules[last]] = left
       else:
-        result.symbols.add last
+        result.symbols.add ("", last)
 
 proc plain(html: string): string =
   ## The doc comment of `nim jsondoc`, back from HTML to Markdown.
@@ -125,7 +129,9 @@ proc section(title: string, entries: seq[JsonNode]): string =
 proc apiText*(root: string): string =
   ## The text of docs/api.md for the project at `root`.
   let main = root / "src" / Main.addFileExt("nim")
-  let public = readFile(main).exported
+  let source = readFile(main)
+  let public = source.exported
+  let imports = toSeq(source.imported.values)
   let scratch = createTempDir(Main & "-apidoc-", "")
   defer:
     removeDir(scratch)
@@ -150,7 +156,24 @@ proc apiText*(root: string): string =
   result =
     "# " & Main & ": the API\n\nEverything `import " & Main &
     "` gives you. Run `nim apidoc` to regenerate this page from the doc comments in `src/`.\n" &
+    "The public API is what `import " & Main & "` exposes, and the modules under `" &
+    Main & "/...` can change or move in any release.\n" &
     "For guides and examples, start at [index.md](index.md).\n"
+
+  proc hasSymbol(path, name: string): bool =
+    let file = scratch / "json" / path.addFileExt("json")
+    fileExists(file) and
+      parseFile(file){"entries"}.getElems.anyIt(
+        it["name"].getStr.strip(chars = {'`'}) == name
+      )
+
+  proc single(title, name: string): bool =
+    # For bare exports, prefer the main module's direct imports over transitive ones.
+    (title, name) in public.symbols or (
+      title notin public.modules and ("", name) in public.symbols and
+      (title in imports or not imports.anyIt(it.hasSymbol(name)))
+    )
+
   var sections: Table[string, string]
   for path in walkDirRec(scratch / "json"):
     if not path.endsWith(".json") or path.extractFilename == "theindex.json":
@@ -161,8 +184,7 @@ proc apiText*(root: string): string =
     for entry in parseFile(path){"entries"}.getElems:
       let name = entry["name"].getStr.strip(chars = {'`'})
       let whole = title in public.modules and name notin public.modules[title]
-      let single = title notin public.modules and name in public.symbols
-      if title == Main or whole or single:
+      if title == Main or whole or single(title, name):
         chosen.add entry
     sections[title] = section(title, chosen)
   var titles = toSeq(sections.keys)

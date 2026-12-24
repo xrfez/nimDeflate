@@ -1,6 +1,7 @@
 # nimDeflate: the API
 
 Everything `import nimDeflate` gives you. Run `nim apidoc` to regenerate this page from the doc comments in `src/`.
+The public API is what `import nimDeflate` exposes, and the modules under `nimDeflate/...` can change or move in any release.
 For guides and examples, start at [index.md](index.md).
 
 ## nimDeflate/deflate
