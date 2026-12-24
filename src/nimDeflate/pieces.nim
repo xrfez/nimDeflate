@@ -7,23 +7,21 @@ import ./[pieceblocks, piecegzip]
 export FeedState, InflateStatus
 
 type
-  InflateFormat* = enum ## The expected input format.
-    ifRaw ## raw Deflate: the caller keeps any bytes after the final block
-    ifZlib ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
-    ifGzip ## gzip: decodes all members and accepts zero padding at the end
+  DeflateFormat* = enum ## The format of a stream.
+    dfRaw ## raw Deflate: the caller keeps any bytes after the final block
+    dfZlib ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
+    dfGzip ## gzip: decodes all members and accepts zero padding at the end
 
   FeedResult* = object ## Progress in one call and cumulative stream counts.
-    consumed*: int64 ## Input bytes accepted in this call.
-    written*: int64
+    state*: FeedState
+    outcome: InflateStatus # meaningful only at fsDone; read it through `status`
+    consumed*: int ## Input bytes accepted in this call.
+    written*: int
       ## Output bytes written in this call. Take them on every return, also
-      ## when the stream ends in `isNoChecksum`. Until `isOk` they are unverified.
+      ## when the stream ends in `isNoChecksum`. They are unverified until
+      ## `status` is `isOk` or `isTrailing`.
     used*: int64 ## Input offset reached, with wrapper failures marked at their start.
     total*: int64 ## Output bytes since initialization.
-    case state*: FeedState
-    of fsDone:
-      status*: InflateStatus ## Outcome of the completed decode.
-    else:
-      discard
 
   Phase = enum
     ipBlocks
@@ -42,7 +40,7 @@ type
     ## A default value starts a raw stream with a zero-byte output limit.
     blocks: BlockState
     gzip: GzipMember
-    format: InflateFormat
+    format: DeflateFormat
     phase: Phase
     status: InflateStatus
     fieldBytes: int
@@ -50,24 +48,29 @@ type
     used, total: int64
     wrapperBytes, padding: int64
 
+func status*(r: FeedResult): InflateStatus {.inline, raises: [].} =
+  ## The outcome when `state` is `fsDone`. Before that, and on a default
+  ## `FeedResult`, it is `isTruncated`, never `isOk`.
+  # A default field value would not do: `var r: FeedResult` ignores it.
+  if r.state == fsDone: r.outcome else: isTruncated
+
 func ok*(r: FeedResult): bool {.inline.} =
   ## True when the stream is complete and verified: `state` is `fsDone` and
-  ## `status` is `isOk`. Ask this or `state` before reading `status`: a
-  ## `-d:danger` build can read `isOk` from an unfinished result, without a word.
+  ## `status` is `isOk`.
   r.state == fsDone and r.status == isOk
 
-proc initInflater*(format: InflateFormat, limit: int64): Inflater {.raises: [].} =
+proc initInflater*(format: DeflateFormat, limit: int64): Inflater {.raises: [].} =
   ## Starts a stream with the given output byte limit. Negative limits count as zero.
   ## The limit for gzip covers all members.
   result = Inflater(blocks: initBlocks(limit), format: format)
   case format
-  of ifRaw:
+  of dfRaw:
     discard
-  of ifZlib:
+  of dfZlib:
     result.phase = ipZlibHeader
     result.checksum = 1
     result.wrapperBytes = 2
-  of ifGzip:
+  of dfGzip:
     result.phase = ipGzipHeader
 
 proc finish(s: var Inflater, status: InflateStatus) =
@@ -146,18 +149,18 @@ proc feedBlocks(
   s.total = r.total
   if r.written > 0:
     case s.format
-    of ifRaw:
+    of dfRaw:
       discard
-    of ifZlib:
+    of dfZlib:
       s.checksum = adler32Update(dst.toOpenArray(start, written - 1), s.checksum)
-    of ifGzip:
+    of dfGzip:
       s.gzip.recordGzipOutput(dst.toOpenArray(start, written - 1))
   if r.stop == fsDone:
-    if r.status != isOk or s.format == ifRaw:
+    if r.status != isOk or s.format == dfRaw:
       s.finish(r.status)
     else:
       # resumeBlocks leaves whole lookahead bytes in src at the block boundary.
-      s.phase = if s.format == ifGzip: ipGzipTrailer else: ipZlibTrailer
+      s.phase = if s.format == dfGzip: ipGzipTrailer else: ipZlibTrailer
   result = r.stop
 
 proc feedGzipHeader(
@@ -238,8 +241,7 @@ proc feed*(
   ## `consumed` and take `written` bytes on every return; they stand at the
   ## start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input
   ## or signal `final` with empty input. On `fsNeedOutput`, offer fresh room
-  ## and the unconsumed suffix with the same `final` flag. `status` exists only
-  ## with `fsDone`. Raw streams leave any suffix to the caller. Zlib and gzip
+  ## and the unconsumed suffix with the same `final` flag. Raw streams leave any suffix to the caller. Zlib and gzip
   ## require `final` for `isOk`. Gzip checks all members and may accept tentative
   ## padding or the first magic byte of a new member ahead of `used`.
   ## After `fsDone`, subsequent calls return the same outcome and zero deltas.
@@ -274,16 +276,12 @@ proc feed*(
     of ipDone:
       return FeedResult(
         state: fsDone,
-        status: s.status,
-        consumed: pos.int64,
-        written: written.int64,
+        outcome: s.status,
+        consumed: pos,
+        written: written,
         used: s.used,
         total: s.total,
       )
   result = FeedResult(
-    state: stop,
-    consumed: pos.int64,
-    written: written.int64,
-    used: s.used,
-    total: s.total,
+    state: stop, consumed: pos, written: written, used: s.used, total: s.total
   )

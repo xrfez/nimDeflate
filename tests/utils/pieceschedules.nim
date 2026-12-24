@@ -38,17 +38,16 @@ proc checkSchedule*(
         )
       else:
         resume(s, [], dst.toOpenArray(0, room - 1), final)
-    doAssert r.consumed in 0'i64 .. (inEnd - inPos).int64,
-      name & ": input count exceeds buffer"
-    doAssert r.written in 0'i64 .. room.int64, name & ": output count exceeds buffer"
+    doAssert r.consumed in 0 .. inEnd - inPos, name & ": input count exceeds buffer"
+    doAssert r.written in 0 .. room, name & ": output count exceeds buffer"
     doAssert dst[room] == 0xA5, name & ": wrote beyond room"
-    inPos += r.consumed.int
+    inPos += r.consumed
     doAssert r.used in 0'i64 .. inPos.int64, name & ": used exceeds accepted input"
     doAssert outPos + r.written <= want.data.len, name & ": excess output"
     if r.written > 0:
-      doAssert equalMem(addr dst[0], addr want.data[outPos], r.written.int),
+      doAssert equalMem(addr dst[0], addr want.data[outPos], r.written),
         name & ": output bytes differ"
-    outPos += r.written.int
+    outPos += r.written
     doAssert r.total == outPos.int64, name & ": total differs"
     case feedState(r)
     of fsDone:

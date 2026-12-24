@@ -13,7 +13,7 @@
 
 - Unpack a file or stream larger than memory: `initInflater` and `feed` decode raw
   Deflate, zlib and gzip a buffer at a time, under an output limit, and `ok` tells a
-  finished, verified stream. See `docs/guide/large-files.md`.
+  finished, verified stream. `DeflateFormat` names the format. See `docs/guide/large-files.md`.
 - Speed up zlib reads and writes on larger buffers with a faster Adler-32 checksum,
   including in programs compiled for `x86-64-v3`.
 - Decoding into a growing result takes fewer instructions when the last growth

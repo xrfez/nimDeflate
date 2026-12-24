@@ -14,5 +14,5 @@ export encoder.deflate, encoder.deflateRaw, encoder.addDeflate, encoder.addDefla
 export encoder.gzip, encoder.addGzip
 export gzipReader.gunzip, gzipReader.gunzipInto
 export blockReader.FeedState
-export pieceReader.InflateFormat, pieceReader.FeedResult, pieceReader.Inflater
-export pieceReader.initInflater, pieceReader.feed, pieceReader.ok
+export pieceReader.DeflateFormat, pieceReader.FeedResult, pieceReader.Inflater
+export pieceReader.initInflater, pieceReader.feed, pieceReader.ok, pieceReader.status
