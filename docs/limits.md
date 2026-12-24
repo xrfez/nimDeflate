@@ -8,6 +8,14 @@ Choose the decoder for the wrapper your input uses. Preset dictionaries are unsu
 ZIP and tar archives require an archive library. Supported targets are 64-bit
 Linux, Windows and macOS, and 32-bit Linux.
 
+A program compiled for `x86-64-v3` needs a processor that supports that
+target, including AVX2. On older processors it can stop with an illegal
+instruction. The program assumes CPU support at startup. On 64-bit Windows,
+use Clang or Zig CC for this target. MinGW's GCC can misalign the stack for
+AVX and crash, so omit the flag with that compiler.
+[GCC bug 54412](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=54412)
+tracks the fix in GCC 17.
+
 ## Output and buffers
 
 Use `limit` to give a growing decoder the maximum number of decoded bytes
