@@ -14,6 +14,9 @@
 ## Changing a fence to ```nim extra, ```nim,extra or ```nim fragment more made this
 ## test fail with the page name.
 ## Removing the heading assertion made the missing-heading checks fail.
+## Catching that assert under `nim asan` leaked the strings `blockKind` built
+## (LeakSanitizer: 608 bytes in 8 objects). A Defect ends the program, so the
+## check stays for an ordinary run and is left out under the sanitizer.
 
 import std/[algorithm, os, osproc, sequtils, sets, strutils, tables, tempfiles]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -204,10 +207,13 @@ proc main*() =
     doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
       "docs/api.md is out of date: run `nim apidoc`"
 
-  doAssertRaises(AssertionDefect):
-    discard blockKind("fixture", ["nim,extra"])
-  doAssertRaises(AssertionDefect):
-    discard blockKind("fixture", ["nim", "fragment", "more"])
+  # Catching AssertionDefect does not destroy blockKind's strings. `nim asan`
+  # passes these defines; an ordinary run still checks the refusal.
+  when not (defined(useMalloc) and defined(noSignalHandler)):
+    doAssertRaises(AssertionDefect):
+      discard blockKind("fixture", ["nim,extra"])
+    doAssertRaises(AssertionDefect):
+      discard blockKind("fixture", ["nim", "fragment", "more"])
   checkExamples(root, pages)
 
 when isMainModule:
