@@ -23,7 +23,9 @@ The same on Linux, macOS (Intel and Apple) and Windows (PowerShell):
     nim depsSync                # the dependencies, at the commits atlas.lock names
 
 On Linux, when `id -u` does not say 1000, build it with your own numbers, or the container cannot write
-into the folder: `docker build --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) ...`
+into the folder:
+
+    docker build --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) -t nimdeflate-dev contrib/devcontainer
 
 On Windows the build is quicker with the repository inside WSL than on a Windows drive. The container is Linux on
 every system: what runs only on Windows is tested by CI.
