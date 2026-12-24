@@ -431,7 +431,13 @@ proc inflateInto*(src: openArray[byte], dst: var openArray[byte]): InflateResult
       let want =
         (src[at].uint32 shl 24) or (src[at + 1].uint32 shl 16) or
         (src[at + 2].uint32 shl 8) or src[at + 3].uint32
-      if adler32(dst.toOpenArray(0, result.written - 1)) != want:
+      let sum =
+        # an empty `dst` may have no storage to take a view of; 1 is the sum of no bytes
+        if result.written == 0:
+          1'u32
+        else:
+          adler32(dst.toOpenArray(0, result.written - 1))
+      if sum != want:
         result.status = isBadChecksum
       else:
         result.used = at + 4

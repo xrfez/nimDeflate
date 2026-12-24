@@ -21,7 +21,8 @@
   byte-at-a-time reference used to compare status, counts, and destination bytes.
 - `tests/fuzz/finflate.nim` is the decoder's libFuzzer target. It and
   `tests/tfuzzinflate.nim` share `tests/utils/inflateprobe.nim`, which compares zlib and raw Deflate
-  with the reference and the gzip forms with each other.
+  with the reference and the gzip forms with each other and reads raw streams back from gzip
+  members.
 - `tests/fuzz/fdeflate.nim` is the compressor's libFuzzer target. It and
   `tests/tfuzzdeflate.nim` share `tests/utils/deflateprobe.nim`, which reads back what
   the zlib and raw Deflate writers wrote.
