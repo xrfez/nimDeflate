@@ -25,6 +25,7 @@
 
 ### Reading
 
+- `adler32` is no longer available through `import nimDeflate/inflate`.
 - **Breaking change.** Replace `isNoAdler` with `isNoChecksum` and `isBadAdler`
   with `isBadChecksum`. The old names have no aliases.
 - `gunzip` and `gunzipInto` read gzip files, including concatenated members.
