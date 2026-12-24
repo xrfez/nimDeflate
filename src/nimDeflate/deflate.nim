@@ -304,7 +304,7 @@ func needsWidePositions(size: int): bool {.inline.} =
 
 proc addDeflateRaw*(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
-) =
+) {.raises: [].} =
   ## Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to
   ## a byte boundary. Uses the same levels as `deflate`.
   ## The storage for `src` must be separate from `dst`.
@@ -315,7 +315,7 @@ proc addDeflateRaw*(
 
 proc addDeflate*(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
-) =
+) {.raises: [].} =
   ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
   ## The storage for `src` must be separate from `dst`.
   dst.addByte 0x78
@@ -327,7 +327,7 @@ proc addDeflate*(
 
 proc addGzip*(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
-) =
+) {.raises: [].} =
   ## Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`.
   ## The storage for `src` must be separate from `dst`.
   const Header = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
@@ -339,7 +339,9 @@ proc addGzip*(
     for shift in countup(0, 24, 8):
       dst.addByte byte((value shr shift) and 255)
 
-proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc deflate*(
+    src: openArray[byte], level: range[0 .. 9] = 6
+): seq[byte] {.raises: [].} =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
   ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
   ## more of the 32 KiB history for matches. More search usually, not always,
@@ -349,13 +351,15 @@ proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
   addDeflate(result, src, level)
 
-proc deflateRaw*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc deflateRaw*(
+    src: openArray[byte], level: range[0 .. 9] = 6
+): seq[byte] {.raises: [].} =
   ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 5)
   addDeflateRaw(result, src, level)
 
-proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] {.raises: [].} =
   ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)

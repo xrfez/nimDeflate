@@ -15,6 +15,8 @@ proc addDeflateRaw(dst: var (string | seq[byte]); src: openArray[byte];
 
 Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to a byte boundary. Uses the same levels as `deflate`. The storage for `src` must be separate from `dst`.
 
+Raises nothing.
+
 ### `addDeflate`
 
 ```nim fragment
@@ -24,6 +26,8 @@ proc addDeflate(dst: var (string | seq[byte]); src: openArray[byte];
 
 Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`. The storage for `src` must be separate from `dst`.
 
+Raises nothing.
+
 ### `addGzip`
 
 ```nim fragment
@@ -32,6 +36,8 @@ proc addGzip(dst: var (string | seq[byte]); src: openArray[byte];
 ```
 
 Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`. The storage for `src` must be separate from `dst`.
+
+Raises nothing.
 
 ### `deflate`
 
@@ -291,5 +297,151 @@ proc feed(s: var Inflater; src: openArray[byte]; dst: var openArray[byte];
 ```
 
 Decodes as far as disjoint input and output buffers allow. Advance by `consumed` and take `written` bytes on every return; they stand at the start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input or signal `final` with empty input. On `fsNeedOutput`, offer fresh room and the unconsumed suffix with the same `final` flag. Raw streams leave any suffix to the caller. Zlib and gzip require `final` for `isOk`. Gzip checks all members and may accept tentative padding or the first magic byte of a new member ahead of `used`. After `fsDone`, subsequent calls return the same outcome and zero deltas.
+
+Raises nothing.
+
+## nimDeflate/textforms
+
+### `deflate`
+
+```nim fragment
+proc deflate[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `deflateRaw`
+
+```nim fragment
+proc deflateRaw[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `gzip`
+
+```nim fragment
+proc gzip[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addDeflate`
+
+```nim fragment
+proc addDeflate[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                         level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addDeflateRaw`
+
+```nim fragment
+proc addDeflateRaw[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                            level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addGzip`
+
+```nim fragment
+proc addGzip[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                      level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflate`
+
+```nim fragment
+proc inflate[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflateRaw`
+
+```nim fragment
+proc inflateRaw[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `gunzip`
+
+```nim fragment
+proc gunzip[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflateInto`
+
+```nim fragment
+proc inflateInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. To decode into a `string`, size it first and pass `text.toOpenArrayByte(0, text.high)` as `dst`.
+
+Raises nothing.
+
+### `inflateRawInto`
+
+```nim fragment
+proc inflateRawInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`.
+
+Raises nothing.
+
+### `gunzipInto`
+
+```nim fragment
+proc gunzipInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`.
+
+Raises nothing.
+
+### `feed`
+
+```nim fragment
+proc feed[C: char](s: var Inflater; src: openArray[C]; dst: var openArray[byte];
+                   final = false): FeedResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`.
+
+Raises nothing.
+
+### `toString`
+
+```nim fragment
+func toString(r: Inflated): string
+```
+
+Returns a copy of `data` as text, whatever the status. Check `ok` to know whether the bytes are complete and verified.
 
 Raises nothing.
