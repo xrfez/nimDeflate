@@ -2,41 +2,41 @@
 
 const
   FastBits = 10 ## the most bits a first-level table is indexed with
-  MaxBits = 15
-  KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is
-  KindLiteral = 0x100'u32
-  KindLength = 0x200'u32
+  MaxBits* = 15 ## the maximum Deflate code length in bits
+  KindMask* = 0x300'u32 ## in a `wide` entry: what the first-level code is
+  KindLiteral* = 0x100'u32
+  KindLength* = 0x200'u32
 
-type Huff = object
-  count: array[MaxBits + 1, uint16]
-  symbol: array[288, uint16]
-  mask: uint64
+type Huff* = object ## The lookup tables for one Huffman code set.
+  count*: array[MaxBits + 1, uint16]
+  symbol*: array[288, uint16]
+  mask*: uint64
     ## the bits that index `fast` and `wide`: as many as the longest code has,
     ## `FastBits` at most, none without a code. Only the entries up to `mask` are
     ## filled. Every lookup is masked with it, so the others are never read.
-  fast: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
-  sparse: bool ## no code, or one code of one bit: any other pattern is invalid
-  wide: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
+  fast*: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
+  sparse*: bool ## no code, or one code of one bit: any other pattern is invalid
+  wide*: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
 
 const
-  LenBase = [
+  LenBase* = [
     3'u16, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83,
     99, 115, 131, 163, 195, 227, 258,
   ]
-  LenExtra = [
+  LenExtra* = [
     0'u8, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5,
     5, 0,
   ]
-  DistBase = [
+  DistBase* = [
     1'u16, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
     1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
   ]
-  DistExtra = [
+  DistExtra* = [
     0'u8, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11,
     12, 12, 13, 13,
   ]
 
-proc build(h: var Huff, lens: openArray[uint8], single: bool): bool =
+proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} =
   ## Builds the decoding tables for the code lengths `lens`. False when the set
   ## is over-subscribed or incomplete; `single` lets one code of one bit pass
   ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
@@ -84,7 +84,7 @@ proc build(h: var Huff, lens: openArray[uint8], single: bool): bool =
           j += 1 shl l
   result = true
 
-proc buildWide(h: var Huff, isDist: bool) =
+proc buildWide*(h: var Huff, isDist: bool) =
   ## Fills `wide` from `fast`, one 32-bit entry per first-level pattern, so that the fast
   ## loop needs one lookup for a symbol and what it means. Bits 0 to 3: the code's
   ## length; 4 to 7: the extra bits; 8 and 9: the kind (a literal, a match length;
@@ -123,5 +123,5 @@ func fixedSets(): (Huff, Huff) =
 
 const
   FixedSets = fixedSets() ## built once, at compile time
-  FixedLit = FixedSets[0]
-  FixedDist = FixedSets[1]
+  FixedLit* = FixedSets[0]
+  FixedDist* = FixedSets[1]

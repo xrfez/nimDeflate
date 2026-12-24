@@ -4,5 +4,5 @@
 import nimDeflate/deflate as encoder
 import nimDeflate/inflate as decoder
 
-export decoder except adler32
+export decoder
 export encoder.deflate, encoder.deflateRaw, encoder.addDeflate, encoder.addDeflateRaw

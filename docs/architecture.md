@@ -18,9 +18,8 @@
 
 ## Layers and import rules
 
-`inflate` uses `include` for `hufftables` and `adler32` so the C compiler can inline
-the table builders and checksum into the decoder. The raw decoder reads stored,
-fixed, and dynamic blocks. Both zlib entry points check the wrapper header,
+`inflate` imports `hufftables` and `adler32`. The raw decoder reads stored, fixed,
+and dynamic blocks. Both zlib entry points check the wrapper header,
 delegate to the raw decoder, and validate Adler-32 and the end of the stream.
 
 Huffman blocks have two loops. A fast one, without bounds checks, runs while at least 8

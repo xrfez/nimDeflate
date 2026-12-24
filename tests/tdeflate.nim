@@ -1,5 +1,6 @@
 ## Removing the `deflate` export made the test fail to compile. Exposing
 ## Adler-32 or Huffman helpers failed the public-surface assertions.
+## Re-exporting `Huff` failed "decoder Huffman table type must stay internal".
 ## Removing match bounds caused index defects. Dropping either lazy-match
 ## check missed the longer match, and using one search depth erased the
 ## level difference. Removing block cost checks exceeded the stored size.
@@ -158,6 +159,7 @@ proc checkRaw(data, wrapped: seq[byte], level: int) =
 static:
   doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
   doAssert not compiles(adler32([1'u8]))
+  doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 
 proc main*() =

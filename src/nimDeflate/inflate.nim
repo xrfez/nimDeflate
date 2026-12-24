@@ -23,9 +23,8 @@
 
 import std/endians
 
-# Keep the table builders and checksum in this compilation unit for inlining.
-include ./adler32
-include ./hufftables
+from ./adler32 import adler32
+import ./hufftables
 
 type
   InflateStatus* = enum

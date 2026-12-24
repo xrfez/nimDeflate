@@ -47,7 +47,8 @@
 ##
 ## Runs alone: one check measures time
 
-import std/[assertions, importutils, sequtils, times]
+import std/[assertions, sequtils, times]
+import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
 import utils/[deflatewrite, inflateprobe]
 from utils/inflateref import nil
@@ -359,7 +360,6 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
   ## The longest codes are the generator's, not the decoder's masks: a table filled out
   ## to 10 bits would otherwise poison nothing and still pass.
-  privateAccess(Huff)
   proc checkUnfilled(h: var Huff, isDist: bool) =
     for j in h.mask.int + 1 ..< h.fast.len:
       doAssert h.fast[j] == 0, "build filled past the mask"
