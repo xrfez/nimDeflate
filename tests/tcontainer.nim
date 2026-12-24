@@ -1,15 +1,14 @@
-## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up with
-## CI. It fails when the Dockerfile's Nim or nph differs from ci.yml's, when CI installs a system
-## package the Dockerfile lacks (a line of ci.yml that ends in `# container: not needed` is left out:
-## a job the container does not do), or when a README no longer names what is there. CI's job
-## `container` proves that the image builds and that the suite passes in it.
+## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
+## package or tool fails there; this test checks versions, CI installs and the complete README link.
+## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
+## and the README link changed.
 
 import std/[os, strutils]
 
 proc installed(text: string): seq[string] =
   ## The packages of every `apt-get install` and `apt install` in `text`, with options before or
   ## after `install`, continuation lines included and comments left out.
-  for line in text.replace("\\\n", " ").splitLines:
+  for line in text.replace("\r\n", "\n").replace("\\\n", " ").splitLines:
     if "# container: not needed" in line:
       continue
     for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
@@ -54,10 +53,22 @@ proc main() =
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
+  let ciCrlf =
+    (ci & "\nsudo apt-get install -y git \\\nabsent-package").replace("\n", "\r\n")
+  let thereCrlf = dockerfile.replace("\n", "\r\n").installed
+  var missing: seq[string] = @[]
+  for package in ciCrlf.installed:
+    if package notin thereCrlf:
+      missing.add package
+  doAssert "absent-package" in missing,
+    "a missing package in a CRLF continuation was not found"
+  doAssert "git" notin missing,
+    "git from a CRLF continuation was not found in the image"
+
   doAssert nim in readFile(folder / "README.md"),
     "contrib/devcontainer/README.md does not name Nim " & nim
-  doAssert "contrib/devcontainer" in readFile(root / "README.md"),
-    "README.md does not tell of contrib/devcontainer"
+  doAssert "contrib/devcontainer/README.md" in readFile(root / "README.md"),
+    "README.md does not link contrib/devcontainer/README.md"
   doAssert "contrib/devcontainer" in ci, "CI does not build contrib/devcontainer"
 
 main()
