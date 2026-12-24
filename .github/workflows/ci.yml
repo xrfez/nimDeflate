@@ -37,7 +37,7 @@ jobs:
       # Compiles only what changed since an older run of the same compiler.
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/nim
+          path: nimcache-linux
           key: nimcache-linux-2.4.2-${{ github.sha }}
           restore-keys: nimcache-linux-2.4.2-
       - name: nph, the formatter tformat checks with (keep in step with the nim-dev image)
@@ -47,9 +47,12 @@ jobs:
           mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Tests (the format guard included)
+        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
         run: nim test
       - run: nim nimPortable
+        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
       - name: Docs build
+        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
         run: nim docs
 
   windows-tests:
@@ -120,7 +123,7 @@ jobs:
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/nim
+          path: nimcache-linux32
           key: nimcache-linux32-2.4.2-${{ github.sha }}
           restore-keys: nimcache-linux32-2.4.2-
       - name: 32-bit C headers and libraries
@@ -128,6 +131,7 @@ jobs:
       # tdeps, tformat and ttester check the tools, not the library: the other jobs run them. tpages
       # compiles the pages' examples for the host, not for 32 bits: the Linux job does that already.
       - name: Tests as a 32-bit program
+        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux32' }
         run: |
           names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
