@@ -53,6 +53,7 @@
 ##
 ## Runs alone: one check measures time
 
+import nimDeflate
 import std/[assertions, sequtils, times]
 from nimDeflate/adler32 import adler32
 from nimDeflate/deflate import deflate
@@ -407,6 +408,30 @@ proc checkAdler32(data: openArray[byte], kind: string) =
     expected = (expected shl 8) or value.uint32
   doAssert adler32(data) == expected,
     "Adler-32 mismatch for " & kind & ", length " & $data.len
+
+proc checkDecoders() =
+  ## The wrong decoder table in docs/limits.md rests on these results.
+  ## Expecting isBadHeader for zlib in the raw column breaks the fixed-buffer check.
+  const want = [
+    # Rows are zlib, gzip and raw Deflate. Columns are inflate, inflateRaw and gunzip.
+    [isOk, isBadStored, isBadHeader],
+    [isBadHeader, isBadBlockType, isOk],
+    [isBadHeader, isOk, isBadHeader],
+  ]
+  for level in 0 .. 9:
+    for size in [0, 2, 3, 70_000]:
+      var src = newSeq[byte](size)
+      for i, b in src.mpairs:
+        b = byte(i mod 251)
+      let streams = [deflate(src, level), gzip(src, level), deflateRaw(src, level)]
+      for row, stream in streams:
+        var dst = newSeq[byte](size)
+        doAssert inflate(stream, size).status == want[row][0]
+        doAssert inflateInto(stream, dst).status == want[row][0]
+        doAssert inflateRawInto(stream, dst).status == want[row][1]
+        doAssert inflateRaw(stream, size).status == want[row][1]
+        doAssert gunzip(stream, size).status == want[row][2]
+        doAssert gunzipInto(stream, dst).status == want[row][2]
 
 proc main*() =
   block adler_batches:
@@ -800,6 +825,7 @@ proc main*() =
     doAssert kinds >= 6, "only " & $kinds & " statuses seen"
     when DiffInputs > 100_000:
       echo "differential: ", DiffInputs, " inputs, ", cpuTime() - t0, " s"
+  checkDecoders()
   echo "tinflate: ok"
 
 when isMainModule:

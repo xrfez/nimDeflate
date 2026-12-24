@@ -8,8 +8,8 @@
 ##
 ## Refused as damaged: a bad zlib header or a preset dictionary, a block type
 ## of 3, a stored block whose length and its complement differ, Huffman code
-## sets that are over-subscribed or incomplete (one distance code of one bit
-## is the single incomplete set RFC 1951 allows), a code length repeat with
+## sets that are over-subscribed or incomplete (as in zlib, the literal/length
+## or distance alphabet may have just one code of one bit), a code length repeat with
 ## nothing to repeat or past the table, a symbol that has no meaning (286,
 ## 287, distance 30, 31), a distance reaching before the first byte written,
 ## input that ends inside the zlib header or Deflate blocks, a missing or wrong
@@ -34,7 +34,9 @@ type
     isBadHeader ## invalid zlib or gzip header, or a preset dictionary
     isBadBlockType ## a block of type 3
     isBadStored ## a stored block whose length and its complement differ
-    isBadTable ## a code set that is over-subscribed or incomplete, or a bad repeat
+    isBadTable
+      ## a dynamic block with too many codes, no end-of-block code, a code set that is
+      ## over-subscribed or incomplete, or a bad repeat
     isBadCode ## a bit pattern or symbol that no code gives
     isBadDistance ## a match reaching before the current stream or member
     isTruncated ## the input ends before the header or final Deflate block is complete
