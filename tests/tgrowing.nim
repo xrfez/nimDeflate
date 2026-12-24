@@ -12,9 +12,10 @@
 ## oversized buffer failed capacity checks. A negative allocation failed too.
 ## Asking for a literal's room before the output is full failed "first growth step
 ## lost, capacity 64". Setting `LiteralRoom` to 1 kept capacity 64 for 64 literals, not 128.
-## With the block copy of the last growth one byte short, `lastGrowth` failed with
-## "lost a byte in the last growth". Without its check that something was written,
-## trimming an empty result raised `IndexDefect`.
+## removed the last byte of `copyMem` in `resized` (src/nimDeflate/inflate.nim:96):
+## tgrowing failed with "lost a byte in the last growth"
+## removed `if written > 0` (src/nimDeflate/inflate.nim:95): tgrowing failed with
+## "index out of bounds, the container is empty [IndexDefect]"
 ## removed `doAssert written <= min(data.len, size)` (src/nimDeflate/inflate.nim:91):
 ## tgrowing failed with "expected raising 'AssertionDefect', instead nothing was raised"
 
