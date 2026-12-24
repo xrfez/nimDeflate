@@ -22,7 +22,7 @@
 ## Removing the workspace bound raised an index defect for 287 symbols.
 ## Sorting only before the first tree build or rounding the halved weights down
 ## changed the expected widths at the 7-bit limit.
-## Writing gzip failed to compile before gzip and addGzip were exported.
+## Forcing gzip to level 6 for all nonzero levels changed its raw Deflate payload.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -291,6 +291,8 @@ proc main*() =
         let label = "gzip size " & $n & ", level " & $level
         let packed = gzip(data, level)
         doAssert gzip(data, level) == packed, label & " changed bytes"
+        doAssert packed[10 ..< packed.len - 8] == deflateRaw(data, level),
+          label & " raw payload differs from deflateRaw"
         checkAppends(addGzip, packed, data, level)
         let grown = gunzip(packed, limit = n)
         doAssert grown.ok and grown.used == packed.len and grown.data == data, label
