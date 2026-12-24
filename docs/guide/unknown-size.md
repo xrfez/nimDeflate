@@ -15,11 +15,23 @@ else:
   echo describe(decoded.status)
 
 doAssert decoded.ok and decoded.data == @[byte('h'), byte('i')], "zlib round trip"
+
+let limited = inflate(packed, limit = 1)
+if not limited.ok:
+  echo describe(limited.status)
+doAssert limited.status == isTooLong and limited.data == @[byte('h')], "output limit"
 ```
 
-Even on failure, `data` holds the bytes decoded so far. For example, changing the
-limit to 1 yields `isTooLong` and leaves just the byte for `h` in `data`. See
+Even on failure, `data` holds the bytes decoded so far. See
 [Limits and errors](../limits.md) to tell when the bytes are unverified.
 
-Use `addDeflate(dst, src)` to append a zlib stream directly to a string or byte sequence.
-Use `deflateRaw` or `addDeflateRaw` to write raw Deflate and `inflateRaw` to read it.
+For raw Deflate with an unknown decoded size, use `inflateRaw` with the same output limit.
+
+```nim
+import nimDeflate
+
+let payload = @[byte('h'), byte('i')]
+let raw = deflateRaw(payload)
+let decoded = inflateRaw(raw, limit = 100)
+doAssert decoded.ok and decoded.data == payload, "raw Deflate round trip"
+```
