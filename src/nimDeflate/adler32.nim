@@ -33,17 +33,21 @@ func adler32*(data: openArray[byte]): uint32 =
       # Both sums start at most 65520. After n <= 5552 bytes, a <= 1481280
       # and b <= 65520 * (n + 1) + 255 * n * (n + 1) / 2 <= 4294690200.
       let stop = i + min(data.len - i, BatchSize)
+      # The push covers the indexes, which stay under stop. Without it the
+      # compiler no longer sees a 16-byte block, and the checksum takes about
+      # twice the instructions (128 bytes: 955 against 498; 1 MiB: 7.22M
+      # against 3.42M).
+      {.push overflowChecks: off.}
       while i <= stop - BlockSize:
-        # Wrapping, though neither can overflow: with the check, the C compiler no
-        # longer sees that a block is 16 bytes long and runs about twice as much.
-        let (sum, weighted) = blockSums(data.toOpenArray(i, i +% (BlockSize - 1)))
+        let (sum, weighted) = blockSums(data.toOpenArray(i, i + BlockSize - 1))
         # Each new prefix sum includes the previous a and all bytes up to it.
         b += BlockSize.uint32 * a + weighted.uint32
         a += sum.uint32
-        i = i +% BlockSize
+        i += BlockSize
       for value in data.toOpenArray(i, stop - 1):
         a += value.uint32
         b += a
+      {.pop.}
       i = stop
       a = a mod Base
       b = b mod Base
