@@ -15,6 +15,14 @@
   of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)` compile.
 - `toString` gives the decoded bytes of a result as a `string`.
 - The six writing calls declare `{.raises: [].}`, as the reading calls do.
+- A call kept in a variable now needs its type spelled out. `let pack = gzip` no longer
+  compiles, since every call has two forms, and the type selects the one for bytes:
+
+  ```nim fragment
+  let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
+    nimcall, raises: []
+  .} = gzip
+  ```
 
 ### Reading
 

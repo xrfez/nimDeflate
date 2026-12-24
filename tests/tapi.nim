@@ -236,6 +236,13 @@ proc checkOneStorageInConst() =
   doAssert Own[0] == Text & gzip(Text).chars, "a string as source and target in a const"
   doAssert Own[1] == Text.bytes & deflate("ell"), "a slice of the target in a const"
 
+proc checkProcValue() =
+  ## A call kept in a variable needs its type spelled out, and is the byte form.
+  let pack:
+    proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.nimcall, raises: [].} =
+    gzip
+  doAssert pack(Text.bytes, 6) == gzip(Text), "gzip as a value"
+
 proc checkToString() =
   let packed = gzip(Text)
   doAssert gunzip(packed, Limit).toString == Text, "good stream"
@@ -283,5 +290,6 @@ checkConst()
 checkStringOutput()
 checkOneStorage()
 checkOneStorageInConst()
+checkProcValue()
 checkToString()
 checkNames()
