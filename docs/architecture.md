@@ -132,13 +132,11 @@ finishing any lazy match already in progress. A block covering more than
 bytes. Level 0 skips both tables and the token buffer and stores up to 65,535
 bytes per block.
 
-From level 4 on, both immediate and lazy searches limit the distance of a
-three-byte match. The first block uses 4,096 bytes. Later blocks use the previous
-block's fitted literal widths. A match is kept when nine code bits plus the
-distance's extra bits cost less than three average literals. Blocks without
-literals carry the limit forward. Levels 1 through 3 make no lazy search and take
-three-byte matches at any distance, as zlib does. Limiting them there makes small
-and noisy images larger.
+From level 4 on, both immediate and lazy searches take a three-byte match only
+within 4,096 bytes, zlib's own cutoff. The limit is the same for every block and
+every kind of data. Levels 1 through 3 make no lazy search and take three-byte
+matches at any distance, as zlib does. Limiting them there makes small and noisy
+images larger.
 
 ## Gzip members
 

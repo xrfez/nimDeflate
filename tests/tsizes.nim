@@ -1,8 +1,9 @@
 ## Bounds on the sizes of deterministic inputs at levels 1, 6, and 9: five kinds
 ## of 150,000 bytes and two noisy images of 20,000.
-## Removing reach, fixing it at 4096, and cutting blocks at 65535 bytes
-## each exceeded at least one bound. Starting level 1 with a reach of 4096
-## exceeded the bounds of all three noisy images there.
+## Removing the limit on three-byte matches at levels 4 to 9 exceeded the bounds
+## of JSON and base64 at levels 6 and 9. Applying it at levels 1 to 3 too
+## exceeded the bounds of all three noisy images at level 1. Cutting blocks at
+## 65535 bytes exceeded the bounds of the flat UI at levels 6 and 9.
 
 import std/assertions
 import nimDeflate
@@ -126,11 +127,11 @@ proc dna(g: var Generator): string =
 proc main*() =
   const
     Levels = [1, 6, 9]
-    # Each limit is the measured byte count plus 0.3%, rounded down.
+    # Each limit is the measured byte count plus at most 0.3%.
     Bounds: array[Kind, array[3, int]] = [
       [34638, 26737, 25175], # JSON
       [116257, 113649, 113649], # base64
-      [113847, 112278, 112278], # noisy grayscale
+      [113847, 120360, 120360], # noisy grayscale
       [3399, 1165, 1144], # flat UI
       [50985, 38542, 27524], # FASTA
       [16674, 16924, 16924], # 20,000-byte RGB

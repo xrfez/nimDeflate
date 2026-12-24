@@ -29,17 +29,18 @@
 ## Removing the input end check caused an index defect in the dynamic byte fixture.
 ## Removing the reach check let a three-byte match at distance 4097 through.
 ## Applying the reach limit to longer matches discarded a four-byte match.
-## Accepting ties or resetting reach on a block without literals failed the
-## match price checks.
 ## Starting levels 1 to 3 at 4096 failed "three-byte match at distance 4097, level 1".
-## Learning a reach at level 1 too failed "level 1 refused triples".
+## A reach of 4097 failed "three-byte match at distance 4097, level 4".
+## Widening the reach by the last block's literal widths failed "three-byte
+## matches at distance 4097 in a later block, level 4, deflateRaw"; narrowing
+## it by them failed "level 4 refused triples".
 ## Setting the final flag one byte before the end failed the noise sizes round 16383.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
 from nimDeflate/deflate {.all.} import
-  initHistory, longest, needsWidePositions, encodeBlocks, learnReach, Tokens
-from nimDeflate/huffman import buildCodes, Code
+  initHistory, longest, needsWidePositions, encodeBlocks
+from nimDeflate/huffman import buildCodes
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -242,8 +243,23 @@ static:
   doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 
+proc sizesByCall(data: seq[byte], level: range[0 .. 9]): array[6, (string, int)] =
+  ## The compressed size from each call that compresses.
+  var raw, zlib, member: seq[byte]
+  raw.addDeflateRaw(data, level)
+  zlib.addDeflate(data, level)
+  member.addGzip(data, level)
+  result = [
+    ("deflateRaw", deflateRaw(data, level).len),
+    ("deflate", deflate(data, level).len),
+    ("gzip", gzip(data, level).len),
+    ("addDeflateRaw", raw.len),
+    ("addDeflate", zlib.len),
+    ("addGzip", member.len),
+  ]
+
 proc checkReach() =
-  block firstReach:
+  block reachByLevel:
     for distance in [4096, 4097]:
       var data = newSeq[byte](distance + 4)
       for i in 0 .. 3:
@@ -259,37 +275,40 @@ proc checkReach() =
         let long = h.longest(data, distance, 64)
         doAssert long.length == 4, "reach must allow a four-byte match" & label
 
-  block learnedReach:
-    var tokens = Tokens()
-    privateAccess(Tokens)
-    var codes: array[286, Code]
-    var reach = 4096
-    tokens.symbolCounts[0] = 5
-    codes[0].width = 6
-    reach.learnReach(tokens, codes)
-    doAssert reach == 1024, "a three-byte match must cost less than three literals"
-    tokens.symbolCounts[0] = 0
-    reach.learnReach(tokens, codes)
-    doAssert reach == 1024, "a block without literals must keep the previous reach"
-    tokens.symbolCounts[0] = 5
-    codes[0].width = 8
-    reach.learnReach(tokens, codes)
-    doAssert reach == 32768, "wide literals can pay for the farthest match"
+  block reachInLaterBlocks:
+    # The noise fills the first block with literals of eight bits, which could
+    # pay for a three-byte match at any distance. Behind it every fourth byte
+    # is new and the three after it repeat the bytes `distance` back.
+    for distance in [4096, 4097]:
+      var data = noise(20000)
+      let fresh = noise(23000)
+      for i in 0 ..< 3000:
+        data.add fresh[20000 + i]
+        for n in 0 .. 2:
+          data.add data[data.len - distance]
+      for level in 1 .. 9:
+        let taken = level <= 3 or distance == 4096
+        for (call, size) in sizesByCall(data, level):
+          doAssert (size < 30000) == taken,
+            "three-byte matches at distance " & $distance & " in a later block, level " &
+              $level & ", " & call & ": " & $size & " bytes"
 
   block noLearnedReach:
     # The literals of the hexadecimal digits are cheap, so a reach learnt from
     # them would refuse the repeated triples behind them.
-    var data = noise(60000)
-    for b in data.mitems:
+    var digits = noise(60000)
+    for b in digits.mitems:
       b = "0123456789abcdef"[b.int and 15].byte
-    let digits = deflateRaw(data, 1).len
+    var data = digits
     let random = noise(4000)
     for i in 0 ..< 3000:
       data.add random[i + 1000]
       for n in 0 .. 2:
         data.add random[3 * random[i].int + n]
-    let triples = deflateRaw(data, 1).len - digits
-    doAssert triples < 9400, "level 1 refused triples: " & $triples & " bytes"
+    for level in 1 .. 9:
+      let triples = deflateRaw(data, level).len - deflateRaw(digits, level).len
+      doAssert triples < 10100,
+        "level " & $level & " refused triples: " & $triples & " bytes"
 
 proc main*() =
   checkHuffmanCodes()

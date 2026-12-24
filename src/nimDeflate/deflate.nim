@@ -23,15 +23,14 @@ const
   # A block ends at this many tokens, plus any literals and match already
   # being emitted by one lazy search.
   BlockTokens = 16383
-  # Levels 4 to 9 take a three-byte match only within a reach, which starts at
-  # zlib's own cutoff until a block gives us literal widths. Levels 1 to 3 take
-  # one at any distance. zlib does the same, and with a reach at those levels
-  # small and noisy images grow.
-  FirstReach = 4096
+  # Levels 4 to 9 take a three-byte match only within this distance, zlib's
+  # own cutoff, whatever the data. Levels 1 to 3 take one at any distance, as
+  # zlib does: with a limit at those levels small and noisy images grow.
+  ThreeByteReach = 4096
   # Maximum number of candidates to examine in the hash chain at each level.
   SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
   # Try the next byte only when the current match is shorter than this limit.
-  # Zero means no second search, and no reach either.
+  # Zero means no second search, and no limit on three-byte matches either.
   LazyLimit = [0, 0, 0, 0, 4, 8, 16, 32, 128, 258]
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
@@ -60,7 +59,7 @@ type
     # one-based so zero ends a chain. `indexed` is the next byte to insert.
     heads, previous: seq[T]
     indexed: int
-    reach: int # farthest useful distance for a three-byte match
+    reach: int # farthest distance of a three-byte match, fixed by the level
 
   Match = object
     # Length 1 asks the caller to emit a literal. For a match, distance
@@ -104,7 +103,7 @@ func initHistory[T](size, level: int): History[T] =
   result = History[T](
     heads: newSeq[T](Window),
     previous: newSeq[T](capacity),
-    reach: if LazyLimit[level] == 0: Window else: FirstReach,
+    reach: if LazyLimit[level] == 0: Window else: ThreeByteReach,
   )
 
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
@@ -212,20 +211,6 @@ func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   for i, n in tokens.distances:
     result += n * dist[i].width
 
-proc learnReach(reach: var int, tokens: Tokens, lit: openArray[Code]) =
-  # Compare a three-byte match with three average literals from this block.
-  # Count both match codes as nine bits so their price doesn't depend on how
-  # often we took a three-byte match. The remaining cost is distance extra bits.
-  var literals, bits = 0
-  for b in 0 .. 255:
-    literals += tokens.symbolCounts[b]
-    bits += tokens.symbolCounts[b] * lit[b].width
-  if literals > 0:
-    reach = 0
-    for i, extra in DistExtra:
-      if (9 + extra) * literals < 3 * bits:
-        reach = DistBase[i] + (1 shl extra) - 1
-
 proc writeTokens(
     w: var BitWriter,
     dst: var (string | seq[byte]),
@@ -299,9 +284,6 @@ proc encodeBlocks[T; D: string | seq[byte]](
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
       w.compress(dst, src, start, tokens, lit, dist)
-      if LazyLimit[level] > 0 and stop < src.len:
-        # This block's literal widths price the next block's three-byte matches.
-        history.reach.learnReach(tokens, lit)
     if stop == src.len:
       break
     start = stop
