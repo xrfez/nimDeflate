@@ -1,7 +1,8 @@
 ## A frozen copy of `nimDeflate/inflate` as it was before its fast loop was added, kept as the
 ## reference for the differential test in `tinflate`: the same status, counts and bytes
 ## of the output buffer must come from both on every input. Do not change it, and do not
-## use it outside tests.
+## use it outside tests. It was changed once: it takes no view of an empty `dst`, and
+## its results are the same.
 ##
 ## Inflate: zlib (RFC 1950) and raw deflate (RFC 1951) in plain Nim, for
 ## input that cannot be trusted.

@@ -45,7 +45,8 @@ proc main*() =
   for tail in [0, 600]:
     checkNoHistory(tail)
   # Nothing written into an empty destination. An ordinary build does not fault;
-  # the fuzzer's sanitizer reports "applying zero offset to null pointer".
+  # `nim asan` guards it: without the guard it reports "applying zero offset to null
+  # pointer". Seen to fail with `written == 0` taken out of utils/inflateref.
   probeInflate(
     @[
       0x00'u8, 0x00, 0x58, 0x09, 0x03, 0xb4, 0xfa, 0x68, 0x08, 0x00, 0x10, 0x62, 0x00,
