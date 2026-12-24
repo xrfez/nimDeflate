@@ -282,6 +282,11 @@ proc benchmark(wantIr: bool) =
   else:
     echo &"{missed} rows miss the target."
 
+proc sizeWorker(dir, level: string) =
+  let raw = load(dir / "raw")
+  for i, packed in deflated(raw, range[0 .. 9](level.parseInt)):
+    writeFile(dir / ("nim-" & $i), packed)
+
 when isMainModule:
   let args = commandLineParams()
   if args.len == 4 and args[0] == "--worker":
@@ -291,6 +296,18 @@ when isMainModule:
     for _ in 0 ..< args[3].parseInt:
       bytes = batch.run(op)
     echo bytes
+  elif args.len == 3 and args[0] == "--size-worker":
+    sizeWorker(args[1], args[2])
+  elif args.len > 0 and args[0] == "--sizes":
+    let p = startProcess(
+      "python3",
+      args =
+        @["-B", "-E", "-s", BenchDir / "sizes.py", getAppFilename()] & args[1 .. ^1],
+      options = {poUsePath, poParentStreams},
+    )
+    let code = p.waitForExit()
+    p.close()
+    quit code
   else:
     try:
       benchmark("--ir" in args)

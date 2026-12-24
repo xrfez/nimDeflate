@@ -68,12 +68,14 @@ task depsCheck, "nim.cfg, atlas.lock, the nimble file and deps/ agree":
 
 task bench, "Compare deflate and inflate with Python zlib":
   var flags, args = ""
-  var seen = false
+  var seen, sizes = false
   for i in 1 .. paramCount():
     let arg = paramStr(i)
     if seen:
-      if arg == "--ir":
-        args.add " --ir"
+      if arg == "--sizes":
+        sizes = true
+      if sizes or arg == "--ir":
+        args.add " " & quoteShell(arg)
       elif arg != "--":
         flags.add " " & quoteShell(arg)
     elif arg == "bench":
