@@ -2,9 +2,9 @@
 
 ## Supported streams
 
-The one-shot API reads stored, fixed-Huffman and dynamic-Huffman blocks.
-Choose the decoder for the wrapper your input uses. The library supports
-whole-stream compression and decompression without preset dictionaries.
+Every call takes the whole input at once. Streaming requires a different library.
+The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
+Choose the decoder for the wrapper your input uses. Preset dictionaries are unsupported.
 ZIP and tar archives require an archive library. Supported targets are 64-bit
 Linux, Windows and macOS, and 32-bit Linux.
 
@@ -36,7 +36,7 @@ Use `describe(status)` for a short diagnostic.
 | `isBadHeader` | The zlib or gzip header is invalid, or zlib requests a preset dictionary. | Check the wrapper and reject invalid input. Use a dictionary-aware decoder if one is required. |
 | `isBadBlockType` | A block uses the reserved Deflate block type. | Reject the stream. |
 | `isBadStored` | A stored block's length and its complement differ. | Reject the stream. |
-| `isBadTable` | A Huffman code set is over-subscribed or incomplete, or a code-length repeat is invalid. | Reject the stream. |
+| `isBadTable` | A dynamic block declares too many codes, omits the end-of-block code, defines an over-subscribed or incomplete Huffman code set, or has an invalid code-length repeat. | Reject the stream. |
 | `isBadCode` | The bit pattern or symbol has no valid code. | Reject the stream. |
 | `isBadDistance` | A match reaches before the start of this stream or gzip member. | Reject the stream. |
 | `isTruncated` | The input ends inside a header or before the end of the final Deflate block. | Supply the complete compressed input. |
@@ -56,6 +56,54 @@ Use `describe(status)` for a short diagnostic.
   incomplete, the result is still `isTruncated`. A fixed destination checks
   room for the declared block first.
 - Bytes returned before an error can be incomplete or unverified.
+
+## Common mistakes
+
+- Reading `data` before checking the status can pass partial or unverified
+  bytes to the next step. Check `ok` before using the result. On failure,
+  `data` holds the bytes decoded so far.
+- Treating `isNoChecksum` or `isBadChecksum` as a cut Deflate block can discard
+  complete output. All blocks of that zlib stream or gzip member were decoded.
+  The checksum trailer is missing, incomplete or wrong. A reader may choose to
+  accept the unverified output when its format allows it. Many PDF files contain
+  zlib streams with a missing or incomplete checksum and complete decoded data.
+- Passing gzip to `inflate` gives `isBadHeader`. Use `gunzip` for gzip (`1f 8b`).
+  Use `inflate` for zlib (often `78 01`, `78 5e`, `78 9c` or `78 da`). Raw
+  Deflate has no identifying header. Use `inflateRaw` when the enclosing format
+  specifies it. Passing raw Deflate to `inflate` gives `isBadHeader` if its first
+  two bytes fail the zlib header check. A coincidental header match can get further.
+- Relying on `sizeHint` for a cap only sets the initial allocation. Set `limit`
+  from a bound your application can afford, independently of any size field in
+  untrusted input. Use a size from that field as a hint within your bound.
+- Passing a buffer larger than the decoded output to an `Into` call can give
+  `isTooShort` even for a valid stream. Pass a buffer of the exact decoded size,
+  or use the growing decoder with a limit if you only know the maximum.
+- Converting text to a byte sequence by hand adds a copy. Use `toOpenArrayByte`
+  to pass a `string` as input. When you need the compressed bytes in a `string`,
+  append them directly with `addDeflate` or `addGzip`.
+- Comparing compressed bytes across versions or libraries can flag valid output
+  as different. Decode both streams, check their statuses and compare their
+  decoded bytes.
+- Budgeting only for one output buffer can underestimate peak memory. During
+  growth or a final trim, the old and new buffers can coexist. An exact
+  `sizeHint` avoids those copies on a successful decode. See the
+  [allocation rules](architecture.md#threads-and-data-ownership).
+
+```nim
+import nimDeflate
+
+let text = "hi"
+var zlib, gz: string
+addDeflate(zlib, text.toOpenArrayByte(0, text.high))
+addGzip(gz, text.toOpenArrayByte(0, text.high))
+
+let decoded = inflate(zlib.toOpenArrayByte(0, zlib.high), limit = 100)
+let unzipped = gunzip(gz.toOpenArrayByte(0, gz.high), limit = 100)
+doAssert decoded.ok, describe(decoded.status)
+doAssert unzipped.ok, describe(unzipped.status)
+doAssert decoded.data == @[byte('h'), byte('i')]
+doAssert unzipped.data == decoded.data
+```
 
 ## Checksums and trailing bytes
 
