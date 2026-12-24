@@ -9,6 +9,10 @@
 - `gunzip` and `gunzipInto` read gzip files, including concatenated members.
   The output limit applies to the whole file.
 
+### Writing
+
+- Compressing small inputs takes less time.
+
 ## 0.4.0 (2026-12-24)
 
 ### Reading

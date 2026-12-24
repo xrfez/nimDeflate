@@ -1,7 +1,7 @@
 ## Huffman codes and the bit writer for the deflate compressor.
 ## Only what that compressor calls is exported.
 
-import std/heapqueue
+import std/bitops
 
 type
   BitWriter* = object
@@ -16,6 +16,9 @@ type
   CodeRun = object
     symbol, extra, width: int
 
+  Node = object
+    weight, symbol, parent: int
+
   DynamicHeader* = object
     ## Widths of a fitted block, run-length packed and Huffman-coded again.
     literals, distances, count: int
@@ -23,8 +26,10 @@ type
     codes: seq[Code]
     cost*: int ## bits to write this header
 
-# RFC 1951 section 3.2.7 order: the code-length alphabet is stored in this sequence.
-const ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+const
+  MaxLitLenSymbols = 286
+  # RFC 1951 section 3.2.7 order: the code-length alphabet is stored in this sequence.
+  ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 proc addByte*(dst: var (string | seq[byte]), value: byte) {.inline.} =
   ## Appends one byte to the output.
@@ -52,68 +57,113 @@ proc align*(w: var BitWriter, dst: var (string | seq[byte])) {.inline.} =
   ## Pads with zero bits and flushes the last byte to `dst`.
   w.put(dst, 0, (-w.count) and 7)
 
-func canonical(widths: openArray[int]): seq[Code] =
+func canonical(codes: var openArray[Code], counts: array[16, int]) =
   # Assign codes in symbol order within each width, then reverse them for
   # the low-bit-first writer. Only Huffman codes go out high bit first.
-  var counts, next: array[16, int]
-  for width in widths:
-    inc counts[width]
-  counts[0] = 0
-  for i in 1 .. 15:
+  var next: array[1 .. 15, int]
+  for i in 2 .. 15:
     next[i] = (next[i - 1] + counts[i - 1]) shl 1
+  for code in codes.mitems:
+    let width = code.width
+    if width != 0:
+      code.bits = int(reverseBits(uint16(next[width])) shr (16 - width))
+      inc next[width]
+
+func canonical(widths: openArray[int]): seq[Code] =
+  var counts: array[16, int]
   result = newSeq[Code](widths.len)
   for symbol, width in widths:
-    var bits = 0
-    for i in 0 ..< width:
-      bits = (bits shl 1) or ((next[width] shr i) and 1)
-    result[symbol] = Code(bits: bits, width: width)
-    inc next[width]
+    inc counts[width]
+    result[symbol].width = width
+  canonical(result, counts)
 
-proc treeWidths(freq: openArray[int], shift: int): seq[int] =
-  # Ties go to the smaller symbol, then the earlier internal node.
-  var heap: HeapQueue[tuple[weight, node: int]]
+proc sortLeaves(nodes: var openArray[Node], count: int) =
+  # Shell sort orders the leaves in place by weight and then by symbol.
+  for gap in [121, 40, 13, 4, 1]:
+    for i in gap ..< count:
+      let leaf = nodes[i]
+      var j = i
+      while j >= gap:
+        let prev = nodes[j - gap]
+        if (prev.weight, prev.symbol) <= (leaf.weight, leaf.symbol):
+          break
+        nodes[j] = prev
+        j -= gap
+      nodes[j] = leaf
+
+func takeSmallest(
+    nodes: openArray[Node], leaf, branch: var int, leafEnd, branchEnd: int
+): int {.inline.} =
+  # Leaves win ties with branches. Branches of equal weight leave in creation order.
+  if leaf == leafEnd or
+      (branch < branchEnd and nodes[branch].weight < nodes[leaf].weight):
+    result = branch
+    inc branch
+  else:
+    result = leaf
+    inc leaf
+
+proc treeWidths(nodes: var openArray[Node], count: int): int =
+  sortLeaves(nodes, count)
+  var leaf = 0
+  var branch = count
+  let root = 2 * count - 2
+  # Merge the two lightest nodes. Each new branch weighs at least as much
+  # as the previous one, so appending it keeps the branch queue ordered.
+  for i in count .. root:
+    let a = takeSmallest(nodes, leaf, branch, count, i)
+    let b = takeSmallest(nodes, leaf, branch, count, i)
+    nodes[i].weight = nodes[a].weight + nodes[b].weight
+    nodes[a].parent = i
+    nodes[b].parent = i
+
+  # A parent follows its children. Replace each parent index with the depth
+  # once the parent's depth is available.
+  nodes[root].parent = 0
+  for i in countdown(root - 1, 0):
+    let depth = nodes[nodes[i].parent].parent + 1
+    nodes[i].parent = depth
+    result = max(result, depth)
+
+proc fittedCodes(
+    freq: openArray[int], limit: int, nodes: var openArray[Node]
+): seq[Code] =
+  var count = 0
   for symbol, n in freq:
     if n > 0:
-      heap.push((((n - 1) shr shift) + 1, symbol))
+      nodes[count] = Node(weight: n, symbol: symbol)
+      inc count
 
-  result = newSeq[int](freq.len)
-  if heap.len <= 1:
+  result = newSeq[Code](freq.len)
+  if count == 0:
     # A literal-only block still names one distance code.
-    let symbol =
-      if heap.len == 0:
-        0
-      else:
-        heap[0].node
-    result[symbol] = 1
+    result[0].width = 1
+  elif count == 1:
+    result[nodes[0].symbol].width = 1
   else:
-    var parent = newSeq[int](freq.len + heap.len - 1)
-    var root = freq.len
-    while heap.len > 1:
-      let a = heap.pop()
-      let b = heap.pop()
-      parent[a.node] = root
-      parent[b.node] = root
-      heap.push((a.weight + b.weight, root))
-      inc root
-
-    # Parents follow their children, so a backwards pass gives all depths.
-    var depth = newSeq[int](root)
-    for node in countdown(root - 2, 0):
-      if parent[node] != 0:
-        depth[node] = depth[parent[node]] + 1
-    for symbol in 0 ..< freq.len:
-      result[symbol] = depth[symbol]
+    # Halve the weights, rounding up, until the tree fits. Rounding can
+    # create new ties, so each retry sorts again by both weight and symbol.
+    var shift = 0
+    while treeWidths(nodes, count) > limit:
+      inc shift
+      for i in 0 ..< count:
+        nodes[i].weight = ((freq[nodes[i].symbol] - 1) shr shift) + 1
+    var counts: array[16, int]
+    for i in 0 ..< count:
+      let depth = nodes[i].parent
+      result[nodes[i].symbol].width = depth
+      inc counts[depth]
+    canonical(result, counts)
 
 proc buildCodes*(freq: openArray[int], limit: int): seq[Code] =
   ## Canonical codes for `freq`, none longer than `limit` bits.
-  # Halve weights, rounding up, until the tree fits. In the worst case
-  # equal weights need 9 bits for 286 symbols or 5 for the header's 19.
-  var shift = 0
-  var widths = treeWidths(freq, shift)
-  while max(widths) > limit:
-    inc shift
-    widths = treeWidths(freq, shift)
-  result = canonical(widths)
+  if freq.len <= MaxLitLenSymbols:
+    # The leaves and branches are filled as they enter their queues.
+    var nodes {.noinit.}: array[2 * MaxLitLenSymbols - 1, Node]
+    result = fittedCodes(freq, limit, nodes)
+  else:
+    var nodes = newSeq[Node](2 * freq.len - 1)
+    result = fittedCodes(freq, limit, nodes)
 
 func fixedLiterals(): seq[Code] =
   var widths: array[288, int]
