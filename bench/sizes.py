@@ -52,12 +52,16 @@ def measure(worker, directory, kind, generate):
 
 
 def read_baseline(path):
-    with path.open(encoding="utf-8", newline="") as source:
-        rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
-    return {
-        (kind, level): int(rows[kind][f"nim_bytes_{level}"])
-        for kind in KINDS for level in LEVELS
-    }
+    try:
+        with path.open(encoding="utf-8", newline="") as source:
+            rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
+        return {
+            (kind, level): int(rows[kind][f"nim_bytes_{level}"])
+            for kind in KINDS for level in LEVELS
+        }
+    except (csv.Error, KeyError, TypeError, ValueError) as err:
+        # A missing column or row, a short line or bytes that are no text.
+        raise ValueError(f"{path}: not a size table") from err
 
 
 def percentages(nim_bytes, zlib_bytes, previous):
@@ -102,6 +106,9 @@ def main():
     args = parser.parse_args()
     baseline = None
     if args.file is not None:
+        # The table is written last: find a wrong folder before the long measuring.
+        if not args.file.parent.is_dir():
+            raise ValueError(f"{args.file}: no such folder")
         try:
             baseline = read_baseline(args.file)
         except FileNotFoundError:
