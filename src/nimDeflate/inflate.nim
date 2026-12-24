@@ -498,6 +498,11 @@ template decodeBlocks*(
   ## Decodes one Deflate stream into `dst` starting at `start`. Matches can only
   ## refer to this stream. `written` includes the prefix, and `limit` bounds the
   ## total. Leave spare room for another stream, even in a fixed buffer.
+  # Stays a template: a proc with `start: static[int] or int` (plain and
+  # `{.inline.}`) took 9,238,033 instructions against 9,192,033 on 2000 raw
+  # streams of 128 bytes (-d:release), 0.5004% more, past the 0.5% bound.
+  # zlib x128 was 11,698,033 vs 11,688,033; 2 MB raw 4,512,931 vs 4,512,908;
+  # 2 MB zlib 21,281,522 vs 21,281,517.
   block:
     var rd = Reader()
     var o = start
