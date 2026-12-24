@@ -5,6 +5,7 @@
 - `src/nimDeflate.nim` re-exports the decoding and encoding APIs.
 - `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
   wrapper.
+- `src/nimDeflate/pieceblocks.nim` resumes raw Deflate blocks with caller-owned buffers and a 32 KiB history ring.
 - `src/nimDeflate/private/inflatekernel.nim` provides the bit reader, Huffman symbol
   decoder and fast loop used by `inflate`.
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
