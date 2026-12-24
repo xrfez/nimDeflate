@@ -23,11 +23,15 @@ const
   # A block ends at this many tokens, plus any literals and match already
   # being emitted by one lazy search.
   BlockTokens = 16383
-  # Use zlib's three-byte cutoff until a block gives us literal widths.
+  # Levels 4 to 9 take a three-byte match only within a reach, which starts at
+  # zlib's own cutoff until a block gives us literal widths. Levels 1 to 3 take
+  # one at any distance. zlib does the same, and with a reach at those levels
+  # small and noisy images grow.
   FirstReach = 4096
   # Maximum number of candidates to examine in the hash chain at each level.
   SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
   # Try the next byte only when the current match is shorter than this limit.
+  # Zero means no second search, and no reach either.
   LazyLimit = [0, 0, 0, 0, 4, 8, 16, 32, 128, 258]
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
@@ -94,11 +98,13 @@ func distanceSymbol(d: int): int {.inline.} =
   let extra = fastLog2((d - 1) or 2) - 1
   result = 2 * extra + ((d - 1) shr extra)
 
-func initHistory[T](size: int): History[T] =
+func initHistory[T](size, level: int): History[T] =
   # Short inputs fit without wrapping. Longer ones retain the full window.
   let capacity = nextPowerOfTwo(min(size, Window))
   result = History[T](
-    heads: newSeq[T](Window), previous: newSeq[T](capacity), reach: FirstReach
+    heads: newSeq[T](Window),
+    previous: newSeq[T](capacity),
+    reach: if LazyLimit[level] == 0: Window else: FirstReach,
   )
 
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
@@ -127,9 +133,9 @@ proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline
   while result < limit and src[candidate + result] == src[pos + result]:
     inc result
 
-proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int): Match =
+proc longest[T](h: var History[T], src: openArray[byte], pos, depth: int): Match =
   result = Match(length: 1)
-  let limit = min(MaxMatch, stop - pos)
+  let limit = min(MaxMatch, src.len - pos)
   if limit >= 3:
     # Index skipped bytes only when the next search needs them. This also
     # inserts triples that straddle a block boundary.
@@ -182,10 +188,10 @@ proc tokenize[T](h: var History[T], src: openArray[byte], start, level: int): To
   result.symbolCounts[256] = 1 # end of block
   var pos = start
   while pos < src.len and result.items.len < BlockTokens:
-    var best = h.longest(src, pos, src.len, SearchDepth[level])
+    var best = h.longest(src, pos, SearchDepth[level])
     # Emit one literal when waiting buys a longer match at the next byte.
     while best.length > 1 and best.length < LazyLimit[level]:
-      let next = h.longest(src, pos + 1, src.len, SearchDepth[level])
+      let next = h.longest(src, pos + 1, SearchDepth[level])
       if next.length <= best.length:
         break
       result.addLiteral(src[pos])
@@ -254,12 +260,9 @@ proc compress(
     src: openArray[byte],
     start: int,
     tokens: Tokens,
-    reach: var int,
+    lit, dist: openArray[Code],
 ) =
-  let lit = buildCodes(tokens.symbolCounts, 15)
-  let dist = buildCodes(tokens.distances, 15)
   let header = dynamicHeader(lit, dist)
-  reach.learnReach(tokens, lit)
   # The final flag is already written. All three alternatives spend two
   # more bits on the block type. Only stored blocks must then align.
   let stored = ((-w.count - 2) and 7) + 32 + 8 * (tokens.stop - start)
@@ -281,7 +284,7 @@ proc encodeBlocks[T; D: string | seq[byte]](
   var w = BitWriter()
   var history = History[T]()
   if level != 0:
-    history = initHistory[T](src.len)
+    history = initHistory[T](src.len, level)
   var start = 0
   while true:
     var stop: int
@@ -291,9 +294,14 @@ proc encodeBlocks[T; D: string | seq[byte]](
       w.store(dst, src, start, stop)
     else:
       let tokens = history.tokenize(src, start, level)
+      let lit = buildCodes(tokens.symbolCounts, 15)
+      let dist = buildCodes(tokens.distances, 15)
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
-      w.compress(dst, src, start, tokens, history.reach)
+      w.compress(dst, src, start, tokens, lit, dist)
+      if LazyLimit[level] > 0:
+        # This block's literal widths price the next block's three-byte matches.
+        history.reach.learnReach(tokens, lit)
     if stop == src.len:
       break
     start = stop

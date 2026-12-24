@@ -118,11 +118,11 @@ proc main*() =
     Levels = [1, 6, 9]
     # Each limit is the measured byte count plus 0.3%, rounded down.
     Bounds: array[Kind, array[3, int]] = [
-      [33884, 26737, 25175], # JSON
-      [113649, 113649, 113649], # base64
-      [114120, 112278, 112278], # noisy grayscale
+      [34638, 26737, 25175], # JSON
+      [116257, 113649, 113649], # base64
+      [113847, 112278, 112278], # noisy grayscale
       [3399, 1165, 1144], # flat UI
-      [50980, 38542, 27524], # FASTA
+      [50985, 38542, 27524], # FASTA
     ]
   for kind in Kind:
     var g = Generator(state: 0x9E3779B9'u32)

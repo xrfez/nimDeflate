@@ -31,6 +31,8 @@
 ## Applying the reach limit to longer matches discarded a four-byte match.
 ## Accepting ties or resetting reach on a block without literals failed the
 ## match price checks.
+## Starting levels 1 to 3 at 4096 failed "three-byte match at distance 4097, level 1".
+## Learning a reach at level 1 too failed "level 1 refused triples".
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -246,13 +248,15 @@ proc checkReach() =
       for i in 0 .. 3:
         data[i] = byte(i + 1)
         data[distance + i] = data[i]
-      var h = initHistory[int32](data.len)
-      let short = h.longest(data, distance, distance + 3, 64)
-      privateAccess(typeof(short))
-      doAssert short.length == (if distance == 4096: 3 else: 1),
-        "unexpected three-byte match at distance " & $distance
-      let long = h.longest(data, distance, data.len, 64)
-      doAssert long.length == 4, "reach must allow a four-byte match"
+      for level in 1 .. 9:
+        let label = " at distance " & $distance & ", level " & $level
+        var h = initHistory[int32](data.len, level)
+        let short = h.longest(data.toOpenArray(0, distance + 2), distance, 64)
+        privateAccess(typeof(short))
+        let taken = level <= 3 or distance == 4096
+        doAssert short.length == (if taken: 3 else: 1), "three-byte match" & label
+        let long = h.longest(data, distance, 64)
+        doAssert long.length == 4, "reach must allow a four-byte match" & label
 
   block learnedReach:
     var tokens = Tokens()
@@ -271,6 +275,21 @@ proc checkReach() =
     reach.learnReach(tokens, codes)
     doAssert reach == 32768, "wide literals can pay for the farthest match"
 
+  block noLearnedReach:
+    # The literals of the hexadecimal digits are cheap, so a reach learnt from
+    # them would refuse the repeated triples behind them.
+    var data = noise(60000)
+    for b in data.mitems:
+      b = "0123456789abcdef"[b.int and 15].byte
+    let digits = deflateRaw(data, 1).len
+    let random = noise(4000)
+    for i in 0 ..< 3000:
+      data.add random[i + 1000]
+      for n in 0 .. 2:
+        data.add random[3 * random[i].int + n]
+    let triples = deflateRaw(data, 1).len - digits
+    doAssert triples < 9400, "level 1 refused triples: " & $triples & " bytes"
+
 proc main*() =
   checkHuffmanCodes()
   checkReach()
@@ -285,7 +304,7 @@ proc main*() =
       (32768, 32768),
       (32769, 32768),
     ]:
-      let h = initHistory[int32](size)
+      let h = initHistory[int32](size, 6)
       privateAccess(typeof(h))
       doAssert h.heads.len == 32768, "changed bucket count"
       doAssert h.previous.len == capacity, "wrong ring size for " & $size
@@ -362,8 +381,8 @@ proc main*() =
     var data: seq[byte] = @[]
     for c in "abcdefghabcdefgX":
       data.add c.byte
-    var h = initHistory[int32](data.len)
-    let found = h.longest(data, 8, data.len, 1)
+    var h = initHistory[int32](data.len, 6)
+    let found = h.longest(data, 8, 1)
     privateAccess(typeof(found))
     doAssert found.length == 7, "a difference in byte eight leaves seven matching bytes"
 
