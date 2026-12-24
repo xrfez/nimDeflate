@@ -20,6 +20,8 @@
 ## zero frequencies also changed the widths. Removing the sort index bound
 ## or assigning a canonical code to width zero raised an index defect.
 ## Removing the workspace bound raised an index defect for 287 symbols.
+## Sorting only before the first tree build or rounding the halved weights down
+## changed the expected widths at the 7-bit limit.
 ## Writing gzip failed to compile before gzip and addGzip were exported.
 
 import std/[assertions, importutils, random, sets]
@@ -164,8 +166,8 @@ proc checkRaw(data, wrapped: seq[byte], level: int) =
   doAssert decoded.used == raw.len and decoded.data == data
   checkAppends(addDeflateRaw, raw, data, level)
 
-proc checkWidths(freq, widths: openArray[int], message: string) =
-  let codes = buildCodes(freq, 15)
+proc checkWidths(freq, widths: openArray[int], message: string, limit = 15) =
+  let codes = buildCodes(freq, limit)
   doAssert codes.len == widths.len, message
   for i, width in widths:
     doAssert codes[i].width == width, message
@@ -179,6 +181,18 @@ proc checkHuffmanCodes() =
   checkWidths([2, 0, 2, 1, 1], [2, 0, 2, 2, 2], "leaves must win ties with branches")
   checkWidths(
     [1, 1, 1, 1, 2], [3, 3, 2, 2, 2], "equal-weight branches must follow creation order"
+  )
+  checkWidths(
+    [1, 1, 2, 55, 3, 22, 34, 13, 5, 8],
+    [5, 5, 5, 2, 5, 3, 2, 3, 4, 4],
+    "halved weights must round up",
+    limit = 7,
+  )
+  checkWidths(
+    [513, 66, 18, 1024, 4, 67, 19, 2, 3, 34],
+    [2, 4, 5, 1, 7, 4, 5, 7, 6, 5],
+    "halved weights must be sorted again",
+    limit = 7,
   )
 
   var wide: array[287, int]
