@@ -15,9 +15,12 @@
 ## With the block copy of the last growth one byte short, `lastGrowth` failed with
 ## "lost a byte in the last growth". Without its check that something was written,
 ## trimming an empty result raised `IndexDefect`.
+## removed `doAssert written <= min(data.len, size)` (src/nimDeflate/inflate.nim:91):
+## tgrowing failed with "expected raising 'AssertionDefect', instead nothing was raised"
 
 import std/[assertions, sequtils]
 import nimDeflate
+from nimDeflate/inflate {.all.} import resized
 import utils/deflatewrite
 
 proc growing(src: openArray[byte], limit: int, raw: bool): Inflated {.raises: [].} =
@@ -44,6 +47,11 @@ proc checkHints(src: openArray[byte], limit: int, raw: bool) =
         "nonpositive hint changed growth"
 
 proc main*() =
+  block broken_length:
+    # No decoder asks for this, so the private proc is called directly.
+    for (written, size) in [(4, 8), (3, 2)]: # over the data, over the new size
+      doAssertRaises AssertionDefect:
+        discard resized(@[1'u8, 2, 3], written, size)
   block first_step:
     # 64 literals, no hint, limit 512: 128 is asked for and that capacity is kept.
     var tokens = newSeq[Token](64)
