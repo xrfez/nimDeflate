@@ -10,7 +10,8 @@ in pure Nim, with no external dependencies.
   and length check for each member.
 - Decode into a buffer you already have or let the library grow a byte
   sequence up to your limit.
-- ZIP archives, tar archives, and streaming require other libraries.
+- Unpack a file larger than memory by [decoding it in pieces](docs/guide/large-files.md).
+- ZIP archives, tar archives, and compressing in pieces require other libraries.
 
 ## Install
 

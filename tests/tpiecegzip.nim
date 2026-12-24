@@ -1,13 +1,33 @@
 ## Checks streaming gzip against the whole-buffer decoder across buffer cuts.
-## Keeping history over a member let its first match refer to earlier output.
-## Keeping the preceding CRC broke the second member. Resetting the budget
-## wrote excess output. Early success at a trailer or padding skipped final,
-## and treating a lone 1F as junk lost the next member under split input.
-## Skipping header checks accepted bad magic, method, flags or header CRC.
-## Skipping an optional field or passing an incomplete field changed the
-## status or offset. Skipping trailer checks accepted a wrong CRC or size.
-## Ignoring block errors advanced into the trailer. Treating nonzero bytes
-## as padding accepted trailing junk. Slicing empty buffers failed under UBSan.
+## removed `s.blocks.resetMember()` (src/nimDeflate/pieces.nim): "split magic lost
+## the next member".
+## removed `s.gzip = nextGzipMember()` (src/nimDeflate/pieces.nim): "split magic
+## lost the next member".
+## added `s.total = 0` to `resetMember` (src/nimDeflate/pieceblocks.nim): "split
+## magic lost the next member".
+## removed the `final` test after a member (src/nimDeflate/pieces.nim,
+## `feedGzipEnd`): "valid first member must wait for final".
+## removed `isTruncated` for a lone 1F, giving `isTrailing`
+## (src/nimDeflate/pieces.nim): "tail @[31]: got isTrailing, expected isTruncated".
+## removed magic and method check (src/nimDeflate/piecegzip.nim): "first magic:
+## got isTooLong".
+## removed reserved flag check (src/nimDeflate/piecegzip.nim): "reserved flag 5:
+## got isTooLong".
+## removed header CRC comparison (src/nimDeflate/piecegzip.nim): "header CRC: got
+## isTooLong".
+## removed the extra field phase (src/nimDeflate/piecegzip.nim, `nextField`):
+## "optional flags 4: got isBadChecksum".
+## removed the wait for a whole extra field (src/nimDeflate/piecegzip.nim):
+## "optional flags 4: got isBadTable".
+## removed the wait for a whole name or comment (src/nimDeflate/piecegzip.nim):
+## "optional flags 8: got isBadBlockType".
+## removed trailer comparison (src/nimDeflate/piecegzip.nim): "data CRC: got isOk".
+## removed `r.status != isOk` (src/nimDeflate/pieces.nim, `feedBlocks`): "single
+## member: got isBadChecksum".
+## removed nonzero padding check (src/nimDeflate/pieces.nim): "padding then a
+## member is trailing data".
+## removed `pos < src.len` around the source slice (src/nimDeflate/pieces.nim,
+## `feedBlocks`): under UBSan, "applying zero offset to null pointer".
 
 import std/[assertions, sequtils, typetraits]
 import nimDeflate/[crc32, gunzip, inflate, pieces]

@@ -50,6 +50,12 @@ type
     used, total: int64
     wrapperBytes, padding: int64
 
+func ok*(r: FeedResult): bool {.inline.} =
+  ## True when the stream is complete and verified: `state` is `fsDone` and
+  ## `status` is `isOk`. Ask this or `state` before reading `status`: a
+  ## `-d:danger` build can read `isOk` from an unfinished result, without a word.
+  r.state == fsDone and r.status == isOk
+
 proc initInflater*(format: InflateFormat, limit: int64): Inflater {.raises: [].} =
   ## Starts a stream with the given output byte limit. Negative limits count as zero.
   ## The limit for gzip covers all members.
