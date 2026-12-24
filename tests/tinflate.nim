@@ -27,8 +27,7 @@
 ## with the end of `inflateCodes` allowing a match past `dst.len`, or with the
 ## distance check `d > o` dropped, an index defect (in a danger build, "wrote past
 ## the buffer" and the assertion expecting `isBadDistance`); with the Adler-32
-## comparison dropped, "wrong Adler-32 must be refused"; with its batches no longer
-## bounded at 5552 bytes, "fixed Adler-32 vector"; without the last `setLen` of the
+## comparison dropped, "wrong Adler-32 must be refused"; without the last `setLen` of the
 ## growing form, "growing zlib differs from fixed". Omitting either fixed stored
 ## bound raised an index defect.
 ## A cut checksum that gives `isTruncated` again fails `r.status == isNoChecksum`
@@ -39,28 +38,21 @@
 ## The first-level tables hold as many entries as the longest code needs. With the lookup
 ## of `decodeSym` masked to 10 bits whatever the set, a stream with one distance code of
 ## one bit gave `isBadCode`. With either mask of `fastCodes` so widened, "an unfilled entry
-## was read". With the size of the tables not capped at 10 bits, an index defect. Taking
-## any checksum for an empty output failed "wrong checksum of no bytes".
+## was read". With the size of the tables not capped at 10 bits, an index defect.
 ## With `build` filling all 1024 entries and a mask of 1023 for every set that has a
 ## code, the check against the generator's longest code failed.
 ## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
 ## "build filled past the mask" or "buildWide filled past the mask", respectively.
 ##
-## The Adler-32 tests failed with a 5553-byte batch, with the cap removed, with
-## the batch tail skipped, and with each lane weighted one less. Removing the
-## kernel's length assertion let a partial step through. Skipping normalization
-## in the short continuation loop changed the checksum across a split.
-##
 ## Runs alone: one check measures time
 
 import nimDeflate
 import std/[assertions, sequtils, times]
-import nimDeflate/adler32 {.all.}
 from nimDeflate/deflate import deflate
 import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
 from nimDeflate/private/inflatekernel import Reader, getBits
-import utils/[deflatewrite, inflateprobe]
+import utils/[bytefixtures, deflatewrite, inflateprobe]
 from utils/inflateref import nil
 
 const Guard = 64
@@ -90,27 +82,10 @@ proc status(z: openArray[byte], size: int): InflateStatus =
   doAssert r.written <= size
   result = r.status
 
-type Lcg = object
-  s: uint64
-
-proc next(r: var Lcg): int =
-  r.s = r.s * 6364136223846793005'u64 + 1442695040888963407'u64
-  result = int(r.s shr 33)
-
-proc randomBytes(n: int, seed: uint64, range = 256): seq[byte] =
-  var r = Lcg(s: seed)
-  result = newSeq[byte](n)
-  for b in result.mitems:
-    b = byte(r.next() mod range)
-
 proc patterned(n: int): seq[byte] =
   result = newSeq[byte](n)
   for i in 0 ..< n:
     result[i] = byte((i * 7 + i div 13) and 0x3F)
-
-proc bytesOf(s: string): seq[byte] =
-  for c in s:
-    result.add c.byte
 
 proc roundTrip(data: seq[byte]) =
   for kind in 0 .. 2:
@@ -401,27 +376,6 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
     "an unfilled entry was read"
 
-func adlerStep(previous: uint32, value: byte): uint32 =
-  let a = ((previous and 0xFFFF) + value.uint32) mod 65521
-  let b = ((previous shr 16) + a) mod 65521
-  (b shl 16) or a
-
-proc checkAdler32(data: openArray[byte], kind: string, splits = false) =
-  # The fixture writer applies the RFC 1950 recurrence modulo 65521 after each byte.
-  var expected = 0'u32
-  for value in adlerBytes(data):
-    expected = (expected shl 8) or value.uint32
-  doAssert adler32(data) == expected,
-    "Adler-32 mismatch for " & kind & ", length " & $data.len
-  if splits:
-    var previous = 1'u32
-    for cut in 0 .. data.len:
-      doAssert adler32Update(data.toOpenArray(cut, data.high), previous) == expected,
-        "continued Adler-32 mismatch for " & kind & ", length " & $data.len & ", cut " &
-          $cut
-      if cut < data.len:
-        previous = adlerStep(previous, data[cut])
-
 proc checkDecoders() =
   ## The wrong decoder table in docs/limits.md rests on these results.
   ## Expecting isBadHeader for zlib in the raw column breaks the fixed-buffer check.
@@ -447,53 +401,6 @@ proc checkDecoders() =
         doAssert gunzipInto(stream, dst).status == want[row][2]
 
 proc main*() =
-  block adler_partial_step:
-    doAssertRaises AssertionDefect:
-      discard batchSums([1'u8])
-  block adler_batch_limit:
-    const Previous = 0xFFF0FFF0'u32
-    let data = repeat(0xFF'u8, 5553)
-    var expected = Previous
-    for value in data:
-      expected = adlerStep(expected, value)
-    doAssert adler32Update(data, Previous) == expected,
-      "continued Adler-32 batch overflow"
-  block adler_batches:
-    let
-      size = 4 * 5552 + 32
-      random = randomBytes(size, 741, 256)
-      highBytes = repeat(0xFF'u8, size)
-      zeros = newSeq[byte](size)
-    for (data, kind) in [
-      (random, "random"), (highBytes, "all 255"), (zeros, "all zero")
-    ]:
-      for length in 0 .. 300:
-        checkAdler32(data.toOpenArray(1, length), kind, splits = true)
-      for batch in 1 .. 4:
-        for length in batch * 5552 - 1 .. batch * 5552 + 1:
-          checkAdler32(data.toOpenArray(1, length), kind, splits = true)
-    for offset in 0 ..< 32:
-      # Consecutive offsets cover every alignment of a 32-byte load.
-      for length in [287, 288, 289]:
-        checkAdler32(
-          random.toOpenArray(offset, offset + length - 1), "offset " & $offset
-        )
-    checkAdler32(repeat(0xFF'u8, 1 shl 20), "all 255")
-  block adler:
-    # Fixed RFC 1950 checksum vectors, including inputs longer than the 5552-byte batch.
-    proc check(data: seq[byte], checksum: array[4, byte]) =
-      let z = @[0x78'u8, 0x9C] & deflateStored(data) & @checksum
-      var dst = newSeq[byte](data.len)
-      doAssert inflateInto(z, dst).ok() and dst == data, "fixed Adler-32 vector"
-      let written = deflate(data, 0)
-      doAssert written[written.len - 4 .. ^1] == @checksum, "written Adler-32 vector"
-
-    check(bytesOf("Wikipedia"), [0x11'u8, 0xE6, 0x03, 0x98])
-    check(@[], [0'u8, 0, 0, 1])
-    doAssert inflate(@[0x78'u8, 0x9C] & deflateStored([]) & @[0'u8, 0, 0, 2], 0).status ==
-      isBadChecksum, "wrong checksum of no bytes"
-    check(repeat(0xFF'u8, 1 shl 20), [0x8E'u8, 0x88, 0xEF, 0x11])
-    check(repeat(0xFF'u8, 100_000), [0x14'u8, 0x9A, 0x30, 0x2C])
   block round_trips:
     roundTrip(@[])
     roundTrip(@[42'u8])
