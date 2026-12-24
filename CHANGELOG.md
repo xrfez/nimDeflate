@@ -13,6 +13,8 @@
 
 ### Writing
 
+- Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
+
 ### gzip
 
 ## 0.5.0 (2026-12-24)

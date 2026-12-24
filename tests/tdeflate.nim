@@ -23,10 +23,12 @@
 ## Sorting only before the first tree build or rounding the halved weights down
 ## changed the expected widths at the 7-bit limit.
 ## Forcing gzip to level 6 for all nonzero levels changed its raw Deflate payload.
+## Shortening a match by one when byte eight differed failed the match length check.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
-from nimDeflate/deflate {.all.} import initHistory, needsWidePositions, encodeBlocks
+from nimDeflate/deflate {.all.} import
+  initHistory, longest, needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
 
 proc noise(n: int): seq[byte] =
@@ -300,6 +302,15 @@ proc main*() =
         let fixed = gunzipInto(packed, dst)
         doAssert fixed.ok and fixed.used == packed.len and fixed.written == n and
           dst == data, label & " fixed"
+
+  block eighthByteMismatch:
+    var data: seq[byte] = @[]
+    for c in "abcdefghabcdefgX":
+      data.add c.byte
+    var h = initHistory[int32](data.len)
+    let found = h.longest(data, 8, data.len, 1)
+    privateAccess(typeof(found))
+    doAssert found.length == 7, "a difference in byte eight leaves seven matching bytes"
 
   block lazy:
     # The last "abc" can match three bytes immediately, or wait one byte
