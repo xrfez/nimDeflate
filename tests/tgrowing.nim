@@ -222,7 +222,7 @@ proc main*() =
     z[^1] = z[^1] xor 1
     let wrong = inflate(z, int.high)
     checkHints(z, int.high, false)
-    doAssert wrong.status == isBadAdler and wrong.data == data,
+    doAssert wrong.status == isBadChecksum and wrong.data == data,
       "wrong checksum or lost bytes"
     doAssert wrong.used == z.len - 4
     for output in [newSeq[byte](), data]:
@@ -232,7 +232,8 @@ proc main*() =
           checkHints(stream.toOpenArray(0, size - 1), 100, false)
           for limit in [output.len, output.len + 1, 100]:
             let missing = inflate(stream.toOpenArray(0, size - 1), limit)
-            doAssert missing.status == isNoAdler, "cut checksum gave " & $missing.status
+            doAssert missing.status == isNoChecksum,
+              "cut checksum gave " & $missing.status
             doAssert not missing.ok and missing.data == output and
               missing.used == blockEnd
           if output.len > 0:

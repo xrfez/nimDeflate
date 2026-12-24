@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Reading
+
+- **Breaking change.** Replace `isNoAdler` with `isNoChecksum` and `isBadAdler`
+  with `isBadChecksum`. The old names have no aliases.
+- `gunzip` and `gunzipInto` read gzip files, including concatenated members.
+  The output limit applies to the whole file.
+
 ## 0.4.0 (2026-12-24)
 
 ### Reading

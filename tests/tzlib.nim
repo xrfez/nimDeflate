@@ -1,7 +1,8 @@
-## All four Nim readers decode zlib streams. zlib reads each Nim writer's output to
+## All six Nim readers decode streams made by zlib. zlib reads each Nim writer's output to
 ## the exact end. On damaged streams, both must agree on success, data and bytes used.
 ## Nim writes requests, one Python process answers, and Nim compares the results.
 ## Without Python 3.8 or newer with zlib, skip locally and fail if CI is set.
+## The gzip comparisons failed to compile without gunzip and gunzipInto.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
@@ -64,32 +65,41 @@ proc readBlob(f: File): seq[byte] =
   if size > 0:
     doAssert f.readBytes(result, 0, size) == size
 
+proc readGrowing(stream: openArray[byte], limit, window: int): Inflated =
+  if window == 31:
+    result = gunzip(stream, limit)
+  elif window < 0:
+    result = inflateRaw(stream, limit)
+  else:
+    result = inflate(stream, limit)
+
+proc readFixed(
+    stream: openArray[byte], dst: var openArray[byte], window: int
+): InflateResult =
+  if window == 31:
+    result = gunzipInto(stream, dst)
+  elif window < 0:
+    result = inflateRawInto(stream, dst)
+  else:
+    result = inflateInto(stream, dst)
+
 proc checkReaders(f: File, input: Sample) =
+  const Windows = [9, -9, 10, -10, 11, -11, 12, -12, 13, -13, 14, -14, 15, -15, 31]
   for level in 0 .. 9:
     for strategy in ["default", "filtered", "Huffman", "RLE", "fixed"]:
-      for bits in 9 .. 15:
-        for raw in [false, true]:
-          let label =
-            input.name & " level " & $level & " " & strategy & " window " & $bits &
-            " raw=" & $raw
-          let stream = f.readBlob()
-          let size = input.data.len
-          let grown =
-            if raw:
-              inflateRaw(stream, size)
-            else:
-              inflate(stream, size)
-          doAssert grown.status == isOk, label & " growing " & $grown.status
-          doAssert grown.used == stream.len and grown.data == input.data, label
-          var dst = newSeq[byte](size)
-          let fixed =
-            if raw:
-              inflateRawInto(stream, dst)
-            else:
-              inflateInto(stream, dst)
-          doAssert fixed.status == isOk, label & " fixed " & $fixed.status
-          doAssert fixed.used == stream.len and fixed.written == size and
-            dst == input.data, label
+      for window in Windows:
+        let label =
+          input.name & " level " & $level & " " & strategy & " window " & $window
+        let stream = f.readBlob()
+        let size = input.data.len
+        let grown = readGrowing(stream, size, window)
+        doAssert grown.status == isOk, label & " growing " & $grown.status
+        doAssert grown.used == stream.len and grown.data == input.data, label
+        var dst = newSeq[byte](size)
+        let fixed = readFixed(stream, dst, window)
+        doAssert fixed.status == isOk, label & " fixed " & $fixed.status
+        doAssert fixed.used == stream.len and fixed.written == size and dst == input.data,
+          label
 
 func mutate(input: Sample): bool =
   input.name in ["tiny", "text", "zeros", "runs", "period 3"]
@@ -113,37 +123,27 @@ proc writeStreams(f: File, input: Sample) =
       f.writeBlob(bytes.toOpenArray(1, bytes.high))
       f.writeBlob(text.toOpenArrayByte(1, text.high))
 
-proc checkDamage(f: File, raw: bool, label: string) =
-  for writer in ["Nim", "zlib"]:
-    for i in 0 ..< 10:
-      let stream = f.readBlob()
-      let used = f.readCount()
-      let data = f.readBlob()
-      # A changed match can expand beyond the original input size.
-      let limit = max(data.len, 1024 * 1024)
-      let decoded =
-        if raw:
-          inflateRaw(stream, limit)
-        else:
-          inflate(stream, limit)
-      let context = label & " " & writer & " mutation " & $i
-      doAssert decoded.ok == (used != 0),
-        context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
-      # zlib answers with an empty blob when it refuses, so a buffer of that
-      # size is isTooLong and hides a check the fixed reader skipped.
-      var dst = newSeq[byte](decoded.data.len)
-      let fixed =
-        if raw:
-          inflateRawInto(stream, dst)
-        else:
-          inflateInto(stream, dst)
-      doAssert fixed.ok == (used != 0),
-        context & " fixed " & $fixed.status & " zlib used " & $used & " input " & $stream
-      if decoded.ok:
-        doAssert decoded.used == used and decoded.data == data,
-          context & " input " & $stream
-        doAssert fixed.used == used and fixed.written == data.len and dst == data,
-          context
+proc checkDamage(f: File, window: int, label: string) =
+  for i in 0 ..< 10:
+    let stream = f.readBlob()
+    let used = f.readCount()
+    let data = f.readBlob()
+    # A changed match can expand beyond the original input size.
+    let limit = max(data.len, 1024 * 1024)
+    let decoded = readGrowing(stream, limit, window)
+    let context = label & " mutation " & $i
+    doAssert decoded.ok == (used != 0),
+      context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
+    # zlib answers with an empty blob when it refuses, so a buffer of that
+    # size is isTooLong and hides a check the fixed reader skipped.
+    var dst = newSeq[byte](decoded.data.len)
+    let fixed = readFixed(stream, dst, window)
+    doAssert fixed.ok == (used != 0),
+      context & " fixed " & $fixed.status & " zlib used " & $used & " input " & $stream
+    if decoded.ok:
+      doAssert decoded.used == used and decoded.data == data,
+        context & " input " & $stream
+      doAssert fixed.used == used and fixed.written == data.len and dst == data, context
 
 proc checkWriters(f: File, input: Sample) =
   for level in 0 .. 9:
@@ -154,7 +154,10 @@ proc checkWriters(f: File, input: Sample) =
         let data = f.readBlob()
         doAssert used > 0 and data == input.data, label & " " & path
       if input.mutate:
-        f.checkDamage(raw, label)
+        for writer in ["Nim", "zlib"]:
+          f.checkDamage((if raw: -15 else: 15), label & " " & writer)
+    if input.mutate:
+      f.checkDamage(31, input.name & " level " & $level & " gzip")
 
 proc pythonCode(
     python: string, args: openArray[string]

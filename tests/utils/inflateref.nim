@@ -20,7 +20,7 @@
 ## nothing to repeat or past the table, a symbol that has no meaning (286,
 ## 287, distance 30, 31), a distance reaching before the first byte written,
 ## input that ends inside the stream, a missing or incomplete Adler-32
-## (`isNoAdler`), a wrong Adler-32, and bytes after the Adler-32.
+## (`isNoChecksum`), a wrong Adler-32, and bytes after the Adler-32.
 
 import std/endians
 
@@ -35,15 +35,15 @@ type
     isBadDistance ## a match reaching before the start of the output
     isTruncated
       ## the input ends before the zlib header or final Deflate block is complete
-    isNoAdler ## the final block ended with a missing or incomplete checksum
-    isBadAdler ## the checksum differs from the output's
+    isNoChecksum ## the final block ended with a missing or incomplete checksum
+    isBadChecksum ## the checksum differs from the output's
     isTooLong ## the stream decodes to more bytes than the buffer holds
     isTooShort ## the stream ends with fewer bytes than the buffer holds
     isTrailing ## bytes follow the checksum
 
   InflateResult* = object
     status*: InflateStatus
-    written*: int ## bytes written, unverified on `isNoAdler` or `isBadAdler`
+    written*: int ## bytes written, unverified on `isNoChecksum` or `isBadChecksum`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
 
 const
@@ -85,15 +85,15 @@ func describe*(s: InflateStatus): string =
   ## A short phrase for a refusal, for a caller's message.
   case s
   of isOk: "no problem"
-  of isBadHeader: "the zlib header is not valid"
+  of isBadHeader: "the stream header is not valid"
   of isBadBlockType: "a block has the reserved type"
   of isBadStored: "a stored block's length does not match its check"
   of isBadTable: "a Huffman table is not valid"
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
-  of isNoAdler: "the checksum is missing or incomplete"
-  of isBadAdler: "the checksum does not match"
+  of isNoChecksum: "the checksum trailer is missing or incomplete"
+  of isBadChecksum: "the checksum or decoded size does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
   of isTrailing: "there are bytes after the end of the data"
@@ -410,7 +410,7 @@ proc inflateInto*(src: openArray[byte], dst: var openArray[byte]): InflateResult
   ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
   ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
   ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
-  ## follows it. On `isTooShort` `written` bytes are valid. `isNoAdler` gives
+  ## follows it. On `isTooShort` `written` bytes are valid. `isNoChecksum` gives
   ## all decoded bytes unverified, even when the buffer is too large. `isTrailing`
   ## means the buffer is full and the checksum was verified. A short output with
   ## a valid checksum and following bytes gives `isTooShort`.
@@ -426,13 +426,13 @@ proc inflateInto*(src: openArray[byte], dst: var openArray[byte]): InflateResult
   if result.status in {isOk, isTooShort}:
     let at = result.used
     if src.len - at < 4:
-      result.status = isNoAdler
+      result.status = isNoChecksum
     else:
       let want =
         (src[at].uint32 shl 24) or (src[at + 1].uint32 shl 16) or
         (src[at + 2].uint32 shl 8) or src[at + 3].uint32
       if adler32(dst.toOpenArray(0, result.written - 1)) != want:
-        result.status = isBadAdler
+        result.status = isBadChecksum
       else:
         result.used = at + 4
         if result.status == isOk and result.used < src.len:

@@ -1,32 +1,34 @@
 # nimDeflate
 
-nimDeflate reads and writes zlib (RFC 1950) and raw Deflate (RFC 1951) streams in
-pure Nim with no external dependencies.
+nimDeflate reads and writes zlib (RFC 1950) and raw Deflate (RFC 1951) streams.
+It also reads gzip (RFC 1952). It uses pure Nim with no external dependencies.
 
 - Reading is for untrusted input. It never writes past the destination and never
   raises. Every failure is a status.
 - Writes zlib and raw Deflate streams with compression levels 0 to 9 (default 6).
   Level 0 stores the input verbatim inside the stream.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
-- For a known decoded size, `inflateInto` and `inflateRawInto` fill a buffer of that
-  exact size without heap allocation. Pass an empty buffer for a stream that decodes to
+- Reads all members of a gzip file into one output. Each member has its own CRC-32
+  and length check. Only zero padding is accepted after the last member.
+- For a known decoded size, `inflateInto`, `inflateRawInto` and `gunzipInto` fill a buffer
+  of that exact size without heap allocation. Pass an empty buffer for a stream that decodes to
   zero bytes.
-- For an unknown size, `inflate` and `inflateRaw` grow a byte sequence up to a limit
-  you choose. Even on failure you get the bytes decoded so far.
+- For an unknown size, `inflate`, `inflateRaw` and `gunzip` grow a byte sequence up to
+  a limit you choose. Even on failure you get the bytes decoded so far.
   An optional `sizeHint` estimates the decoded byte count without changing the limit.
 - Returns a status and byte counts. It refuses preset dictionaries, malformed blocks and
   codes, invalid match distances, truncated input, and output that passes the limit or
   differs from the buffer's size. The zlib reader also checks the header and Adler-32
   checksum and reports trailing bytes. The raw reader reports where the final block ends
   in `used`.
-- Checksum failures have their own statuses. When the data is complete, `isNoAdler` means
-  the checksum is missing or incomplete, and `isBadAdler` that it is wrong. `isTruncated`
-  means the header or the data ends too soon.
+- Checksum failures have their own statuses. When the data is complete, `isNoChecksum` means
+  the checksum or gzip trailer is missing or incomplete. `isBadChecksum` means the
+  checksum or gzip length is wrong. `isTruncated` means the header or data ends too soon.
 
 ## Not yet
 
 Writing is missing gzip, streaming, and preset dictionaries.
-Reading is missing gzip, streaming, and preset dictionaries.
+Reading is missing streaming and preset dictionaries.
 
 ## Install
 
@@ -71,6 +73,23 @@ else:
 ```
 
 Use `inflateRaw` or `inflateRawInto` for input without the zlib wrapper.
+
+## Read a gzip file
+
+```nim
+import nimDeflate
+
+let member = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 0x4b, 0x4c, 0x4a, 6, 0,
+              0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0]
+let decoded = gunzip(@member & @member, limit = 100)
+if decoded.ok:
+  echo decoded.data.len # 6
+else:
+  echo describe(decoded.status)
+```
+
+The limit and optional `sizeHint` count bytes across all members. If a later member
+fails, `data` still holds the earlier output and the bytes decoded before the error.
 
 See the
 [architecture and decoding contract](docs/architecture.md) for status and buffer details.

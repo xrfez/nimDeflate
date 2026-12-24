@@ -8,6 +8,9 @@
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
 - `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
+- `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
+- `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
+  tables built at compile time.
 - `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the zlib wrapper
   for zlib streams.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
@@ -22,6 +25,10 @@
 and dynamic blocks. Both zlib entry points check the wrapper header,
 delegate to the raw decoder, and validate Adler-32 and the end of the stream.
 
+`decodeBlocks` starts a fresh match history at the supplied output offset and
+leaves spare space in the destination. The raw wrapper trims a growing sequence
+or checks that the fixed buffer is full.
+
 Huffman blocks have two loops. A fast one, without bounds checks, runs while at least 8
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and
 decides every failure.
@@ -31,7 +38,7 @@ code of its set has, at most 10. Only those entries are filled, and longer codes
 decoded bit by bit in the checked loop.
 
 `deflate` imports `huffman` and `adler32`. The library otherwise depends only on
-the Nim standard library. The public facade imports `inflate` and `deflate` and
+the Nim standard library. The public facade imports `inflate`, `gunzip` and `deflate` and
 keeps the checksum and Huffman helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
@@ -45,9 +52,9 @@ Each call runs synchronously and keeps its decoding state local. The caller owns
 the compressed bytes. The decoder specializes the block readers at compile time
 for two destinations.
 
-- `inflateInto` and `inflateRawInto` write to a separate caller-owned buffer of the
+- `inflateInto`, `inflateRawInto` and `gunzipInto` write to a separate caller-owned buffer of the
   exact expected size. They allocate no heap memory.
-- `inflate` and `inflateRaw` return an `Inflated` object that owns its `data` sequence.
+- `inflate`, `inflateRaw` and `gunzip` return an `Inflated` object that owns its `data` sequence.
   Set `limit` to the maximum number of decoded bytes you can accept. Negative
   limits count as zero. An empty stream can succeed at zero. With the default
   `sizeHint = 0` or a negative hint, allocation waits for the first output byte.
@@ -95,7 +102,7 @@ counts the returned bytes, including partial output on failure.
   returns the entire prefix up to the limit, even within an overlapping match
   or a stored block. A fixed destination leaves the whole offending match or
   stored block unwritten.
-- `isTruncated` means the input ended before both bytes of the zlib header or
+- `isTruncated` means the input ended inside a zlib or gzip header or
   before the end of the final Deflate block. A growing destination keeps
   available stored bytes. If they exactly reach the limit and the block is
   incomplete, the result is still `isTruncated`. A fixed destination checks
@@ -104,11 +111,32 @@ counts the returned bytes, including partial output on failure.
   Bytes returned before an error can be incomplete or unverified.
 - For raw Deflate, `used` marks the byte boundary after the final block. Following
   bytes are ignored.
-- For zlib, `isNoAdler` means the final block ended with fewer than four bytes
-  of Adler-32. `isBadAdler` means the checksum differs from the output's. Both
+- For zlib, `isNoChecksum` means the final block ended with fewer than four bytes
+  of Adler-32. `isBadChecksum` means the checksum differs from the output's. Both
   statuses leave all decoded bytes unverified and `used` at the byte boundary
   after the final block. This also applies when the output is shorter than the
   fixed buffer. `written` gives its length.
-- `isTrailing` means bytes follow a complete zlib stream with a valid checksum.
+- For zlib, `isTrailing` means bytes follow a complete stream with a valid checksum.
   `used` includes the checksum and excludes the extra bytes. A short fixed-buffer
   result with a valid checksum stays `isTooShort` even when bytes follow it.
+
+## Gzip members
+
+A file contains one or more members. Empty input gives `isTruncated`. An empty
+member is valid even at the output limit. Both forms count the combined output
+for the limit or buffer size, and `sizeHint` estimates that same total. Each call
+to `decodeBlocks` starts at the previous output length. Neither Huffman loop
+can copy from an earlier member. The growing form trims the buffer only once.
+
+- A bad magic byte, method other than 8, reserved flag or wrong header CRC gives
+  `isBadHeader`, even if later bytes are missing. The decoder skips the extra
+  field, name and comment, and checks the low 16 bits of CRC-32 when present.
+  A bad or cut header leaves `used` at the start of the member.
+- A trailer shorter than eight bytes gives `isNoChecksum`. A mismatch in the
+  member CRC-32 or its uncompressed size modulo 2^32 gives `isBadChecksum`.
+  Both leave `used` at the end of the blocks. On any failure the output
+  includes earlier members and the decoded prefix of the failing member.
+- After a member, `1f 8b` or a lone final `1f` begins the next header. A suffix
+  of zero bytes counts as padding and is included in `used`. Any other suffix,
+  even zeros followed by another member, gives `isTrailing` with `used` before
+  the suffix. A short fixed buffer result takes precedence as `isTooShort`.
