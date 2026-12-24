@@ -132,6 +132,12 @@ finishing any lazy match already in progress. A block covering more than
 bytes. Level 0 skips both tables and the token buffer and stores up to 65,535
 bytes per block.
 
+For three-byte matches, both immediate and lazy searches use a distance limit.
+The first block uses 4,096 bytes. Later blocks use the previous block's fitted
+literal widths. A match is kept when nine code bits plus the distance's extra
+bits cost less than three average literals. Blocks without literals carry
+the limit forward.
+
 ## Gzip members
 
 Each call to `decodeBlocks` starts at the previous output length. Neither

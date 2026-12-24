@@ -26,12 +26,17 @@
 ## Shortening a match by one when byte eight differed failed the match length check.
 ## Keeping the 65535-byte cut failed "compressible input fits in one token block".
 ## Removing the token limit failed "first stored block has too many input bytes".
+## Removing the input end check caused an index defect in the dynamic byte fixture.
+## Removing the reach check let a three-byte match at distance 4097 through.
+## Applying the reach limit to longer matches discarded a four-byte match.
+## Accepting ties or resetting reach on a block without literals failed the
+## match price checks.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
 from nimDeflate/deflate {.all.} import
-  initHistory, longest, needsWidePositions, encodeBlocks
-from nimDeflate/huffman import buildCodes
+  initHistory, longest, needsWidePositions, encodeBlocks, learnReach, Tokens
+from nimDeflate/huffman import buildCodes, Code
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -234,8 +239,41 @@ static:
   doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 
+proc checkReach() =
+  block firstReach:
+    for distance in [4096, 4097]:
+      var data = newSeq[byte](distance + 4)
+      for i in 0 .. 3:
+        data[i] = byte(i + 1)
+        data[distance + i] = data[i]
+      var h = initHistory[int32](data.len)
+      let short = h.longest(data, distance, distance + 3, 64)
+      privateAccess(typeof(short))
+      doAssert short.length == (if distance == 4096: 3 else: 1),
+        "unexpected three-byte match at distance " & $distance
+      let long = h.longest(data, distance, data.len, 64)
+      doAssert long.length == 4, "reach must allow a four-byte match"
+
+  block learnedReach:
+    var tokens = Tokens()
+    privateAccess(Tokens)
+    var codes: array[286, Code]
+    var reach = 4096
+    tokens.symbolCounts[0] = 5
+    codes[0].width = 6
+    reach.learnReach(tokens, codes)
+    doAssert reach == 1024, "a three-byte match must cost less than three literals"
+    tokens.symbolCounts[0] = 0
+    reach.learnReach(tokens, codes)
+    doAssert reach == 1024, "a block without literals must keep the previous reach"
+    tokens.symbolCounts[0] = 5
+    codes[0].width = 8
+    reach.learnReach(tokens, codes)
+    doAssert reach == 32768, "wide literals can pay for the farthest match"
+
 proc main*() =
   checkHuffmanCodes()
+  checkReach()
 
   block historyStorage:
     for (size, capacity) in [

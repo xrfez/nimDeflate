@@ -22,6 +22,8 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
+- Cut compressed blocks by token count and price three-byte matches using the previous
+  block's literal widths.
 
 ### gzip
 

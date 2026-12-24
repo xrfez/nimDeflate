@@ -23,6 +23,8 @@ const
   # A block ends at this many tokens, plus any literals and match already
   # being emitted by one lazy search.
   BlockTokens = 16383
+  # Use zlib's three-byte cutoff until a block gives us literal widths.
+  FirstReach = 4096
   # Maximum number of candidates to examine in the hash chain at each level.
   SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
   # Try the next byte only when the current match is shorter than this limit.
@@ -54,6 +56,7 @@ type
     # one-based so zero ends a chain. `indexed` is the next byte to insert.
     heads, previous: seq[T]
     indexed: int
+    reach: int # farthest useful distance for a three-byte match
 
   Match = object
     # Length 1 asks the caller to emit a literal. For a match, distance
@@ -94,7 +97,9 @@ func distanceSymbol(d: int): int {.inline.} =
 func initHistory[T](size: int): History[T] =
   # Short inputs fit without wrapping. Longer ones retain the full window.
   let capacity = nextPowerOfTwo(min(size, Window))
-  result = History[T](heads: newSeq[T](Window), previous: newSeq[T](capacity))
+  result = History[T](
+    heads: newSeq[T](Window), previous: newSeq[T](capacity), reach: FirstReach
+  )
 
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
   let key =
@@ -151,6 +156,8 @@ proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int):
           if n == limit:
             break
       candidate = h.previous[candidate and mask].int - 1
+    if result.length == 3 and result.distance > h.reach:
+      result = Match(length: 1)
 
 proc addLiteral(tokens: var Tokens, value: byte) {.inline.} =
   tokens.items.add Token(symbol: value)
@@ -199,6 +206,20 @@ func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   for i, n in tokens.distances:
     result += n * dist[i].width
 
+proc learnReach(reach: var int, tokens: Tokens, lit: openArray[Code]) =
+  # Compare a three-byte match with three average literals from this block.
+  # Count both match codes as nine bits so their price doesn't depend on how
+  # often we took a three-byte match. The remaining cost is distance extra bits.
+  var literals, bits = 0
+  for b in 0 .. 255:
+    literals += tokens.symbolCounts[b]
+    bits += tokens.symbolCounts[b] * lit[b].width
+  if literals > 0:
+    reach = 0
+    for i, extra in DistExtra:
+      if (9 + extra) * literals < 3 * bits:
+        reach = DistBase[i] + (1 shl extra) - 1
+
 proc writeTokens(
     w: var BitWriter,
     dst: var (string | seq[byte]),
@@ -233,10 +254,12 @@ proc compress(
     src: openArray[byte],
     start: int,
     tokens: Tokens,
+    reach: var int,
 ) =
   let lit = buildCodes(tokens.symbolCounts, 15)
   let dist = buildCodes(tokens.distances, 15)
   let header = dynamicHeader(lit, dist)
+  reach.learnReach(tokens, lit)
   # The final flag is already written. All three alternatives spend two
   # more bits on the block type. Only stored blocks must then align.
   let stored = ((-w.count - 2) and 7) + 32 + 8 * (tokens.stop - start)
@@ -270,7 +293,7 @@ proc encodeBlocks[T; D: string | seq[byte]](
       let tokens = history.tokenize(src, start, level)
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
-      w.compress(dst, src, start, tokens)
+      w.compress(dst, src, start, tokens, history.reach)
     if stop == src.len:
       break
     start = stop
