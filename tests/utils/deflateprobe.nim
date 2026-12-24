@@ -10,6 +10,7 @@ const
     140000,
   ]
   StoredBlock = 65535 ## the most bytes one stored block holds
+  BlockTokens = 16383 ## the token budget at levels 1 through 9
 
 proc expand*(shape: byte, rest: openArray[byte]): seq[byte] =
   ## `rest` itself when the low nibble of `shape` is 0. Otherwise the low nibble
@@ -79,7 +80,8 @@ proc checkAppend[D: string | seq[byte]](
 
 proc checkLevel*(data: openArray[byte], level: range[0 .. 9]) =
   ## Every writer on `data` at `level`, and every reader on what it wrote.
-  let blocks = max(1, (data.len + StoredBlock - 1) div StoredBlock)
+  let blockBytes = if level == 0: StoredBlock else: BlockTokens
+  let blocks = max(1, (data.len + blockBytes - 1) div blockBytes)
   for wrapped in [false, true]:
     let stream =
       if wrapped:

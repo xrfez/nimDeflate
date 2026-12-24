@@ -22,6 +22,15 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
+- Sizes changed, and the compressed bytes differ from 0.5.0. At levels 4 to 9 JSON,
+  base64 and noisy RGBA images come out about 2% smaller, logs and plain text about
+  half a percent, drawings in flat colours up to 7%. Noisy 8-bit grayscale images
+  come out up to 8% larger there, noisy 16-bit images and audio about half a percent,
+  at the size zlib gives: a three-byte match is now taken only within 4,096 bytes at
+  those levels, as in zlib. At levels 1 to 3 sizes stay within about half a percent
+  of 0.5.0's, drawings in flat colours within 2%. All-zero data comes out 13 to 17%
+  smaller at every level. A file that changes its kind of data midway can come out
+  about 3 KB larger for each change.
 
 ### gzip
 

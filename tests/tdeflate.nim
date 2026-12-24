@@ -24,6 +24,17 @@
 ## changed the expected widths at the 7-bit limit.
 ## Forcing gzip to level 6 for all nonzero levels changed its raw Deflate payload.
 ## Shortening a match by one when byte eight differed failed the match length check.
+## Keeping the 65535-byte cut failed "compressible input fits in one token block".
+## Removing the token limit failed "first stored block has too many input bytes".
+## Removing the input end check caused an index defect in the dynamic byte fixture.
+## Removing the reach check let a three-byte match at distance 4097 through.
+## Applying the reach limit to longer matches discarded a four-byte match.
+## Starting levels 1 to 3 at 4096 failed "three-byte match at distance 4097, level 1".
+## A reach of 4097 failed "three-byte match at distance 4097, level 4".
+## Widening the reach by the last block's literal widths failed "three-byte
+## matches at distance 4097 in a later block, level 4, deflateRaw"; narrowing
+## it by them failed "level 4 refused triples".
+## Setting the final flag one byte before the end failed the noise sizes round 16383.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -134,7 +145,8 @@ proc check(data: seq[byte], level: int): seq[byte] =
   doAssert decoded.status == isOk, $decoded.status & " at size " & $data.len
   doAssert decoded.used == result.len and decoded.written == data.len and dst == data
   doAssert deflate(data, level) == result, "encoding changed on second run"
-  let stored = data.len + 6 + 5 * max(1, (data.len + 65534) div 65535)
+  let blockBytes = if level == 0: 65535 else: 16383
+  let stored = data.len + 6 + 5 * max(1, (data.len + blockBytes - 1) div blockBytes)
   doAssert result.len <= stored, "exceeded stored size"
   if level == 0:
     doAssert result.len == stored and (result[2].ord and 6) == 0,
@@ -231,8 +243,76 @@ static:
   doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 
+proc sizesByCall(data: seq[byte], level: range[0 .. 9]): array[6, (string, int)] =
+  ## The compressed size from each call that compresses.
+  var raw, zlib, member: seq[byte]
+  raw.addDeflateRaw(data, level)
+  zlib.addDeflate(data, level)
+  member.addGzip(data, level)
+  result = [
+    ("deflateRaw", deflateRaw(data, level).len),
+    ("deflate", deflate(data, level).len),
+    ("gzip", gzip(data, level).len),
+    ("addDeflateRaw", raw.len),
+    ("addDeflate", zlib.len),
+    ("addGzip", member.len),
+  ]
+
+proc checkReach() =
+  block reachByLevel:
+    for distance in [4096, 4097]:
+      var data = newSeq[byte](distance + 4)
+      for i in 0 .. 3:
+        data[i] = byte(i + 1)
+        data[distance + i] = data[i]
+      for level in 1 .. 9:
+        let label = " at distance " & $distance & ", level " & $level
+        var h = initHistory[int32](data.len, level)
+        let short = h.longest(data.toOpenArray(0, distance + 2), distance, 64)
+        privateAccess(typeof(short))
+        let taken = level <= 3 or distance == 4096
+        doAssert short.length == (if taken: 3 else: 1), "three-byte match" & label
+        let long = h.longest(data, distance, 64)
+        doAssert long.length == 4, "reach must allow a four-byte match" & label
+
+  block reachInLaterBlocks:
+    # The noise fills the first block with literals of eight bits, which could
+    # pay for a three-byte match at any distance. Behind it every fourth byte
+    # is new and the three after it repeat the bytes `distance` back.
+    for distance in [4096, 4097]:
+      var data = noise(20000)
+      let fresh = noise(23000)
+      for i in 0 ..< 3000:
+        data.add fresh[20000 + i]
+        for n in 0 .. 2:
+          data.add data[data.len - distance]
+      for level in 1 .. 9:
+        let taken = level <= 3 or distance == 4096
+        for (call, size) in sizesByCall(data, level):
+          doAssert (size < 30000) == taken,
+            "three-byte matches at distance " & $distance & " in a later block, level " &
+              $level & ", " & call & ": " & $size & " bytes"
+
+  block noLearnedReach:
+    # The literals of the hexadecimal digits are cheap, so a reach learnt from
+    # them would refuse the repeated triples behind them.
+    var digits = noise(60000)
+    for b in digits.mitems:
+      b = "0123456789abcdef"[b.int and 15].byte
+    var data = digits
+    let random = noise(4000)
+    for i in 0 ..< 3000:
+      data.add random[i + 1000]
+      for n in 0 .. 2:
+        data.add random[3 * random[i].int + n]
+    for level in 1 .. 9:
+      let triples = deflateRaw(data, level).len - deflateRaw(digits, level).len
+      doAssert triples < 10100,
+        "level " & $level & " refused triples: " & $triples & " bytes"
+
 proc main*() =
   checkHuffmanCodes()
+  checkReach()
 
   block historyStorage:
     for (size, capacity) in [
@@ -244,7 +324,7 @@ proc main*() =
       (32768, 32768),
       (32769, 32768),
     ]:
-      let h = initHistory[int32](size)
+      let h = initHistory[int32](size, 6)
       privateAccess(typeof(h))
       doAssert h.heads.len == 32768, "changed bucket count"
       doAssert h.previous.len == capacity, "wrong ring size for " & $size
@@ -274,6 +354,20 @@ proc main*() =
       let z = check(data, level)
       checkAppends(addDeflate, z, data, level)
       checkRaw(data, z, level)
+
+  block tokenBlocks:
+    let repeated = newSeq[byte](200000)
+    let stored = deflateRaw(noise(65536), 0)
+    doAssert stored[0 .. 2] == @[0'u8, 255, 255], "level zero keeps its byte cut"
+    let random = noise(60000)
+    for level in 1 .. 9:
+      let packed = deflateRaw(repeated, level)
+      doAssert (packed[0] and 1) == 1, "compressible input fits in one token block"
+      let blocks = deflateRaw(random, level)
+      doAssert (blocks[0] and 6) == 0, "noise starts with a stored block"
+      let len = blocks[1].int or (blocks[2].int shl 8)
+      doAssert len in 16383 ..< 17000, "first stored block has too many input bytes"
+      doAssert (blocks[0] and 1) == 0, "first noise block must be nonfinal"
 
   block gzipBytes:
     const Abc = [byte('a'), byte('b'), byte('c')]
@@ -307,8 +401,8 @@ proc main*() =
     var data: seq[byte] = @[]
     for c in "abcdefghabcdefgX":
       data.add c.byte
-    var h = initHistory[int32](data.len)
-    let found = h.longest(data, 8, data.len, 1)
+    var h = initHistory[int32](data.len, 6)
+    let found = h.longest(data, 8, 1)
     privateAccess(typeof(found))
     doAssert found.length == 7, "a difference in byte eight leaves seven matching bytes"
 
@@ -339,6 +433,14 @@ proc main*() =
             doAssert (raw[2].ord and 6) == 0, "expected stored noise"
             doAssert page.len < n div 4, "page did not compress"
             doAssert zeros.len < n div 100, "run did not compress"
+
+  block firstBlockEnd:
+    # Noise makes about one token a byte, so the first block ends at, just
+    # before or just after the end of the input.
+    for n in 16383 .. 16440:
+      let data = noise(n)
+      for level in [1, 6]:
+        discard check(data, level)
 
   block headerLimit:
     let data = headerPast7()

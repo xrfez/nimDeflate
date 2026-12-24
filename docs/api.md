@@ -39,7 +39,7 @@ Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`. The 
 proc deflate(src: openArray[byte]; level: range[0 .. 9] = 6): seq[byte]
 ```
 
-Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951). Level 0 stores bytes verbatim. Levels 1 through 9 search progressively more of the 32 KiB history for matches. More search usually, not always, gives smaller output. Each block costs at most as much as storing it, with up to 65535 input bytes per block.
+Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951). Level 0 stores bytes verbatim. Levels 1 through 9 search progressively more of the 32 KiB history for matches. More search usually, not always, gives smaller output. Beyond the six zlib wrapper bytes, worst-case growth is five bytes per 16,383 input bytes (65,535 at level 0), rounding up to at least one block.
 
 Raises nothing.
 
