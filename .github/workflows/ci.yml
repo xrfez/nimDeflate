@@ -144,4 +144,5 @@ jobs:
           docker exec -u 0 dev mkdir /work
           docker cp "$GITHUB_WORKSPACE/." dev:/work
           docker exec -u 0 dev chown -R dev:dev /work
-          docker exec -w /work dev bash -c "nim depsSync && nim test"
+          # docker exec does not inherit CI. Without it tzlib skips when Python is missing and the job stays green.
+          docker exec -e CI=true -w /work dev bash -c "nim depsSync && nim test"
