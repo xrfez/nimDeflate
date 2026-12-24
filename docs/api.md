@@ -232,7 +232,9 @@ The format of a stream.
 
 ```nim fragment
 FeedResult = object
-  state*: FeedState
+  state*: FeedState ## `fsNeedInput`: offer more input, or `final` with empty input.
+                    ## `fsNeedOutput`: offer fresh room and the unconsumed suffix with the
+                    ## same `final` flag. `fsDone`: read `status`.
   consumed*: int             ## Input bytes accepted in this call.
   written*: int ## Output bytes written in this call. Take them on every return, also
                 ## when the stream ends in `isNoChecksum`. They are unverified until

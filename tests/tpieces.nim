@@ -12,8 +12,10 @@
 ## counts: ... type mismatch".
 ## removed `and r.status == isOk` (src/nimDeflate/pieces.nim, `ok`): "a wrong
 ## checksum is ok".
+## omitted `outcome: isTruncated` on the paused `FeedResult`
+## (src/nimDeflate/pieces.nim, `feed`): "$ of a paused result holds isOk".
 
-import std/[assertions, os, osproc, sequtils, typetraits]
+import std/[assertions, os, osproc, sequtils, strutils, typetraits]
 import nimDeflate/[adler32, inflate, pieces]
 import utils/[deflatewrite, pieceschedules]
 
@@ -71,6 +73,7 @@ proc okAnswers() =
   let waiting = s.feed(z, dst)
   doAssert waiting.state == fsNeedInput and not waiting.ok, "ok before final"
   doAssert waiting.status == isTruncated, "status before the end"
+  doAssert "isOk" notin $waiting, "$ of a paused result holds isOk"
   doAssert s.feed([], dst, final = true).ok, "a verified stream is not ok"
   var bad = z
   bad[^1] = bad[^1] xor 1
