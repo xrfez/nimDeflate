@@ -12,6 +12,8 @@
 ## Each reader's refused comparison failed when its first byte was changed on failure.
 ## The fixed comparison also failed when the reader reported one fewer byte on failure.
 ## Removing either gzip trailer check (CRC or length) let a bad Nim-written stream through.
+## `writeBytes` of an empty blob failed under `nim asan` with
+## "applying zero offset to null pointer".
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
 import nimDeflate
@@ -60,7 +62,8 @@ proc samples(): seq[Sample] =
 proc writeBlob(f: File, data: openArray[byte]) =
   for shift in countup(0, 24, 8):
     f.write char((data.len shr shift) and 255)
-  doAssert f.writeBytes(data, 0, data.len) == data.len
+  if data.len > 0:
+    doAssert f.writeBytes(data, 0, data.len) == data.len
 
 proc readCount(f: File): int =
   result = 0
