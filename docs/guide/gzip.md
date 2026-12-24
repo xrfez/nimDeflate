@@ -3,8 +3,8 @@
 ```nim
 import nimDeflate
 
-let data = [byte('h'), byte('i')]
-let packed = gzip(data)
+var packed = gzip([byte('h')])
+addGzip(packed, [byte('i')])
 let decoded = gunzip(packed, limit = 100)
 if decoded.ok:
   echo char(decoded.data[0]), char(decoded.data[1]) # hi
@@ -16,7 +16,6 @@ doAssert decoded.ok and decoded.data == @[byte('h'), byte('i')] and
 ```
 
 `gzip` writes a deterministic member with a fixed header and no filename or timestamp.
-Use `addGzip(dst, src)` to append a member directly to a string or byte sequence.
 
 `gunzip` reads all members of a gzip file into one output. The limit and optional
 `sizeHint` count bytes across all members. If a later member fails, `data` still
