@@ -75,7 +75,8 @@ previous byte count. A positive change means the new stream total is larger.
 The TSV records both encoders' byte totals, the size percentage, the target
 mark and any change percentage. Each successful run replaces the TSV with
 the current measurements. Keep a copy if you want to compare several builds
-against the same baseline. The TSV's folder must already exist.
+against the same baseline. The TSV's folder must already exist, and each
+nimDeflate byte count in an existing TSV must be positive.
 
 `python3 bench/test_sizes.py` checks the size script itself: the 0.5% mark, the
 round trip of each stream, and how a table is read or refused. Run it after

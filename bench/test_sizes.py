@@ -2,7 +2,8 @@
 
 The regression checks fail when the strict size boundary or the decoded byte,
 end-of-stream, or trailing-data checks are removed. The file checks fail when
-the folder check or the "not a size table" message in sizes.py is removed.
+the folder check, positive byte-count check, or "not a size table" message in
+sizes.py is removed.
 """
 
 import subprocess
@@ -61,6 +62,17 @@ class SizesTest(unittest.TestCase):
             with redirect_stdout(StringIO()) as console:
                 show_table(totals, baseline)
             self.assertIn("+0.00%", console.getvalue())
+            for count in (0, -1):
+                with self.subTest(count=count):
+                    row = rows[-1].copy()
+                    row[HEADER.index("nim_bytes_8")] = count
+                    file.write_text(
+                        "\n".join("\t".join(map(str, entry)) for entry in [HEADER, *rows[:-1], row])
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "baseline.tsv: not a size table"):
+                        read_baseline(file)
 
     def test_wrong_file(self):
         scratch = Path(__file__).resolve().parent.parent / ".scratch"

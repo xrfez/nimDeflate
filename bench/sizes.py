@@ -55,12 +55,15 @@ def read_baseline(path):
     try:
         with path.open(encoding="utf-8", newline="") as source:
             rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
-        return {
+        sizes = {
             (kind, level): int(rows[kind][f"nim_bytes_{level}"])
             for kind in KINDS for level in LEVELS
         }
+        if any(size <= 0 for size in sizes.values()):
+            raise ValueError("byte counts must be positive")
+        return sizes
     except (csv.Error, KeyError, TypeError, ValueError) as err:
-        # A missing column or row, a short line or bytes that are no text.
+        # Missing or invalid byte counts, short lines, and non-text input.
         raise ValueError(f"{path}: not a size table") from err
 
 
