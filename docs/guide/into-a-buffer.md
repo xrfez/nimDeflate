@@ -18,19 +18,21 @@ doAssert decoded.ok and dst == [byte('a')], "buffer decode"
 ```
 
 Use `inflateRawInto` when the container carries raw Deflate. Here the stream is appended after a
-one-byte record type, and the decoder starts at the stream offset.
+one-byte record type, and the decoder starts at the stream offset. The output buffer holds bytes;
+`toOpenArrayByte` offers a `string` of the right size as one. It must not overlap the input.
 
 ```nim
 import nimDeflate
 
-let payload = [byte('h'), byte('i')]
 var record = @[1'u8]
 let start = record.len
-addDeflateRaw(record, payload)
+addDeflateRaw(record, "hi")
 
-var dst: array[2, byte]
-let decoded = inflateRawInto(record.toOpenArray(start, record.high), dst)
-doAssert decoded.ok and dst == payload, "raw Deflate into a buffer"
+var text = newString(2)
+let decoded = inflateRawInto(
+  record.toOpenArray(start, record.high), text.toOpenArrayByte(0, text.high)
+)
+doAssert decoded.ok and text == "hi", "raw Deflate into a buffer"
 ```
 
 Use `gunzipInto` when the input is gzip and you know the total decoded size.
@@ -38,11 +40,10 @@ Use `gunzipInto` when the input is gzip and you know the total decoded size.
 ```nim
 import nimDeflate
 
-let payload = [byte('h'), byte('i')]
-let packed = gzip(payload)
+let packed = gzip("hi")
 var dst: array[2, byte]
 let decoded = gunzipInto(packed, dst)
-doAssert decoded.ok and dst == payload, "gzip into a buffer"
+doAssert decoded.ok and dst == [byte('h'), byte('i')], "gzip into a buffer"
 ```
 
 If the output size differs from the buffer size, check `status` and use

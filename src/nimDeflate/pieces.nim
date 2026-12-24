@@ -240,7 +240,8 @@ proc feedGzipEnd(
 proc feed*(
     s: var Inflater, src: openArray[byte], dst: var openArray[byte], final = false
 ): FeedResult {.raises: [].} =
-  ## Decodes as far as disjoint input and output buffers allow. Advance by
+  ## Decodes as far as input and room in `dst` allow. `src` and `dst` must not
+  ## overlap. Advance by
   ## `consumed` and take `written` bytes on every return; they stand at the
   ## start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input
   ## or signal `final` with empty input. On `fsNeedOutput`, offer fresh room

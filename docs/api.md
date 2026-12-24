@@ -13,7 +13,9 @@ proc addDeflateRaw(dst: var (string | seq[byte]); src: openArray[byte];
                    level: range[0 .. 9] = 6)
 ```
 
-Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to a byte boundary. Uses the same levels as `deflate`. The storage for `src` must be separate from `dst`.
+Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to a byte boundary. Uses the same levels as `deflate`. `src` may be `dst` or a slice of it. Its bytes as they were at the call are then copied first.
+
+Raises nothing.
 
 ### `addDeflate`
 
@@ -22,7 +24,9 @@ proc addDeflate(dst: var (string | seq[byte]); src: openArray[byte];
                 level: range[0 .. 9] = 6)
 ```
 
-Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`. The storage for `src` must be separate from `dst`.
+Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`. `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+
+Raises nothing.
 
 ### `addGzip`
 
@@ -31,7 +35,9 @@ proc addGzip(dst: var (string | seq[byte]); src: openArray[byte];
              level: range[0 .. 9] = 6)
 ```
 
-Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`. The storage for `src` must be separate from `dst`.
+Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`. `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+
+Raises nothing.
 
 ### `deflate`
 
@@ -71,7 +77,7 @@ Raises nothing.
 proc gunzipInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
 ```
 
-Decodes all gzip members in `src` into a separate buffer of the exact total size, without heap allocation. Checks header CRCs and skips header fields. `written` includes earlier members and any bytes decoded before failure. A valid short result gives `isTooShort` even if extra bytes follow it. Zero padding at the end counts toward `used`. Other trailing bytes do not.
+Decodes all gzip members in `src` into `dst`, a buffer of the exact total size, without heap allocation. Checks header CRCs and skips header fields. `written` includes earlier members and any bytes decoded before failure. A valid short result gives `isTooShort` even if extra bytes follow it. Zero padding at the end counts toward `used`. Other trailing bytes do not. `src` and `dst` must not overlap.
 
 Raises nothing.
 
@@ -168,7 +174,7 @@ Raises nothing.
 proc inflateRawInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
 ```
 
-Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`. `written` and `used` say how far it got; `isOk` means the final block ended with `dst` exactly full. Bytes after the final block are not looked at.
+Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`. `written` and `used` say how far it got; `isOk` means the final block ended with `dst` exactly full. Bytes after the final block are not looked at. `src` and `dst` must not overlap.
 
 Raises nothing.
 
@@ -178,7 +184,7 @@ Raises nothing.
 proc inflateInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
 ```
 
-Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to exactly what the stream must give. Never writes past `dst`; `isOk` only when the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing follows it. On `isTooShort` `written` bytes are valid. `isNoChecksum` means the final block ended with a missing or incomplete checksum, even when the output is shorter than `dst`. `written` gives the length of the complete, unverified output, and `used` marks the end of the blocks. `isTrailing` means `written == dst.len` and the checksum was verified, so a caller that accepts padding after the stream may use the buffer. A short output with a valid checksum and following bytes gives `isTooShort`.
+Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to exactly what the stream must give. Never writes past `dst`; `isOk` only when the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing follows it. On `isTooShort` `written` bytes are valid. `isNoChecksum` means the final block ended with a missing or incomplete checksum, even when the output is shorter than `dst`. `written` gives the length of the complete, unverified output, and `used` marks the end of the blocks. `isTrailing` means `written == dst.len` and the checksum was verified, so a caller that accepts padding after the stream may use the buffer. A short output with a valid checksum and following bytes gives `isTooShort`. `src` and `dst` must not overlap.
 
 Raises nothing.
 
@@ -290,6 +296,152 @@ proc feed(s: var Inflater; src: openArray[byte]; dst: var openArray[byte];
           final = false): FeedResult
 ```
 
-Decodes as far as disjoint input and output buffers allow. Advance by `consumed` and take `written` bytes on every return; they stand at the start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input or signal `final` with empty input. On `fsNeedOutput`, offer fresh room and the unconsumed suffix with the same `final` flag. Raw streams leave any suffix to the caller. Zlib and gzip require `final` for `isOk`. Gzip checks all members and may accept tentative padding or the first magic byte of a new member ahead of `used`. After `fsDone`, subsequent calls return the same outcome and zero deltas.
+Decodes as far as input and room in `dst` allow. `src` and `dst` must not overlap. Advance by `consumed` and take `written` bytes on every return; they stand at the start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input or signal `final` with empty input. On `fsNeedOutput`, offer fresh room and the unconsumed suffix with the same `final` flag. Raw streams leave any suffix to the caller. Zlib and gzip require `final` for `isOk`. Gzip checks all members and may accept tentative padding or the first magic byte of a new member ahead of `used`. After `fsDone`, subsequent calls return the same outcome and zero deltas.
+
+Raises nothing.
+
+## nimDeflate/textforms
+
+### `deflate`
+
+```nim fragment
+proc deflate[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `deflateRaw`
+
+```nim fragment
+proc deflateRaw[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `gzip`
+
+```nim fragment
+proc gzip[C: char](src: openArray[C]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addDeflate`
+
+```nim fragment
+proc addDeflate[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                         level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addDeflateRaw`
+
+```nim fragment
+proc addDeflateRaw[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                            level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `addGzip`
+
+```nim fragment
+proc addGzip[C: char](dst: var (string | seq[byte]); src: openArray[C];
+                      level: range[0 .. 9] = 6)
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflate`
+
+```nim fragment
+proc inflate[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflateRaw`
+
+```nim fragment
+proc inflateRaw[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `gunzip`
+
+```nim fragment
+proc gunzip[C: char](src: openArray[C]; limit: int; sizeHint = 0): Inflated
+```
+
+The same for text.
+
+Raises nothing.
+
+### `inflateInto`
+
+```nim fragment
+proc inflateInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. To decode into a `string`, size it first and pass `text.toOpenArrayByte(0, text.high)` as `dst`. It must not overlap `src`.
+
+Raises nothing.
+
+### `inflateRawInto`
+
+```nim fragment
+proc inflateRawInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+
+Raises nothing.
+
+### `gunzipInto`
+
+```nim fragment
+proc gunzipInto[C: char](src: openArray[C]; dst: var openArray[byte]): InflateResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+
+Raises nothing.
+
+### `feed`
+
+```nim fragment
+proc feed[C: char](s: var Inflater; src: openArray[C]; dst: var openArray[byte];
+                   final = false): FeedResult
+```
+
+The same for text. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+
+Raises nothing.
+
+### `toString`
+
+```nim fragment
+func toString(r: Inflated): string
+```
+
+Returns a copy of `data` as text, whatever the status. Check `ok` to know whether the bytes are complete and verified.
 
 Raises nothing.

@@ -17,36 +17,31 @@ For independent zlib or raw Deflate streams, record their offsets so the reader 
 For gzip, see [how gzip members are read](gzip.md).
 
 This example packs two text records as separate zlib streams in a string buffer for a file.
-`toOpenArrayByte` views the existing text as bytes without copying it.
+Both are given and read back as text.
 
 ```nim
 import nimDeflate
 
-let first = "hi"
-let second = "bye"
 var packed = ""
-addDeflate(packed, first.toOpenArrayByte(0, first.high))
+addDeflate(packed, "hi")
 let split = packed.len
-addDeflate(packed, second.toOpenArrayByte(0, second.high), level = 1)
+addDeflate(packed, "bye", level = 1)
 
-let firstRecord = inflate(packed.toOpenArrayByte(0, split - 1), limit = first.len)
-let secondRecord = inflate(packed.toOpenArrayByte(split, packed.high), limit = second.len)
-doAssert firstRecord.ok and firstRecord.data == @[byte('h'), byte('i')], "first record"
-doAssert secondRecord.ok and secondRecord.data == @[byte('b'), byte('y'), byte('e')], "second record"
-var text = newString(firstRecord.data.len)
-for i, b in firstRecord.data:
-  text[i] = char(b)
-doAssert text == first, "text of the first record"
+let first = inflate(packed.toOpenArray(0, split - 1), limit = 2)
+let second = inflate(packed.toOpenArray(split, packed.high), limit = 3)
+doAssert first.ok and first.toString == "hi", "first record"
+doAssert second.ok and second.toString == "bye", "second record"
 ```
 
-`$decoded.data` gives `@[104, 105]`, not the text.
+`toOpenArray` passes each record without copying it. `toString` copies the decoded bytes into a
+new `string`, whatever the status, so check `ok` first.
 
-`limit` and `split` come from the original text and a local variable, which a program that
+The limits and `split` come from the original texts and a local variable, which a program that
 opens the file later lacks. Store those sizes beside the records, or choose a limit
 ([decode with a size limit](unknown-size.md)).
 
 The append calls avoid a temporary compressed result, though growing `dst` may reallocate its storage.
-Keep the whole `src` in memory for the duration of the call. The compressor reads it in place and
-leaves it unchanged.
+The whole `src` has to be in memory. The compressor reads it in place, or copies it first when
+it is `dst` or a slice of `dst`.
 See [output and buffers](../limits.md#output-and-buffers) and [common mistakes](../limits.md#common-mistakes).
 The [buffer guide](into-a-buffer.md) shows a byte sequence with a raw Deflate stream.

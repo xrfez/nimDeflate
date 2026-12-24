@@ -302,44 +302,83 @@ func needsWidePositions(size: int): bool {.inline.} =
   # One-based positions count from the start of the entire input.
   size > high(int32)
 
-proc addDeflateRaw*(
-    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+func sharesStorage(src: openArray[byte], dst: string | seq[byte]): bool {.inline.} =
+  ## Whether `src` begins among the elements of `dst`. Growing `dst` can move them,
+  ## and `src` would then read freed memory.
+  result = false
+  when nimvm:
+    # A view shares storage in a `const` too, where no address can tell.
+    result = true
+  else:
+    if src.len > 0 and dst.len > 0:
+      # An address below that of `dst` wraps round to a large offset.
+      let offset = cast[uint](addr src[0]) - cast[uint](addr dst[0])
+      result = offset < uint(dst.len)
+
+proc appendRaw(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
-  ## Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to
-  ## a byte boundary. Uses the same levels as `deflate`.
-  ## The storage for `src` must be separate from `dst`.
   if needsWidePositions(src.len):
     encodeBlocks[int, typeof(dst)](dst, src, level)
   else:
     encodeBlocks[int32, typeof(dst)](dst, src, level)
 
-proc addDeflate*(
-    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+proc appendZlib(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
-  ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
-  ## The storage for `src` must be separate from `dst`.
   dst.addByte 0x78
   dst.addByte byte(Flags[level])
-  addDeflateRaw(dst, src, level)
+  appendRaw(dst, src, level)
   let checksum = adler32(src)
   for shift in countdown(24, 0, 8):
     dst.addByte byte((checksum shr shift) and 255)
 
-proc addGzip*(
-    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+proc appendGzip(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
-  ## Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`.
-  ## The storage for `src` must be separate from `dst`.
   const Header = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
   for b in Header:
     dst.addByte b
-  addDeflateRaw(dst, src, level)
+  appendRaw(dst, src, level)
   # ISIZE stores the input length modulo 2^32.
   for value in [crc32(src), uint32(src.len)]:
     for shift in countup(0, 24, 8):
       dst.addByte byte((value shr shift) and 255)
 
-proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc addDeflateRaw*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) {.raises: [].} =
+  ## Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to
+  ## a byte boundary. Uses the same levels as `deflate`. `src` may be `dst` or a
+  ## slice of it. Its bytes as they were at the call are then copied first.
+  if src.sharesStorage(dst):
+    appendRaw(dst, @src, level)
+  else:
+    appendRaw(dst, src, level)
+
+proc addDeflate*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) {.raises: [].} =
+  ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
+  ## `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+  if src.sharesStorage(dst):
+    appendZlib(dst, @src, level)
+  else:
+    appendZlib(dst, src, level)
+
+proc addGzip*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) {.raises: [].} =
+  ## Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`.
+  ## `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+  if src.sharesStorage(dst):
+    appendGzip(dst, @src, level)
+  else:
+    appendGzip(dst, src, level)
+
+proc deflate*(
+    src: openArray[byte], level: range[0 .. 9] = 6
+): seq[byte] {.raises: [].} =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
   ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
   ## more of the 32 KiB history for matches. More search usually, not always,
@@ -347,16 +386,18 @@ proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## growth is five bytes per 16,383 input bytes (65,535 at level 0),
   ## rounding up to at least one block.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
-  addDeflate(result, src, level)
+  appendZlib(result, src, level)
 
-proc deflateRaw*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc deflateRaw*(
+    src: openArray[byte], level: range[0 .. 9] = 6
+): seq[byte] {.raises: [].} =
   ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 5)
-  addDeflateRaw(result, src, level)
+  appendRaw(result, src, level)
 
-proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] {.raises: [].} =
   ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)
-  addGzip(result, src, level)
+  appendGzip(result, src, level)

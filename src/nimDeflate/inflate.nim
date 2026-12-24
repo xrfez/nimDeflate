@@ -373,6 +373,7 @@ proc inflateRawInto*(
   ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`.
   ## `written` and `used` say how far it got; `isOk` means the final block ended
   ## with `dst` exactly full. Bytes after the final block are not looked at.
+  ## `src` and `dst` must not overlap.
   decodeRaw(src, dst, dst.len)
 
 proc inflateInto*(
@@ -388,6 +389,7 @@ proc inflateInto*(
   ## means `written == dst.len` and the checksum was verified, so a caller that
   ## accepts padding after the stream may use the buffer. A short output with a
   ## valid checksum and following bytes gives `isTooShort`.
+  ## `src` and `dst` must not overlap.
   decodeZlib(src, dst, dst.len)
 
 func outputBound*(srcLen, limit: int): int =

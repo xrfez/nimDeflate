@@ -50,7 +50,7 @@ proc unpack(packed, target: string): InflateStatus =
 
 let text = "one line of a large file\n".repeat(10_000)
 # Level 0 stores the bytes, so the input too takes several reads.
-let packed = gzip(text.toOpenArrayByte(0, text.high), level = 0)
+let packed = gzip(text, level = 0)
 writeFile("big.gz", packed)
 let status = unpack("big.gz", "big.txt")
 echo describe(status)
@@ -105,7 +105,7 @@ your protocol, such as a length or a closing frame. Pass only that message's byt
 import nimDeflate
 
 let message = "ping"
-let packed = gzip(message.toOpenArrayByte(0, message.high))
+let packed = gzip(message)
 
 var s: Inflater = initInflater(dfGzip, limit = 1024)
 var output: array[1024, byte]

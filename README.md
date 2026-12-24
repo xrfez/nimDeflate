@@ -11,6 +11,7 @@ in pure Nim, with no external dependencies.
 - Decode into a buffer you already have or let the library grow a byte
   sequence up to your limit.
 - Unpack a file larger than memory by [decoding it in pieces](docs/guide/large-files.md).
+- Give any call a `string` or bytes, and have a result as text with `toString`.
 - ZIP archives, tar archives, and compressing in pieces require other libraries.
 
 ## Install
@@ -28,15 +29,14 @@ In a project's nimble file:
 ```nim
 import nimDeflate
 
-let data = [byte('h'), byte('i')]
-let packed = deflate(data)
+let packed = deflate("hi")
 let decoded = inflate(packed, limit = 100)
 if decoded.ok:
-  echo char(decoded.data[0]), char(decoded.data[1]) # hi
+  echo decoded.toString # hi
 else:
   echo describe(decoded.status)
 
-doAssert decoded.ok and decoded.data == @[byte('h'), byte('i')], "zlib round trip"
+doAssert decoded.ok and decoded.toString == "hi", "zlib round trip"
 ```
 
 ## Documentation

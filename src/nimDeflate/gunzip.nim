@@ -112,11 +112,12 @@ proc decodeGzip(src: openArray[byte], dst: var auto, limit: int): InflateResult 
 proc gunzipInto*(
     src: openArray[byte], dst: var openArray[byte]
 ): InflateResult {.raises: [].} =
-  ## Decodes all gzip members in `src` into a separate buffer of the exact total
+  ## Decodes all gzip members in `src` into `dst`, a buffer of the exact total
   ## size, without heap allocation. Checks header CRCs and skips header fields.
   ## `written` includes earlier members and any bytes decoded before failure.
   ## A valid short result gives `isTooShort` even if extra bytes follow it.
   ## Zero padding at the end counts toward `used`. Other trailing bytes do not.
+  ## `src` and `dst` must not overlap.
   result = decodeGzip(src, dst, dst.len)
 
 proc gunzip*(src: openArray[byte], limit: int, sizeHint = 0): Inflated {.raises: [].} =

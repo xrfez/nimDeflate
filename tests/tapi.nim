@@ -1,0 +1,301 @@
+## The public calls as a program sees them through `import nimDeflate`: every call
+## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
+## what it gives for the same bytes, at run time and in a `const`; `toString`;
+## and the list of names the import gives.
+##
+## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
+## Passing no `level`, `sizeHint` or `final` on from a text form failed the
+## assertion for its call. Without the length check in `toString` an empty result
+## raised an index defect. A name added to or dropped from the exports failed "public names".
+## Dropping the level from the text form of `addDeflateRaw` or `addGzip` failed "string".
+## Removing the export of `pieceReader.ok` failed to compile at `ok(default(FeedResult))`.
+## Without the check for shared storage `addDeflate`, `addDeflateRaw` and `addGzip` each
+## failed "whole, spare 0", and under `nim asan` read freed memory. Taking only a source
+## that begins where the target does for a shared one failed for the slices, and
+## not copying in a `const` "a slice of the target in a const". Without its test for
+## empty input and target the check raised an index defect.
+## Under `nim asan` a view on the bytes of an empty `string` stopped at "applying zero
+## offset to null pointer".
+
+import std/[algorithm, assertions, random, sequtils, strutils]
+import nimDeflate
+
+const
+  Text = "hello, hello"
+  Limit = 100
+
+func bytes(s: string): seq[byte] =
+  for c in s:
+    result.add byte(c)
+
+func chars(b: seq[byte]): string =
+  for x in b:
+    result.add char(x)
+
+func toArray[N: static int, T](s: openArray[T]): array[N, T] =
+  for i in 0 ..< N:
+    result[i] = s[i]
+
+template appended(call, src: untyped): untyped =
+  ## What `call` appends to a `string` and to a `seq[byte]` that hold something.
+  ## Level 0 stores the bytes, which no other level does with `Text`.
+  block:
+    var text = "x"
+    var data = @[1'u8]
+    call(text, src, 0)
+    call(data, src, 0)
+    (text, data)
+
+template written(src: untyped): untyped =
+  ## The six writers, each at a level that differs from the default in its bytes.
+  (
+    deflate(src),
+    deflate(src, 0),
+    deflateRaw(src),
+    deflateRaw(src, 0),
+    gzip(src),
+    gzip(src, 0),
+    appended(addDeflate, src),
+    appended(addDeflateRaw, src),
+    appended(addGzip, src),
+  )
+
+template filled(call, src: untyped): untyped =
+  block:
+    var dst: array[Text.len, byte]
+    let r = call(src, dst)
+    (r, dst)
+
+template fed(format: DeflateFormat, src: untyped): untyped =
+  ## One call without `final` and one with it, which alone ends zlib and gzip.
+  block:
+    var dst: array[Text.len, byte]
+    var open = initInflater(format, Limit)
+    var ended = initInflater(format, Limit)
+    let first = open.feed(src, dst)
+    let second = ended.feed(src, dst, final = true)
+    (first, second, dst)
+
+template decoded(call, src: untyped): untyped =
+  ## The result, one cut off by the limit, and the room a size hint reserves.
+  (call(src, Limit), call(src, 3), call(src, Limit, sizeHint = 15).data.capacity)
+
+template read(zlib, raw, gz: untyped): untyped =
+  ## The seven readers.
+  (
+    decoded(inflate, zlib),
+    decoded(inflateRaw, raw),
+    decoded(gunzip, gz),
+    filled(inflateInto, zlib),
+    filled(inflateRawInto, raw),
+    filled(gunzipInto, gz),
+    fed(dfZlib, zlib),
+    fed(dfRaw, raw),
+    fed(dfGzip, gz),
+  )
+
+const
+  Zlib = deflate(Text.bytes)
+  Raw = deflateRaw(Text.bytes)
+  Gz = gzip(Text.bytes)
+
+proc checkWriters() =
+  let data = Text.bytes
+  let expected = written(data)
+  let text = Text
+  let padded = "<" & Text & ">"
+  let charArray = toArray[Text.len, char](Text)
+  let charSeq = @Text
+  let byteArray = toArray[Text.len, byte](data)
+  doAssert written(text) == expected, "string"
+  doAssert written(padded.toOpenArray(1, Text.len)) == expected, "slice of a string"
+  doAssert written(charArray) == expected, "array of char"
+  doAssert written(charSeq) == expected, "seq of char"
+  doAssert written(byteArray) == expected, "array of byte"
+  let none = written(newSeq[byte]())
+  let empty = newString(0)
+  doAssert written("") == none, "empty string"
+  doAssert written(empty) == none, "empty string made at run time"
+  doAssert written(padded.toOpenArray(1, 0)) == none, "empty slice"
+  doAssert written([]) == none, "[]"
+  doAssert written(@[]) == none, "@[]"
+
+proc checkReaders() =
+  let expected = read(Zlib, Raw, Gz)
+  let zlib = Zlib.chars
+  let raw = Raw.chars
+  let gz = Gz.chars
+  doAssert read(zlib, raw, gz) == expected, "string"
+  let zlibPadded = "<" & zlib & ">"
+  let rawPadded = "<" & raw & ">"
+  let gzPadded = "<" & gz & ">"
+  doAssert read(
+    zlibPadded.toOpenArray(1, zlib.len),
+    rawPadded.toOpenArray(1, raw.len),
+    gzPadded.toOpenArray(1, gz.len),
+  ) == expected, "slice of a string"
+  doAssert read(
+    toArray[Zlib.len, char](zlib),
+    toArray[Raw.len, char](raw),
+    toArray[Gz.len, char](gz),
+  ) == expected, "array of char"
+  doAssert read(@zlib, @raw, @gz) == expected, "seq of char"
+  doAssert read(
+    toArray[Zlib.len, byte](Zlib),
+    toArray[Raw.len, byte](Raw),
+    toArray[Gz.len, byte](Gz),
+  ) == expected, "array of byte"
+  let nothing = newSeq[byte]()
+  let none = read(nothing, nothing, nothing)
+  let empty = newString(0)
+  doAssert read("", "", "") == none, "empty string"
+  doAssert read(empty, empty, empty) == none, "empty string made at run time"
+  doAssert read([], [], []) == none, "[]"
+  doAssert read(@[], @[], @[]) == none, "@[]"
+
+proc checkConst() =
+  const
+    ZlibText = Zlib.chars
+    RawText = Raw.chars
+    GzText = Gz.chars
+    Written = written(Text)
+    Read = read(ZlibText, RawText, GzText)
+    Decoded = gunzip(GzText, Limit).toString
+  doAssert Written == written(Text.bytes), "writers in a const"
+  # The room reserved at compile time is not the room the program has.
+  let atRunTime = read(Zlib, Raw, Gz)
+  doAssert Read[0][0] == atRunTime[0][0] and Read[1][0] == atRunTime[1][0] and
+    Read[2][0] == atRunTime[2][0], "growing readers in a const"
+  doAssert Read[3] == atRunTime[3] and Read[4] == atRunTime[4] and
+    Read[5] == atRunTime[5], "fixed buffer readers in a const"
+  doAssert Read[6] == atRunTime[6] and Read[7] == atRunTime[7] and
+    Read[8] == atRunTime[8], "feed in a const"
+  doAssert Decoded == Text, "toString in a const"
+
+proc checkStringOutput() =
+  # What the doc comment of `inflateInto` says about a `string` as `dst`.
+  let literal = "............"
+  var text = literal
+  doAssert inflateInto(Zlib, text.toOpenArrayByte(0, text.high)).ok
+  doAssert text == Text and literal == "............", "string as dst"
+
+proc withRoom[T: string | seq[byte]](data: T, spare: int): T =
+  ## A copy of `data` with capacity for `spare` more bytes, and no more.
+  result =
+    when T is string:
+      newStringOfCap(data.len + spare)
+    else:
+      newSeqOfCap[byte](data.len + spare)
+  result.add data
+  doAssert result.capacity == data.len + spare
+
+template checkOwn(call, view, data: untyped) =
+  ## `call` with a target that is also its source gives what a copy of the source gives.
+  ## Without spare room the target moves at the first byte appended, with 8 bytes
+  ## during the header or the blocks, with 40,000 never.
+  for spare in [0, 8, 40_000]:
+    for level in [0, 6]:
+      var expected = data
+      call(expected, data, level)
+      var whole = data.withRoom(spare)
+      call(whole, whole, level)
+      doAssert whole == expected, astToStr(call) & ", whole, spare " & $spare
+      for part in [0 .. 0, 4 .. data.high - 4, data.high .. data.high, 7 .. 6]:
+        let input = data[part]
+        expected = data
+        call(expected, input, level)
+        var own = data.withRoom(spare)
+        call(own, own.view(part.a, part.b), level)
+        doAssert own == expected, astToStr(call) & ", " & $part & ", spare " & $spare
+
+proc checkOneStorage() =
+  ## `src` in the storage of `dst`: the text form on a `string`, the byte form on both.
+  ## The long input makes two blocks at level 6. The tokens of the second fit where the
+  ## target was before it moved, so a read of freed memory shows without a sanitizer.
+  var random = initRand(1)
+  for size in [200, 18_400]:
+    let data = newSeqWith(size, byte(random.rand(255)))
+    let text = data.chars
+    checkOwn(addDeflate, toOpenArray, text)
+    checkOwn(addDeflateRaw, toOpenArray, text)
+    checkOwn(addGzip, toOpenArray, text)
+    checkOwn(addDeflate, toOpenArrayByte, text)
+    checkOwn(addDeflateRaw, toOpenArrayByte, text)
+    checkOwn(addGzip, toOpenArrayByte, text)
+    checkOwn(addDeflate, toOpenArray, data)
+    checkOwn(addDeflateRaw, toOpenArray, data)
+    checkOwn(addGzip, toOpenArray, data)
+  var empty = newString(0)
+  addGzip(empty, empty)
+  doAssert empty == gzip("").chars, "an empty string as source and target"
+
+func appendedToItself(): (string, seq[byte]) =
+  result = (Text, Text.bytes)
+  addGzip(result[0], result[0])
+  addDeflate(result[1], result[1].toOpenArray(1, 3))
+
+proc checkOneStorageInConst() =
+  const Own = appendedToItself()
+  doAssert Own[0] == Text & gzip(Text).chars, "a string as source and target in a const"
+  doAssert Own[1] == Text.bytes & deflate("ell"), "a slice of the target in a const"
+
+proc checkProcValue() =
+  ## A call kept in a variable needs its type spelled out, and is the byte form.
+  let pack:
+    proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.nimcall, raises: [].} =
+    gzip
+  doAssert pack(Text.bytes, 6) == gzip(Text), "gzip as a value"
+
+proc checkToString() =
+  let packed = gzip(Text)
+  doAssert gunzip(packed, Limit).toString == Text, "good stream"
+  let cut = gunzip(packed.toOpenArray(0, packed.high - 1), Limit)
+  doAssert cut.status == isNoChecksum and cut.toString == Text, "cut stream"
+  let partial = gunzip(packed, limit = 3)
+  doAssert partial.toString == "hel", "partial output"
+  doAssert gunzip(gzip(""), Limit).toString == "", "empty stream"
+  doAssert gunzip("", Limit).toString == "", "no stream"
+
+proc checkNames() =
+  ## Every public name comes from an `export` statement of the main module, so its
+  ## source says what the import gives.
+  const Source = staticRead("../src/nimDeflate.nim")
+  var names: seq[string]
+  var listing = false
+  for line in Source.splitLines:
+    let code = line.split('#')[0]
+    doAssert '*' notin code, "a declaration of its own: " & line
+    listing = code.startsWith("export ") or (listing and code.startsWith(" "))
+    if listing:
+      for part in code.replace("export ", "").split(','):
+        if part.strip.len > 0:
+          let halves = part.strip.split('.')
+          doAssert halves.len == 2, "not one name of one module: " & part
+          names.add halves[1]
+  names.sort
+  const Public = [
+    "DeflateFormat", "FeedResult", "FeedState", "InflateResult", "InflateStatus",
+    "Inflated", "Inflater", "addDeflate", "addDeflateRaw", "addGzip", "deflate",
+    "deflateRaw", "describe", "feed", "gunzip", "gunzipInto", "gzip", "inflate",
+    "inflateInto", "inflateRaw", "inflateRawInto", "initInflater", "ok", "status",
+    "toString",
+  ]
+  doAssert names.deduplicate(isSorted = true) == @Public, "public names: " & $names
+  static:
+    doAssert declared(DeflateFormat) and declared(FeedResult) and declared(FeedState)
+    doAssert declared(InflateResult) and declared(InflateStatus) and declared(Inflated)
+    doAssert declared(Inflater) and declared(describe) and declared(initInflater)
+    doAssert declared(ok) and declared(status) and declared(toString)
+  # Two modules export an `ok`, so the name alone does not show that both are there.
+  doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
+  doAssert not ok(Inflated(status: isTruncated))
+
+checkWriters()
+checkReaders()
+checkConst()
+checkStringOutput()
+checkOneStorage()
+checkOneStorageInConst()
+checkProcValue()
+checkToString()
+checkNames()

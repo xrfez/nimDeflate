@@ -9,6 +9,21 @@
 
 - Added task guides, a status reference, and a generated API reference.
 
+### Text
+
+- Every call takes text as well as bytes: a `string`, a slice of one, or an array or `seq`
+  of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)` compile.
+- `toString` gives the decoded bytes of a result as a `string`.
+- The six writing calls declare `{.raises: [].}`, as the reading calls do.
+- A call kept in a variable now needs its type spelled out. `let pack = gzip` no longer
+  compiles, since every call has two forms, and the type selects the one for bytes:
+
+  ```nim fragment
+  let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
+    nimcall, raises: []
+  .} = gzip
+  ```
+
 ### Reading
 
 - Unpack a file or stream larger than memory: `initInflater` and `feed` decode raw
@@ -25,6 +40,8 @@
 
 ### Writing
 
+- `addDeflate`, `addDeflateRaw` and `addGzip` accept their target, or a slice of it, as
+  the source, as in `addGzip(s, s)`. Until now that could read freed memory.
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
 - Text and JSON compress faster at levels 6 and 7 with a shorter second match search.
 - Sizes from `deflate`, `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw` and
