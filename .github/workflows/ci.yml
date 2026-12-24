@@ -10,10 +10,10 @@ name: CI
 on:
   push:
     branches: [main, devel]
-    paths: ['**', '!**.md']          # a docs-only push does not run it
+    paths: ['**', '!CHANGELOG.md']    # the changelog alone does not run it: tpages checks the other pages
   pull_request:
     branches: [main, devel]
-    paths: ['**', '!**.md']
+    paths: ['**', '!CHANGELOG.md']
   workflow_dispatch:                  # the "Run workflow" button / gh workflow run
 
 concurrency:                          # one run per branch at a time; a newer push WAITS (only the
@@ -76,7 +76,7 @@ jobs:
       - name: Timing tests
         env: { XDG_CACHE_HOME: nimcache-win }
         run: |
-          if grep -l '^## Runs alone' tests/t*.nim >/dev/null 2>&1; then
+          if grep -il '^## runs alone' tests/t*.nim >/dev/null 2>&1; then
             nim c -r --hints:off tests/tester.nim --no-display --only-timing --timeout:900
           fi
 
@@ -102,7 +102,7 @@ jobs:
       - name: Timing tests
         env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-mac' }
         run: |
-          if grep -l '^## Runs alone' tests/t*.nim >/dev/null 2>&1; then
+          if grep -il '^## runs alone' tests/t*.nim >/dev/null 2>&1; then
             nim c -r --hints:off tests/tester.nim --no-display --only-timing --timeout:900
           fi
 
@@ -124,10 +124,11 @@ jobs:
           restore-keys: nimcache-linux32-2.4.2-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
-      # tdeps, tformat and ttester check the tools, not the library: the other jobs run them.
+      # tdeps, tformat and ttester check the tools, not the library: the other jobs run them. tpages
+      # compiles the pages' examples for the host, not for 32 bits: the Linux job does that already.
       - name: Tests as a 32-bit program
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
 
   container:                           # contrib/devcontainer works for someone who just cloned this

@@ -36,4 +36,7 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
 RUN (userdel -r ubuntu 2>/dev/null || true) \
  && groupadd -o --gid "${USER_GID}" "${USERNAME}" \
  && useradd -o --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}"
+# A repository on a Windows drive shows up in here as root's: without this git refuses it and the
+# dependencies it has just fetched ("dubious ownership").
+RUN git config --system --add safe.directory '*'
 USER ${USERNAME}

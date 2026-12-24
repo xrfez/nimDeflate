@@ -2,15 +2,24 @@
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
+## Every file is read through `page`, so a checkout with CRLF line ends passes too.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
-## and the README link changed.
+## the README link changed, no command of ci.yml that runs `docker build` on the folder, and no
+## `safe.directory` for git before USER (a repository on a Windows drive).
+## Seen to fail: without the `docker build` command, "no job of ci.yml runs `docker build` on
+## contrib/devcontainer"; without the git line, "the Dockerfile does not mark a repository as safe
+## for git before USER".
 
 import std/[os, strutils]
+
+proc page(path: string): string =
+  ## The file with LF line ends, whatever the checkout made of them.
+  readFile(path).replace("\r\n", "\n")
 
 proc installed(text: string): seq[string] =
   ## The packages of every `apt-get install` and `apt install` in `text`, with options before or
   ## after `install`, continuation lines included and comments left out.
-  for line in text.replace("\r\n", "\n").replace("\\\n", " ").splitLines:
+  for line in text.replace("\\\n", " ").splitLines:
     if "# container: not needed" notin line:
       for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
         var manager, install = false
@@ -27,8 +36,8 @@ proc installed(text: string): seq[string] =
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
   let folder = root / "contrib" / "devcontainer"
-  let dockerfile = readFile(folder / "Dockerfile")
-  let ci = readFile(root / ".github" / "workflows" / "ci.yml")
+  let dockerfile = page(folder / "Dockerfile")
+  let ci = page(root / ".github" / "workflows" / "ci.yml")
 
   var nim, nph = ""
   for line in dockerfile.splitLines:
@@ -54,22 +63,18 @@ proc main() =
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
-  let ciCrlf =
-    (ci & "\nsudo apt-get install -y git \\\nabsent-package").replace("\n", "\r\n")
-  let thereCrlf = dockerfile.replace("\n", "\r\n").installed
-  var missing: seq[string] = @[]
-  for package in ciCrlf.installed:
-    if package notin thereCrlf:
-      missing.add package
-  doAssert "absent-package" in missing,
-    "a missing package in a CRLF continuation was not found"
-  doAssert "git" notin missing,
-    "git from a CRLF continuation was not found in the image"
-
-  doAssert nim in readFile(folder / "README.md"),
+  doAssert nim in page(folder / "README.md"),
     "contrib/devcontainer/README.md does not name Nim " & nim
-  doAssert "contrib/devcontainer/README.md" in readFile(root / "README.md"),
+  doAssert "contrib/devcontainer/README.md" in page(root / "README.md"),
     "README.md does not link contrib/devcontainer/README.md"
-  doAssert "contrib/devcontainer" in ci, "CI does not build contrib/devcontainer"
+  var built = false
+  for line in ci.splitLines:
+    let command = line.split('#')[0]
+    built = built or "docker build" in command and "contrib/devcontainer" in command
+  doAssert built, "no job of ci.yml runs `docker build` on contrib/devcontainer"
+
+  let asRoot = dockerfile.split("\nUSER ")[0]
+  doAssert "\nRUN git config --system --add safe.directory '*'" in asRoot,
+    "the Dockerfile does not mark a repository as safe for git before USER"
 
 main()
