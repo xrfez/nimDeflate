@@ -20,9 +20,8 @@ const Tables = block:
       tables[k][i] = (c shr 8) xor tables[0][c and 255]
   tables
 
-proc crc32*(data: openArray[byte]): uint32 {.raises: [].} =
-  ## Returns the gzip checksum of `data`, zero for empty input.
-  var c = uint32.high
+template accumulate(data: openArray[byte], seed: uint32): uint32 =
+  var c = seed
   var i = 0
   while i <= data.len - 8:
     var raw, word: uint64
@@ -38,4 +37,12 @@ proc crc32*(data: openArray[byte]): uint32 {.raises: [].} =
   while i < data.len:
     c = (c shr 8) xor Tables[0][(c xor data[i].uint32) and 255]
     inc i
-  result = not c
+  not c
+
+proc crc32*(data: openArray[byte]): uint32 {.raises: [].} =
+  ## Returns the gzip checksum of `data`, zero for empty input.
+  result = accumulate(data, uint32.high)
+
+proc crc32Update*(data: openArray[byte], checksum: uint32): uint32 {.raises: [].} =
+  ## Extends a finalized gzip checksum with `data`. Start with zero.
+  result = accumulate(data, not checksum)

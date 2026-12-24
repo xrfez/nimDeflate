@@ -1,8 +1,8 @@
-## Decodes raw Deflate and zlib streams into caller-owned buffers.
+## Decodes raw Deflate, zlib and gzip streams into caller-owned buffers.
 
 from ./adler32 import adler32Update
 from ./inflate import InflateStatus
-import ./pieceblocks
+import ./[pieceblocks, piecegzip]
 
 export FeedState, InflateStatus
 
@@ -10,6 +10,7 @@ type
   InflateFormat* = enum ## The expected input format.
     ifRaw ## raw Deflate: the caller keeps any bytes after the final block
     ifZlib ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
+    ifGzip ## gzip: decodes all members and accepts zero padding at the end
 
   FeedResult* = object ## Progress in one call and cumulative stream counts.
     consumed*: int64 ## Input bytes accepted in this call.
@@ -26,28 +27,42 @@ type
 
   Phase = enum
     ipBlocks
-    ipHeader
-    ipTrailer
-    ipEnd
+    ipZlibHeader
+    ipZlibTrailer
+    ipZlibEnd
+    ipGzipHeader
+    ipGzipTrailer
+    ipGzipEnd
+    ipGzipMagic
+    ipGzipPadding
     ipDone
 
   Inflater* = object
     ## Holds the decoder and its history inline. Assignment copies progress.
     ## A default value starts a raw stream with a zero-byte output limit.
     blocks: BlockState
+    gzip: GzipMember
     format: InflateFormat
     phase: Phase
     status: InflateStatus
     fieldBytes: int
     field, checksum: uint32
     used, total: int64
+    wrapperBytes, padding: int64
 
 proc initInflater*(format: InflateFormat, limit: int64): Inflater {.raises: [].} =
   ## Starts a stream with the given output byte limit. Negative limits count as zero.
+  ## The limit for gzip covers all members.
   result = Inflater(blocks: initBlocks(limit), format: format)
-  if format == ifZlib:
-    result.phase = ipHeader
+  case format
+  of ifRaw:
+    discard
+  of ifZlib:
+    result.phase = ipZlibHeader
     result.checksum = 1
+    result.wrapperBytes = 2
+  of ifGzip:
+    result.phase = ipGzipHeader
 
 proc finish(s: var Inflater, status: InflateStatus) =
   s.phase = ipDone
@@ -66,8 +81,43 @@ func validHeader(header: uint32): bool =
   let flg = header and 0xFF
   (cmf and 15) == 8 and (cmf shr 4) <= 7 and header mod 31 == 0 and (flg and 0x20) == 0
 
-proc addWrapperBytes(s: var Inflater, n: int64) =
-  s.used += min(n, int64.high - s.used)
+proc addBytes(offset: var int64, n: int64) {.inline.} =
+  offset += min(n, int64.high - offset)
+
+proc feedZlibField(
+    s: var Inflater, src: openArray[byte], pos: var int, final: bool
+): bool =
+  let header = s.phase == ipZlibHeader
+  if s.readField(src, pos, if header: 2 else: 4):
+    if header:
+      if validHeader(s.field):
+        s.field = 0
+        s.fieldBytes = 0
+        s.phase = ipBlocks
+      else:
+        s.finish(isBadHeader)
+    elif s.field == s.checksum:
+      s.used.addBytes(4)
+      s.phase = ipZlibEnd
+    else:
+      s.finish(isBadChecksum)
+    result = true
+  elif final:
+    s.finish(if header: isTruncated else: isNoChecksum)
+    result = true
+
+proc resumeOutput(
+    s: var BlockState,
+    src: openArray[byte],
+    dst: var openArray[byte],
+    written: int,
+    final: bool,
+): BlockResult =
+  if written == 0:
+    result = s.resumeBlocks(src, dst, final)
+  else:
+    # A nonzero cursor ensures that dst has storage for taking a suffix view.
+    result = s.resumeBlocks(src, dst.toOpenArray(written, dst.high), final)
 
 proc feedBlocks(
     s: var Inflater,
@@ -76,23 +126,104 @@ proc feedBlocks(
     pos, written: var int,
     final: bool,
 ): FeedState =
-  let r = s.blocks.resumeBlocks(src.toOpenArray(pos, src.high), dst, final)
-  pos += r.consumed
-  written = r.written
-  # The block decoder counts from the first block, so the header is added
-  # again on every call, not once.
-  s.used = r.used
-  s.total = r.total
-  if s.format == ifZlib:
-    s.addWrapperBytes(2)
-    s.checksum = adler32Update(dst.toOpenArray(0, written - 1), s.checksum)
-  if r.stop == fsDone:
-    if r.status == isOk and s.format == ifZlib:
-      # resumeBlocks leaves whole lookahead bytes in src at the block boundary.
-      s.phase = ipTrailer
+  let r =
+    if pos < src.len:
+      s.blocks.resumeOutput(src.toOpenArray(pos, src.high), dst, written, final)
     else:
+      s.blocks.resumeOutput([], dst, written, final)
+  pos += r.consumed
+  let start = written
+  written += r.written
+  # The block decoder counts only block data, cumulatively across members.
+  s.used = r.used
+  s.used.addBytes(s.wrapperBytes)
+  s.total = r.total
+  if r.written > 0:
+    case s.format
+    of ifRaw:
+      discard
+    of ifZlib:
+      s.checksum = adler32Update(dst.toOpenArray(start, written - 1), s.checksum)
+    of ifGzip:
+      s.gzip.recordGzipOutput(dst.toOpenArray(start, written - 1))
+  if r.stop == fsDone:
+    if r.status != isOk or s.format == ifRaw:
       s.finish(r.status)
+    else:
+      # resumeBlocks leaves whole lookahead bytes in src at the block boundary.
+      s.phase = if s.format == ifGzip: ipGzipTrailer else: ipZlibTrailer
   result = r.stop
+
+proc feedGzipHeader(
+    s: var Inflater, src: openArray[byte], pos: var int, final: bool
+): bool =
+  let start = pos
+  let status = s.gzip.readGzipHeader(src, pos)
+  s.wrapperBytes.addBytes((pos - start).int64)
+  if status == isOk:
+    s.phase = ipBlocks
+    result = true
+  elif status == isBadHeader or final:
+    s.finish(status)
+    result = true
+
+proc feedGzipTrailer(
+    s: var Inflater, src: openArray[byte], pos: var int, final: bool
+): bool =
+  let status = s.gzip.readGzipTrailer(src, pos)
+  if status == isOk:
+    s.used.addBytes(8)
+    s.wrapperBytes.addBytes(8)
+    s.phase = ipGzipEnd
+    result = true
+  elif status == isBadChecksum or final:
+    s.finish(status)
+    result = true
+
+proc feedGzipEnd(
+    s: var Inflater, src: openArray[byte], pos: var int, final: bool
+): bool =
+  if s.phase == ipGzipEnd and pos < src.len:
+    case src[pos]
+    of GzipPrefix[0]:
+      inc pos
+      s.phase = ipGzipMagic
+    of 0:
+      s.phase = ipGzipPadding
+    else:
+      s.finish(isTrailing)
+
+  case s.phase
+  of ipGzipMagic:
+    if pos < src.len:
+      if src[pos] == GzipPrefix[1]:
+        s.blocks.resetMember()
+        s.gzip = nextGzipMember()
+        s.wrapperBytes.addBytes(1)
+        s.phase = ipGzipHeader
+      else:
+        s.finish(isTrailing)
+  of ipGzipPadding:
+    let start = pos
+    while pos < src.len:
+      if src[pos] != 0:
+        s.finish(isTrailing)
+        return true
+      inc pos
+    s.padding.addBytes((pos - start).int64)
+  else:
+    discard
+
+  if final:
+    case s.phase
+    of ipGzipEnd, ipGzipPadding:
+      s.used.addBytes(s.padding)
+      s.finish(isOk)
+    of ipGzipMagic:
+      s.finish(isTruncated)
+    else:
+      discard
+  result = s.phase notin {ipGzipEnd, ipGzipMagic, ipGzipPadding}
 
 proc feed*(
     s: var Inflater, src: openArray[byte], dst: var openArray[byte], final = false
@@ -102,47 +233,37 @@ proc feed*(
   ## start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input
   ## or signal `final` with empty input. On `fsNeedOutput`, offer fresh room
   ## and the unconsumed suffix with the same `final` flag. `status` exists only
-  ## with `fsDone`. Raw streams leave any suffix to the caller. Zlib waits for
-  ## `final` after its trailer and reports `isTrailing` if another byte arrives.
+  ## with `fsDone`. Raw streams leave any suffix to the caller. Zlib and gzip
+  ## require `final` for `isOk`. Gzip checks all members and may accept tentative
+  ## padding or the first magic byte of a new member ahead of `used`.
   ## After `fsDone`, subsequent calls return the same outcome and zero deltas.
   var pos, written: int
   var stop = fsNeedInput
   while true:
     case s.phase
-    of ipHeader:
-      if s.readField(src, pos, 2):
-        if validHeader(s.field):
-          s.field = 0
-          s.fieldBytes = 0
-          s.phase = ipBlocks
-        else:
-          s.finish(isBadHeader)
-      elif final:
-        s.finish(isTruncated)
-      else:
+    of ipZlibHeader, ipZlibTrailer:
+      if not s.feedZlibField(src, pos, final):
         break
     of ipBlocks:
       let state = s.feedBlocks(src, dst, pos, written, final)
       if state != fsDone:
         stop = state
         break
-    of ipTrailer:
-      if s.readField(src, pos, 4):
-        if s.field == s.checksum:
-          s.addWrapperBytes(4)
-          s.phase = ipEnd
-        else:
-          s.finish(isBadChecksum)
-      elif final:
-        s.finish(isNoChecksum)
-      else:
-        break
-    of ipEnd:
+    of ipZlibEnd:
       if pos < src.len:
         s.finish(isTrailing)
       elif final:
         s.finish(isOk)
       else:
+        break
+    of ipGzipHeader:
+      if not s.feedGzipHeader(src, pos, final):
+        break
+    of ipGzipTrailer:
+      if not s.feedGzipTrailer(src, pos, final):
+        break
+    of ipGzipEnd, ipGzipMagic, ipGzipPadding:
+      if not s.feedGzipEnd(src, pos, final):
         break
     of ipDone:
       return FeedResult(
