@@ -54,8 +54,9 @@ type
     used*: int ## input bytes consumed up to the end of the stream or the failure
 
 const
-  FastBits = 10
+  FastBits = 10 ## the most bits a first-level table is indexed with
   MaxBits = 15
+  LiteralRoom = 128 ## the least bytes a growing output is extended by for a literal
   CarefulRun = 32 ## symbols decoded carefully after the fast loop first made no progress
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
   KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is
@@ -66,6 +67,10 @@ type
   Huff = object
     count: array[MaxBits + 1, uint16]
     symbol: array[288, uint16]
+    mask: uint64
+      ## the bits that index `fast` and `wide`: as many as the longest code has,
+      ## `FastBits` at most, none without a code. Only the entries up to `mask` are
+      ## filled. Every lookup is masked with it, so the others are never read.
     fast: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
     sparse: bool ## no code, or one code of one bit: any other pattern is invalid
     wide: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
@@ -186,6 +191,11 @@ proc build(h: var Huff, lens: openArray[uint8], single: bool): bool =
   if left > 0 and not (single and lens.len - h.count[0].int == 1 and h.count[1] == 1):
     return false
   h.sparse = left > 0
+  var longest = MaxBits
+  while h.count[longest] == 0:
+    dec longest
+  let size = 1 shl min(longest, FastBits)
+  h.mask = uint64(size - 1)
   var offs: array[MaxBits + 2, int]
   var next: array[MaxBits + 2, int] # the first canonical code of each length
   var code = 0
@@ -206,7 +216,7 @@ proc build(h: var Huff, lens: openArray[uint8], single: bool): bool =
           rev = rev or (((c shr i) and 1) shl (l - 1 - i))
         let entry = (sym shl 4) or l
         var j = rev
-        while j < (1 shl FastBits):
+        while j < size:
           h.fast[j] = entry.uint16
           j += 1 shl l
   result = true
@@ -218,7 +228,7 @@ proc buildWide(h: var Huff, isDist: bool) =
   ## for a distance not used); 16 to 31: the literal, or the base length or distance.
   ## An entry of 0 is a pattern the fast loop leaves to the careful loop: no code of
   ## this table, a long code, the end of block or a symbol that has no meaning.
-  for j in 0 ..< h.fast.len:
+  for j in 0 .. h.mask.int:
     let e = h.fast[j].int
     var w = 0'u32
     if e != 0:
@@ -237,7 +247,7 @@ proc buildWide(h: var Huff, isDist: bool) =
 
 proc decodeSym(h: Huff, rd: var Reader): int {.inline.} =
   ## The next symbol, -1 when the input is short, -2 when no code matches.
-  let e = h.fast[int(rd.buf and ((1 shl FastBits) - 1))].int
+  let e = h.fast[int(rd.buf and h.mask)].int
   if e != 0:
     let l = e and 15
     if l > rd.cnt:
@@ -336,7 +346,8 @@ proc fastCodes(
   var cnt = rd.cnt
   var pos = rd.pos
   var op = o
-  const Mask = (1'u64 shl FastBits) - 1
+  let litMask = lit.mask
+  let distMask = dist.mask
   while pos <= srcStop and op <= dstStop:
     var raw: uint64
     var v: uint64
@@ -346,7 +357,7 @@ proc fastCodes(
     let adv = (63 - cnt) shr 3
     pos += adv
     cnt += adv * 8
-    var e = lit.wide[int(buf and Mask)]
+    var e = lit.wide[int(buf and litMask)]
     if (e and KindMask) == KindLiteral:
       # up to three literals on one refill: 3 * 10 bits fit in the 56
       dp[op] = (e shr 16).byte
@@ -354,14 +365,14 @@ proc fastCodes(
       let l = int(e and 15)
       buf = buf shr l
       cnt -= l
-      e = lit.wide[int(buf and Mask)]
+      e = lit.wide[int(buf and litMask)]
       if (e and KindMask) == KindLiteral:
         dp[op] = (e shr 16).byte
         inc op
         let l = int(e and 15)
         buf = buf shr l
         cnt -= l
-        e = lit.wide[int(buf and Mask)]
+        e = lit.wide[int(buf and litMask)]
         if (e and KindMask) == KindLiteral:
           dp[op] = (e shr 16).byte
           inc op
@@ -377,7 +388,7 @@ proc fastCodes(
     let n = int(e shr 16) + int(b and ((1'u64 shl le) - 1))
     b = b shr le
     c -= le
-    let de = dist.wide[int(b and Mask)]
+    let de = dist.wide[int(b and distMask)]
     if de == 0:
       break
     b = b shr (de and 15)
@@ -443,7 +454,8 @@ proc inflateCodes(
       return (if sym == -1: isTruncated else: isBadCode)
     if sym < 256:
       when dst is seq[byte]:
-        dst.grow(o, 1, limit)
+        if o == dst.len:
+          dst.grow(o, LiteralRoom, limit)
       if o >= dst.len:
         return isTooLong
       dst[o] = sym.byte
@@ -664,7 +676,13 @@ proc decodeZlib(src: openArray[byte], dst: var auto, limit: int): InflateResult 
       let want =
         (src[at].uint32 shl 24) or (src[at + 1].uint32 shl 16) or
         (src[at + 2].uint32 shl 8) or src[at + 3].uint32
-      if adler32(dst.toOpenArray(0, result.written - 1)) != want:
+      let sum =
+        # an empty `dst` may have no storage to take a view of; 1 is the sum of no bytes
+        if result.written == 0:
+          1'u32
+        else:
+          adler32(dst.toOpenArray(0, result.written - 1))
+      if sum != want:
         result.status = isBadAdler
       else:
         result.used = at + 4

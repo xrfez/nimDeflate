@@ -10,6 +10,8 @@
 ## Hinted calls failed to compile before sizeHint was added. Ignoring the hint,
 ## dropping either cap, letting setLen double past the limit or keeping an
 ## oversized buffer failed capacity checks. A negative allocation failed too.
+## Asking for a literal's room before the output is full failed "initial reservation
+## ignored".
 
 import std/[assertions, sequtils]
 import nimDeflate

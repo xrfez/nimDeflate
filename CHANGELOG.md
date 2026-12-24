@@ -6,6 +6,7 @@
 
 - `inflate` and `inflateRaw` accept an optional `sizeHint` to reserve output space
   without changing the decode limit.
+- Reading small streams takes less time.
 
 ## 0.3.0 (2026-12-23)
 
