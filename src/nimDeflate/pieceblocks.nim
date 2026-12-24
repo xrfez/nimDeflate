@@ -9,13 +9,13 @@ const
   WindowMask = WindowSize - 1
 
 type
-  BlockStop* = enum ## The reason a call stopped.
-    fsNeedInput
-    fsNeedOutput
-    fsDone
+  FeedState* = enum ## What the caller can do after a decode call.
+    fsNeedInput ## offer input
+    fsNeedOutput ## offer room
+    fsDone ## read `status`
 
   BlockResult* = object ## Progress in one call and cumulative stream counts.
-    stop*: BlockStop
+    stop*: FeedState
     status*: InflateStatus ## Outcome when `stop` is `fsDone`.
     consumed*: int ## Input bytes accepted in this call.
     written*: int ## Output bytes produced in this call, including on failure.

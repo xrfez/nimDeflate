@@ -14,15 +14,19 @@ func blockSums(data: openArray[byte]): tuple[sum, weighted: uint16] {.noinline.}
     result.weighted += weight * value.uint16
     weight -= 1
 
-func adler32*(data: openArray[byte]): uint32 =
-  ## The Adler-32 checksum of `data` (RFC 1950).
-  var a = 1'u32
-  var b = 0'u32
+func checksum(
+    data: openArray[byte], previous: uint32, continued: static bool
+): uint32 {.inline.} =
+  var a = previous and 0xFFFF
+  var b = previous shr 16
   if data.len < BlockSize:
-    # At most 15 bytes from the initial state keep a <= 3826 and b <= 30615.
     for value in data:
       a += value.uint32
       b += a
+    # From 1, at most 15 bytes keep a <= 3826 and b <= 30615.
+    when continued:
+      a = a mod Base
+      b = b mod Base
   else:
     var i = 0
     while i < data.len:
@@ -44,3 +48,11 @@ func adler32*(data: openArray[byte]): uint32 =
       a = a mod Base
       b = b mod Base
   result = (b shl 16) or a
+
+func adler32*(data: openArray[byte]): uint32 =
+  ## The Adler-32 checksum of `data` (RFC 1950).
+  checksum(data, 1, false)
+
+func adler32Update*(data: openArray[byte], previous: uint32): uint32 =
+  ## Extends the checksum of the preceding bytes with `data`. Start at 1.
+  checksum(data, previous, true)
