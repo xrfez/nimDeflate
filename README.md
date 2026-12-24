@@ -39,7 +39,7 @@ Requires Nim 2.4.2 or newer.
 
 In a project's nimble file:
 
-    requires "https://github.com/xrfez/nimDeflate >= 0.4.0"
+    requires "https://github.com/xrfez/nimDeflate >= 0.5.0"
 
 ## Compress and read back
 
