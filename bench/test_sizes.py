@@ -1,9 +1,13 @@
 """Checks for the size table and its stream validation.
 
 The regression checks fail when the strict size boundary or the decoded byte,
-end-of-stream, or trailing-data checks are removed.
+end-of-stream, or trailing-data checks are removed. The file checks fail when
+the folder check, positive byte-count check, or "not a size table" message in
+sizes.py is removed.
 """
 
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -58,6 +62,40 @@ class SizesTest(unittest.TestCase):
             with redirect_stdout(StringIO()) as console:
                 show_table(totals, baseline)
             self.assertIn("+0.00%", console.getvalue())
+            for count in (0, -1):
+                with self.subTest(count=count):
+                    row = rows[-1].copy()
+                    row[HEADER.index("nim_bytes_8")] = count
+                    file.write_text(
+                        "\n".join("\t".join(map(str, entry)) for entry in [HEADER, *rows[:-1], row])
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "baseline.tsv: not a size table"):
+                        read_baseline(file)
+
+    def test_wrong_file(self):
+        scratch = Path(__file__).resolve().parent.parent / ".scratch"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as work:
+            file = Path(work) / "other.tsv"
+            for content in (b"", b"name\tbytes\nText\t1\n", b"kind\nText\n", b"\xff\xfe"):
+                with self.subTest(content=content):
+                    file.write_bytes(content)
+                    with self.assertRaisesRegex(ValueError, "other.tsv: not a size table"):
+                        read_baseline(file)
+
+    def test_wrong_folder(self):
+        # The worker does not exist: reaching a measurement would give another message.
+        here = Path(__file__).resolve().parent
+        file = here / "no-such-folder" / "sizes.tsv"
+        result = subprocess.run(
+            [sys.executable, "-B", str(here / "sizes.py"), "no-such-worker", str(file)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, f"sizes: {file}: no such folder\n")
 
 
 if __name__ == "__main__":

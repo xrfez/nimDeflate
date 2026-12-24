@@ -21,13 +21,19 @@ call, while `inflateInto` fills a buffer that is reused; the `inflate` row
 allocates its output for each record, like zlib's row. Compression rows report
 total zlib-format bytes and time at levels 1, 6 and 9.
 
-Before any timing, each row checks every side's output against the original
-records, length included. A decode must give back the original bytes; a
-compressed stream, decoded by this library, must give back the original. The
-zippy column is checked the same way. A mismatch stops the run with a line
-naming the row and the side (for example
-`check failed: text inflateInto, zlib side: record 0 differs from the original`)
-and exits with code 1.
+The `gunzip`, `gunzipInto` and `gzip` rows are the gzip format, whose checksum
+is CRC-32 where zlib's is Adler-32. Each record is one gzip member, which Python
+handles with `wbits=31`. The two decoding rows read Python's level-6 members,
+and `gzip` compresses at level 6. They have the same targets as the rows for
+`inflate`, `inflateInto` and `deflate-6`. Python's side of the `gzip` row goes
+through `zlib.compressobj`, which adds some call overhead on the tiny records.
+
+Before timing a row, the benchmark checks every side's output against the
+original records, length included. Every stream decoded by nimDeflate during
+these checks must return `isOk` and give back the original bytes. The zippy
+column is checked the same way. A failed check stops the run with exit code 1
+and names the row, the side, and the cause. A failed decode names the record and
+status, for example `check failed: text64 gzip, zlib side: record 0 returned isBadChecksum`.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation, alternating the order of nimDeflate
@@ -69,7 +75,12 @@ previous byte count. A positive change means the new stream total is larger.
 The TSV records both encoders' byte totals, the size percentage, the target
 mark and any change percentage. Each successful run replaces the TSV with
 the current measurements. Keep a copy if you want to compare several builds
-against the same baseline.
+against the same baseline. The TSV's folder must already exist, and each
+nimDeflate byte count in an existing TSV must be positive.
+
+`python3 bench/test_sizes.py` checks the size script itself: the 0.5% mark, the
+round trip of each stream, and how a table is read or refused. Run it after
+changing `bench/sizes.py`; it needs no Nim build.
 
 | Kind | Generated input |
 | --- | --- |
