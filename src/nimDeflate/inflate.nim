@@ -87,10 +87,12 @@ func ok*(r: Inflated): bool {.inline.} =
 
 func resized(data: seq[byte], written, size: int): seq[byte] {.inline.} =
   ## A new sequence of `size` bytes that starts with the first `written` of `data`.
+  ## `written` must be at most `data.len` and `size`.
+  doAssert written <= min(data.len, size), "resized: written is over data.len or size"
   result = newSeqUninit[byte](size)
   # A slice copies byte by byte, so the bytes go over in one block. With nothing
   # written, either sequence may have no first byte to take the address of.
-  if written > 0 and written <= min(data.len, size):
+  if written > 0:
     copyMem(addr result[0], addr data[0], written)
 
 proc grow(dst: var seq[byte], written, need, limit: int) {.inline.} =

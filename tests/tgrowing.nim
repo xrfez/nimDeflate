@@ -12,12 +12,16 @@
 ## oversized buffer failed capacity checks. A negative allocation failed too.
 ## Asking for a literal's room before the output is full failed "first growth step
 ## lost, capacity 64". Setting `LiteralRoom` to 1 kept capacity 64 for 64 literals, not 128.
-## With the block copy of the last growth one byte short, `lastGrowth` failed with
-## "lost a byte in the last growth". Without its check that something was written,
-## trimming an empty result raised `IndexDefect`.
+## removed the last byte of `copyMem` in `resized` (src/nimDeflate/inflate.nim:96):
+## tgrowing failed with "lost a byte in the last growth"
+## removed `if written > 0` (src/nimDeflate/inflate.nim:95): tgrowing failed with
+## "index out of bounds, the container is empty [IndexDefect]"
+## removed `doAssert written <= min(data.len, size)` (src/nimDeflate/inflate.nim:91):
+## tgrowing failed with "expected raising 'AssertionDefect', instead nothing was raised"
 
 import std/[assertions, sequtils]
 import nimDeflate
+from nimDeflate/inflate {.all.} import resized
 import utils/deflatewrite
 
 proc growing(src: openArray[byte], limit: int, raw: bool): Inflated {.raises: [].} =
@@ -44,6 +48,11 @@ proc checkHints(src: openArray[byte], limit: int, raw: bool) =
         "nonpositive hint changed growth"
 
 proc main*() =
+  block broken_length:
+    # No decoder asks for this, so the private proc is called directly.
+    for (written, size) in [(4, 8), (3, 2)]: # over the data, over the new size
+      doAssertRaises AssertionDefect:
+        discard resized(@[1'u8, 2, 3], written, size)
   block first_step:
     # 64 literals, no hint, limit 512: 128 is asked for and that capacity is kept.
     var tokens = newSeq[Token](64)

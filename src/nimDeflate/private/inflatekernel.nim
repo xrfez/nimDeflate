@@ -1,4 +1,4 @@
-## The Deflate bit reader, symbol decoder and fast loop used by `inflate`.
+## The Deflate bit reader, symbol decoder and fast loop used by `inflate` and `pieceblocks`.
 
 import std/endians
 
