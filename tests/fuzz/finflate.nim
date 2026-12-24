@@ -1,14 +1,16 @@
-## libFuzzer target for zlib and raw Deflate. The low 12 bits of the first two
+## libFuzzer target for gzip, zlib and raw Deflate. The low 12 bits of the first two
 ## bytes give the output buffer size in little-endian order. The rest is the stream.
 ##
 ## Build from the package root, with W set to a writable scratch directory.
 ##
 ##   nim c --path:src --cc:clang --panics:on --noMain:on -d:noSignalHandler -d:useMalloc -g \
-##     --passC:"-fsanitize=fuzzer,address,undefined" \
+##     -d:release --passC:"-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined" \
 ##     --passL:"-fsanitize=fuzzer,address,undefined" -o:"$W/finflate" tests/fuzz/finflate.nim
 ##   mkdir -p "$W/corpus"
 ##   printf '\001\000\113\004\000' > "$W/corpus/raw"
 ##   printf '\001\000\170\234\113\004\000\000\142\000\142' > "$W/corpus/zlib"
+##   printf '\001\000\037\213\010\000\000\000\000\000\000\377\113\004\000\103\276\267\350\001\000\000\000' \
+##     > "$W/corpus/gzip"
 ##   "$W/finflate" -max_len=16384 -max_total_time=30 "$W/corpus"
 ##
 ## `-d:fuzzStandalone` builds a program that replays the files named by its arguments

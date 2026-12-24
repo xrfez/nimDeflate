@@ -4,10 +4,45 @@
 ## Seen to fail: with the distance check `d > o` taken out of `inflateCodes`, the probe
 ## failed with "inflate status differs from reference". Omitting growth for
 ## literals put the growing output outside bounds.
+##
+## removed CRC comparison (src/nimDeflate/gunzip.nim, `trailer`): "gzip status isOk and
+## isOk, not isBadChecksum"
+## removed length comparison (src/nimDeflate/gunzip.nim, `trailer`): "gzip status isOk
+## and isOk, not isBadChecksum"
+## removed distance check (src/nimDeflate/inflate.nim, `inflateCodes`, `o - start` made
+## `o`): "fixed form reached into the first member: isOk"
+## removed distance check (src/nimDeflate/private/inflatekernel.nim, `op - start` made
+## `op`): "fixed form reached into the first member: isBadChecksum"
+## removed `twice.len > 0` (tests/utils/inflateprobe.nim): RangeDefect, "value out of
+## range: -1"
 
+import std/[assertions, sequtils]
+import nimDeflate/[inflate, gunzip]
 import utils/[deflatewrite, inflateprobe]
 
+proc checkNoHistory(tail: int) =
+  ## A second member whose first token reaches back into the first member's bytes,
+  ## followed by `tail` literals.
+  let data = @[byte('a'), byte('b'), byte('c')]
+  var w = BitWriter()
+  w.putFixed(@[Token(value: 3, dist: 3)] & repeat(Token(value: ord('d')), tail), true)
+  let header = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+  # The trailer that would be right if the match could copy "abc".
+  let trailer = @[0xc2'u8, 0x41, 0x24, 0x35, 3, 0, 0, 0]
+  let file = header & deflateFixed(data) & trailer & header & w.finish() & trailer
+  var dst = newSeq[byte](6 + tail)
+  let fixed = gunzipInto(file, dst)
+  let grown = gunzip(file, 6 + tail)
+  doAssert fixed.status == isBadDistance and fixed.written == 3,
+    "fixed form reached into the first member: " & $fixed.status
+  doAssert grown.status == isBadDistance and grown.data == data,
+    "growing form reached into the first member: " & $grown.status
+
 proc main*() =
+  # Few bytes stay in the careful loop; many reach the fast one.
+  for tail in [0, 600]:
+    checkNoHistory(tail)
+  probeInflate(@[0'u8, 0] & deflateFixed(@[]))
   let data = @[byte('a'), byte('b'), byte('c')]
   let blocks = [deflateStored(data), deflateFixed(data), deflateDynamic(data)]
   for raw in blocks:
