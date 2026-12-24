@@ -1,0 +1,128 @@
+"""Compare zlib-format sizes over three seeds of each generated input."""
+
+import argparse
+import csv
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+from sizecorpus import KINDS, CorpusRandom
+
+LEVELS = (1, 6, 8, 9)
+SEEDS = (0, 1, 2)
+COLUMNS = ("nim_bytes", "zlib_bytes", "size_pct", "over_target", "change_pct")
+HEADER = ["kind"] + [f"{column}_{level}" for level in LEVELS for column in COLUMNS]
+
+
+def save_raw(path, records):
+    # Use the timing worker's length-prefixed input format.
+    with path.open("wb") as out:
+        for record in records:
+            out.write(f"{len(record)}\n".encode("ascii"))
+            out.write(record)
+
+
+def checked_size(packed, raw, kind, level, seed, side):
+    decoder = zlib.decompressobj()
+    try:
+        decoded = decoder.decompress(packed)
+    except zlib.error as err:
+        raise ValueError(f"{kind}, level {level}, seed {seed}, {side}: {err}") from err
+    if decoded != raw or not decoder.eof or decoder.unused_data:
+        raise ValueError(f"{kind}, level {level}, seed {seed}, {side}: round trip failed")
+    return len(packed)
+
+
+def measure(worker, directory, kind, generate):
+    records = [generate(CorpusRandom(seed)) for seed in SEEDS]
+    save_raw(directory / "raw", records)
+    totals = {}
+    for level in LEVELS:
+        subprocess.run([worker, "--size-worker", str(directory), str(level)], check=True)
+        nim_bytes = zlib_bytes = 0
+        for index, (seed, raw) in enumerate(zip(SEEDS, records)):
+            packed = (directory / f"nim-{index}").read_bytes()
+            nim_bytes += checked_size(packed, raw, kind, level, seed, "nimDeflate")
+            packed = zlib.compress(raw, level)
+            zlib_bytes += checked_size(packed, raw, kind, level, seed, "zlib")
+        totals[level] = (nim_bytes, zlib_bytes)
+    return totals
+
+
+def read_baseline(path):
+    with path.open(encoding="utf-8", newline="") as source:
+        rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
+    return {
+        (kind, level): int(rows[kind][f"nim_bytes_{level}"])
+        for kind in KINDS for level in LEVELS
+    }
+
+
+def percentages(nim_bytes, zlib_bytes, previous):
+    # Compare integer sizes before rounding the displayed percentage.
+    over = 200 * nim_bytes > 201 * zlib_bytes
+    ratio = f"{100 * nim_bytes / zlib_bytes:.2f}"
+    change = "" if previous is None else f"{100 * (nim_bytes - previous) / previous:+.2f}"
+    return ratio, over, change
+
+
+def show_table(results, baseline):
+    headings = "".join(
+        f"{'L' + str(level):>9}" + ("     change" if baseline is not None else "")
+        for level in LEVELS
+    )
+    print("nimDeflate size as % of Python zlib; * more than 0.5% larger")
+    print(f"{'Kind':<18}{headings}")
+    rows = []
+    misses = 0
+    for kind, totals in results.items():
+        row = [kind]
+        line = f"{kind:<18}"
+        for level, (nim_bytes, zlib_bytes) in totals.items():
+            previous = baseline[kind, level] if baseline is not None else None
+            ratio, over, change = percentages(nim_bytes, zlib_bytes, previous)
+            mark = "*" if over else " "
+            line += f"{ratio + '%':>8}{mark}"
+            if baseline is not None:
+                line += f"{change + '%':>11}"
+            row.extend((nim_bytes, zlib_bytes, ratio, int(over), change))
+            misses += over
+        print(line.rstrip())
+        rows.append(row)
+    print(f"{misses} of {len(results) * len(LEVELS)} kind/level pairs exceed zlib by more than 0.5%.")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("worker")
+    parser.add_argument("file", type=Path, nargs="?", help="save TSV and compare with its old sizes")
+    args = parser.parse_args()
+    baseline = None
+    if args.file is not None:
+        try:
+            baseline = read_baseline(args.file)
+        except FileNotFoundError:
+            pass
+    scratch = Path(__file__).resolve().parent.parent / ".scratch"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="deflate-sizes-", dir=scratch) as work:
+        results = {
+            kind: measure(args.worker, Path(work), kind, generate)
+            for kind, generate in KINDS.items()
+        }
+    rows = show_table(results, baseline)
+    if args.file is not None:
+        with args.file.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+            writer.writerow(HEADER)
+            writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, ZeroDivisionError, subprocess.CalledProcessError) as err:
+        sys.exit(f"sizes: {err}")

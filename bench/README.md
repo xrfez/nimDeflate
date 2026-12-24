@@ -46,3 +46,53 @@ instructions can contribute many counted iterations per machine instruction.
 
 Tried on Linux x86-64 with Nim 2.4.2, Python 3.11.2, zlib 1.2.13,
 zippy 0.10.20 and Valgrind 3.19.0.
+
+## Compression sizes by input kind
+
+Run `nim bench -- --sizes` with Python 3.8 or newer to compare compression
+sizes at levels 1, 6, 8 and 9. Each cell is 100 times nimDeflate's total bytes
+divided by Python zlib's total bytes over the same three fixed seeds. For both
+encoders, Python zlib must decode each stream to its original bytes. An
+asterisk marks a total more than 0.5% larger than zlib's. The last line counts
+the marked kind and level pairs.
+
+To compare two builds, use the same TSV path with both builds.
+
+```sh
+nim bench -- --sizes .scratch/sizes.tsv
+# Build or check out the other revision.
+nim bench -- --sizes .scratch/sizes.tsv
+```
+
+When the TSV exists, each level gains a change column relative to nimDeflate's
+previous byte count. A positive change means the new stream total is larger.
+The TSV records both encoders' byte totals, the size percentage, the target
+mark and any change percentage. Each successful run replaces the TSV with
+the current measurements. Keep a copy if you want to compare several builds
+against the same baseline.
+
+| Kind | Generated input |
+| --- | --- |
+| Text | Sentences drawn from a weighted vocabulary. |
+| Float32 columns | Eight little-endian columns of random walks. |
+| Float64 table | A time column and four little-endian stepped measurements. |
+| Noise | Uniform random bytes. |
+| Zeros | Four MiB of zero bytes per seed. |
+| Terrain fine / rough | Two noise strengths on a 16-bit interpolated height map. |
+| Audio stereo | Two 16-bit channels with periodic signals and noise. |
+| RGBA fine / rough | Smooth color channels with two noise strengths and opaque alpha. |
+| Gray8 fine / rough | Smooth 8-bit grayscale images with two noise strengths. |
+| Flat drawing | Solid rectangles drawn over a uniform background. |
+| Mask 4 values | Smooth regions quantized to four gray values. |
+| JSON | Records with identifiers, names, coordinates, tags and scores. |
+| XML | Repeated item elements and attributes. |
+| Log lines | Timestamped requests with varying paths and status codes. |
+| CSV | Eight columns of decimal values. |
+| Integers as text | Space-separated decimal integers. |
+| Base64 / hex | Uniform random bytes encoded as base64 or hexadecimal text. |
+| DNA random / repeats | Random bases or repeated segments with substitutions and FASTA wrapping. |
+| 2-letter noise | Uniform random choices between two bytes. |
+| Records 32B / 24B | Fixed-width little-endian records with numeric fields. |
+| STL triangles | Binary STL triangles over a height field. |
+| PDF operators | Decimal coordinates and path drawing operators. |
+| Int32 indices | Little-endian triangle indices into a grid. |
