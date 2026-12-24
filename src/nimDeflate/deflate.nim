@@ -36,7 +36,7 @@ const
   # for speed. Levels 4 and 5 only search again after shorter matches.
   # Levels 8 and 9 keep the full depth for smaller output.
   GoodMatch = 8
-  QuickLevel = 7
+  QuickLevel = 7 ## highest level that shortens the second match search
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
 

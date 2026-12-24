@@ -12,6 +12,20 @@ Level 0 stores the input without compression, and level 1 spends the least time 
 Level 6 is the default.
 Level 9 searches the most and is usually the slowest setting, with the extra search often yielding smaller output.
 
+To store a compression call in a variable, give its byte form an explicit proc type.
+Assigning `gzip` directly to a proc type for text gives a type mismatch. Use a wrapper
+for text, as in the second assignment below.
+
+```nim
+import nimDeflate
+
+let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
+  nimcall, raises: []
+.} = gzip
+let packText = proc (s: string): seq[byte] = gzip(s)
+doAssert pack([byte('h'), byte('i')], 6) == packText("hi")
+```
+
 The append calls write one complete stream or gzip member at the end of a `string` or `seq[byte]`.
 For independent zlib or raw Deflate streams, record their offsets so the reader can pass each stream separately.
 For gzip, see [how gzip members are read](gzip.md).
