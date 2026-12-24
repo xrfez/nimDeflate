@@ -9,7 +9,8 @@ proc main*() =
     # CI installs nph on Linux only; one platform is enough for a check of the text. nph 0.7.0 has
     # no program for arm64 (contrib/devcontainer on a computer with an Apple processor).
     doAssert defined(windows) or defined(macosx) or not defined(amd64),
-      "nph is not installed (it is in the nim-dev image)"
+      "nph, the formatter, is not installed: version 0.7.0 from " &
+        "https://github.com/arnetheduck/nph/releases, or use contrib/devcontainer"
     echo "nph is not installed: formatting not checked here"
     return
   let root = currentSourcePath().parentDir.parentDir

@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Without Nim installed you can build and test in a container, with an editor that reads
-  devcontainer files or with Docker alone. See `contrib/devcontainer`.
+  devcontainer files or with Docker alone. See `contrib/devcontainer`. Git works
+  there on a repository that is on a Windows drive.
 
 - Added task guides, a status reference, and a generated API reference.
 

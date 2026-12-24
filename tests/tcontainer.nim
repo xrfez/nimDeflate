@@ -3,7 +3,8 @@
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
-## and the README link changed.
+## the README link changed, no command of ci.yml that runs `docker build` on the folder, and no
+## `safe.directory` for git before USER (a repository on a Windows drive).
 
 import std/[os, strutils]
 
@@ -70,6 +71,14 @@ proc main() =
     "contrib/devcontainer/README.md does not name Nim " & nim
   doAssert "contrib/devcontainer/README.md" in readFile(root / "README.md"),
     "README.md does not link contrib/devcontainer/README.md"
-  doAssert "contrib/devcontainer" in ci, "CI does not build contrib/devcontainer"
+  var built = false
+  for line in ci.splitLines:
+    let command = line.split('#')[0]
+    built = built or "docker build" in command and "contrib/devcontainer" in command
+  doAssert built, "no job of ci.yml runs `docker build` on contrib/devcontainer"
+
+  let asRoot = dockerfile.split("\nUSER ")[0]
+  doAssert "\nRUN git config --system --add safe.directory '*'" in asRoot,
+    "the Dockerfile does not mark a repository as safe for git before USER"
 
 main()
