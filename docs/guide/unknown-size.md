@@ -20,6 +20,7 @@ let limited = inflate(packed, limit = 1)
 if not limited.ok:
   echo describe(limited.status)
 doAssert limited.status == isTooLong and limited.data == @[byte('h')], "output limit"
+doAssert describe(limited.status) == "the data is longer than it should be", "status text"
 ```
 
 Even on failure, `data` holds the bytes decoded so far. See
