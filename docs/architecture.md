@@ -81,6 +81,14 @@ Huffman blocks have two loops. A fast one, without bounds checks, runs while at 
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and
 decides every failure.
 
+Decoding in pieces hands the fast loop its `History`, the ring that holds the member's
+last 32 KiB from earlier calls. This is a choice at compile time, so the whole-buffer
+calls contain none of it. A match that starts before the current output is copied from the
+ring when its whole source lies there in one unbroken part. The routine that copies checks
+the bytes held, the end of the ring and the output room first. A match that wraps around
+the ring's end or runs on into the current output is left, symbol unread, to the checked
+loop. So is one that reaches back too far.
+
 Both loops look a code up in a first-level table indexed with as many bits as the longest
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.

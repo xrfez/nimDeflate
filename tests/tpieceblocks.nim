@@ -20,10 +20,21 @@
 ## extras changed the status. Ignoring the distance code range indexed outside
 ## the table, and skipping the history check accepted a distance into the
 ## previous member.
+## In `copyHistory`, removing `back <= h.len` copied "a match before all of a short
+## history" and gave "before the start" and the second gzip member excess output;
+## removing `n <= back` copied "a match one byte longer than its gap"; removing the
+## ring's end gave "wrong byte 40" to the match that passes it. The room check repeats
+## the fast loop's margin: with that margin cut to 3 bytes, "a match without its room"
+## was left with the check and copied without it. Keeping `history.len` in
+## `resetMember` let the second gzip member read the first. Copying `d == op + 1` from
+## this call's output read before it. A `copyHistory` that always refuses, or refuses
+## its last legal match, failed `fastHistory` alone, for the careful loop decodes the
+## same bytes.
 
-import std/[assertions, sequtils]
+import std/[assertions, random, sequtils]
 
-import nimDeflate/[inflate, pieceblocks]
+import nimDeflate/[crc32, gunzip, hufftables, inflate, pieceblocks, pieces]
+import nimDeflate/private/inflatekernel
 import utils/[deflatewrite, pieceschedules]
 
 proc check(
@@ -378,7 +389,239 @@ proc secondDynamic() =
     late = true,
   )
 
+func ringBytes(n: int): seq[byte] =
+  # The period, 251, does not divide the ring, so a wrong index gives a wrong byte.
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = byte((i * 131 + 17) mod 251)
+
+func historyOf(next, len: int): History =
+  result = History(next: next, len: len)
+  for i, b in ringBytes(WindowSize):
+    result.data[i] = b
+
+proc fastTakes(h: History, op, back, n: int, room = 258): bool =
+  ## Whether the fast loop itself copies the match of `n` bytes at offset `op` that
+  ## starts `back` bytes before this call's output. With `room` 258 it has to stop
+  ## after the match.
+  let name = "history match of " & $n & " from " & $back & " at " & $op
+  var w: BitWriter
+  var tokens = newSeqWith(op, Token(value: 200))
+  tokens.add Token(value: n, dist: op + back)
+  tokens.add newSeqWith(16, Token(value: 1))
+  w.putFixed(tokens, true)
+  let raw = w.finish()
+  var
+    rd: Reader
+    header: int
+    dst = newSeqWith(op + room, 0xA5'u8)
+    o = 0
+  doAssert rd.getBits(raw, 3, header)
+  fastCodes(raw, rd, dst, o, h, FixedLit, FixedDist)
+  result = o != op
+  if result:
+    doAssert o == op + n, name & ": stopped at " & $o
+    for i in 0 ..< n:
+      doAssert dst[op + i] == h.data[(h.next - back + i) and WindowMask],
+        name & ": wrong byte " & $i
+  else:
+    doAssert rd.pos * 8 - rd.cnt == 3 + 9 * op, name & ": consumed the symbol it left"
+  for i in o ..< dst.len:
+    doAssert dst[i] == 0xA5, name & ": wrote past its end"
+
+proc fastHistory() =
+  let full = historyOf(100, WindowSize)
+  doAssert full.fastTakes(0, 140, 40), "a match that ends at the ring's end"
+  doAssert not full.fastTakes(0, 140, 41), "a match one byte past the ring's end"
+  doAssert full.fastTakes(0, 100, 40), "a match that starts at the ring's start"
+  doAssert full.fastTakes(5, 90, 90), "a match as long as its gap"
+  doAssert not full.fastTakes(5, 90, 91), "a match one byte longer than its gap"
+  doAssert not full.fastTakes(5, 1, 3), "a match one byte before this call's output"
+  doAssert historyOf(0, WindowSize).fastTakes(0, WindowSize, 258), "distance 32768"
+  doAssert historyOf(WindowSize - 258, WindowSize).fastTakes(0, WindowSize, 258),
+    "distance 32768 up to the ring's end"
+  let short = historyOf(500, 500)
+  doAssert short.fastTakes(3, 500, 258), "the oldest byte of a short history"
+  doAssert not short.fastTakes(3, 501, 258), "one byte before a short history"
+  doAssert not short.fastTakes(3, 800, 258), "a match before all of a short history"
+  doAssert not historyOf(500, 0).fastTakes(0, 300, 3), "a match into no history"
+  doAssert not full.fastTakes(3, 400, 258, room = 257), "a match without its room"
+
+proc wrapped(format: DeflateFormat, raw, data: openArray[byte]): seq[byte] =
+  case format
+  of dfRaw:
+    result = @raw
+  of dfZlib:
+    result = zlibWrap(@raw, data)
+  of dfGzip:
+    result = @[0x1F'u8, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255] & @raw
+    for value in [crc32(data), data.len.uint32]:
+      for i in 0 ..< 4:
+        result.add byte((value shr (i * 8)) and 255)
+
+proc checkFeed(
+    format: DeflateFormat, src: openArray[byte], limit: int, cuts: Cuts, name: string
+) =
+  let want =
+    case format
+    of dfRaw:
+      inflateRaw(src, limit)
+    of dfZlib:
+      inflate(src, limit)
+    of dfGzip:
+      gunzip(src, limit)
+  var dst = newSeq[byte](max(cuts.firstOut, cuts.outChunk) + 1)
+  var s = initInflater(format, limit)
+  checkSchedule(
+    s,
+    feed,
+    src,
+    want,
+    cuts,
+    $format & " " & name,
+    dst,
+    needsFinal = format != dfRaw,
+    allowsTrailingLookahead = format == dfGzip,
+  )
+
+proc afterStored(
+    size: int,
+    match: Token,
+    status: InflateStatus,
+    name: string,
+    lead = 0,
+    limits = 0 .. 0,
+) =
+  ## Feeds `size` stored bytes, then in a call of its own a block of `lead` literals,
+  ## `match` and more literals. Each of `limits` counts from the end of the stored bytes; 0 .. 0 means
+  ## room for everything.
+  var w: BitWriter
+  w.putStored(ringBytes(size), false)
+  w.putFixed(
+    newSeqWith(lead, Token(value: 2)) & @[match] & newSeqWith(16, Token(value: 1)), true
+  )
+  let raw = w.finish()
+  let full = inflateRaw(raw, size + 300)
+  doAssert full.status == status, name & ": fixture gives " & $full.status
+  for format in DeflateFormat:
+    let src = format.wrapped(raw, full.data)
+    let header =
+      case format
+      of dfRaw: 0
+      of dfZlib: 2
+      of dfGzip: 10
+    for extra in limits:
+      let limit = size + (if limits.b == 0: 300 else: extra)
+      # The first call fills the ring once, so the rest of `size` moves its end.
+      checkFeed(
+        format,
+        src,
+        limit,
+        Cuts(
+          firstIn: header + 5 + size,
+          firstOut: WindowSize,
+          inChunk: src.len,
+          outChunk: 600,
+        ),
+        name & " limit " & $limit,
+      )
+
+proc historyMatches() =
+  const Full = WindowSize + 100 # leaves the ring's end 100 bytes back
+  afterStored(Full, Token(value: 40, dist: 140), isOk, "ends at the ring's end")
+  afterStored(Full, Token(value: 41, dist: 140), isOk, "passes the ring's end")
+  afterStored(Full, Token(value: 258, dist: WindowSize), isOk, "distance 32768")
+  afterStored(Full, Token(value: 258, dist: 20), isOk, "longer than its gap")
+  afterStored(500, Token(value: 258, dist: 500), isOk, "whole short history")
+  # 758 leaves the ring's end behind, so only the history's length refuses it.
+  for dist in [501, 758]:
+    afterStored(500, Token(value: 258, dist: dist), isBadDistance, "before the start")
+  afterStored(
+    WindowSize - 1,
+    Token(value: 258, dist: WindowSize),
+    isBadDistance,
+    "one byte more than the history holds",
+  )
+  # The literals bring the fast loop to the match with less than 258 bytes of room.
+  afterStored(
+    500,
+    Token(value: 258, dist: 400),
+    isOk,
+    "limit in a match",
+    lead = 20,
+    limits = 1 .. 295,
+  )
+
+proc historyOfNewMember() =
+  let first = dfGzip.wrapped(deflateStored(ringBytes(1000)), ringBytes(1000))
+  for dist in [300, 301, 550]:
+    var w: BitWriter
+    w.putStored(ringBytes(300), false)
+    w.putFixed(@[Token(value: 250, dist: dist)] & newSeqWith(8, Token(value: 1)), true)
+    let raw = w.finish()
+    let src = first & dfGzip.wrapped(raw, inflateRaw(raw, 1000).data)
+    doAssert gunzip(src, 2000).status == (if dist == 300: isOk else: isBadDistance)
+    checkFeed(
+      dfGzip,
+      src,
+      2000,
+      Cuts(
+        firstIn: first.len + 10 + 5 + 300,
+        firstOut: 2000,
+        inChunk: src.len,
+        outChunk: 2000,
+      ),
+      "second member, distance " & $dist,
+    )
+
+proc randomStream(rng: var Rand, size: int): seq[byte] =
+  ## Fixed, dynamic and stored blocks whose matches reach back any legal distance.
+  var w: BitWriter
+  var pos = 0
+  while pos < size:
+    var tokens: seq[Token]
+    for _ in 0 ..< 400:
+      if pos == 0 or rng.rand(2) == 0:
+        tokens.add Token(value: rng.rand(255))
+        inc pos
+      else:
+        let farthest = min(pos, WindowSize)
+        let near = rng.rand(1) == 0
+        let dist = rng.rand(1 .. (if near: min(farthest, 600) else: farthest))
+        tokens.add Token(value: rng.rand(3 .. 258), dist: dist)
+        inc pos, tokens[^1].value
+    if rng.rand(1) == 0:
+      w.putFixed(tokens, false)
+    else:
+      w.putDynamic(tokens, false)
+    let stored = ringBytes(rng.rand(300))
+    w.putStored(stored, false)
+    inc pos, stored.len
+  w.putStored([], true)
+  result = w.finish()
+
+proc randomPieces() =
+  var rng = initRand(32768)
+  for _ in 0 ..< 3:
+    let raw = rng.randomStream(100_000)
+    let whole = inflateRaw(raw, 1 shl 20)
+    doAssert whole.status == isOk, "random stream: " & $whole.status
+    for format in DeflateFormat:
+      let src = format.wrapped(raw, whole.data)
+      for outMost in [600, 4096, 40_000, 65_536]:
+        let cuts = Cuts(
+          firstIn: rng.rand(src.len),
+          firstOut: rng.rand(outMost),
+          inChunk: rng.rand(9 .. 5000),
+          outChunk: rng.rand(259 .. outMost),
+        )
+        checkFeed(format, src, whole.data.len, cuts, "random pieces " & $cuts)
+
 proc main*() =
+  fastHistory()
+  historyMatches()
+  historyOfNewMember()
+  randomPieces()
   matchFields()
   ringEnds()
   secondDynamic()

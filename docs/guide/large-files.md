@@ -61,6 +61,8 @@ doAssert unpack("cut.gz", "cut.txt") == isNoChecksum
 doAssert not fileExists("cut.txt") and not fileExists("cut.txt.part")
 ```
 
+64 KiB is a good size for both buffers; with 4 KiB, decoding takes longer.
+
 After each call, take the `written` bytes from the start of `output` and advance the input
 by `consumed`. On `fsNeedOutput`, call again with the input not yet consumed, even if that
 is empty, and the same `final`. `used` and `total` count the whole stream instead: the input
