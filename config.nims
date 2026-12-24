@@ -62,3 +62,18 @@ task depsSync, "Check out every unmounted dependency at its locked commit":
 
 task depsCheck, "nim.cfg, atlas.lock, the nimble file and deps/ agree":
   selfExec "r --hints:off --warnings:off tools/deps.nim check"
+
+task bench, "Compare deflate and inflate with Python zlib":
+  var flags, args = ""
+  var seen = false
+  for i in 1 .. paramCount():
+    let arg = paramStr(i)
+    if seen:
+      if arg == "--ir":
+        args.add " --ir"
+      elif arg != "--":
+        flags.add " " & quoteShell(arg)
+    elif arg == "bench":
+      seen = true
+  selfExec "c -r -d:release --hints:off --path:src -o:bin/deflate-bench" & flags &
+    " bench/bench.nim" & args
