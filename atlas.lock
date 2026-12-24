@@ -13,7 +13,7 @@
       "",
       "version       = \"0.4.0\"",
       "author        = \"xrfez\"",
-      "description   = \"Reads and writes zlib and raw Deflate in plain Nim, safe on input that cannot be trusted\"",
+      "description   = \"Deflate, zlib and gzip in plain Nim: compress and decompress, safe on input that cannot be trusted\"",
       "license       = \"MIT\"",
       "srcDir        = \"src\"",
       "",

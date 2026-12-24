@@ -20,6 +20,7 @@
 ## zero frequencies also changed the widths. Removing the sort index bound
 ## or assigning a canonical code to width zero raised an index defect.
 ## Removing the workspace bound raised an index defect for 287 symbols.
+## Writing gzip failed to compile before gzip and addGzip were exported.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -210,6 +211,7 @@ proc checkHuffmanCodes() =
 static:
   doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
   doAssert not compiles(adler32([1'u8]))
+  doAssert not compiles(crc32([1'u8]))
   doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 
@@ -256,6 +258,32 @@ proc main*() =
       let z = check(data, level)
       checkAppends(addDeflate, z, data, level)
       checkRaw(data, z, level)
+
+  block gzipBytes:
+    const Abc = [byte('a'), byte('b'), byte('c')]
+    const Header = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    const EmptyTrailer = @[0'u8, 0, 0, 0, 0, 0, 0, 0]
+    doAssert gzip(Abc) ==
+      Header & @[0x4b'u8, 0x4c, 0x4a, 6, 0, 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0],
+      "gzip bytes for abc"
+    doAssert gzip([]) == Header & @[3'u8, 0] & EmptyTrailer, "gzip empty bytes"
+    doAssert gzip([], 0) == Header & @[1'u8, 0, 0, 255, 255] & EmptyTrailer,
+      "gzip empty stored bytes"
+
+  block gzipRoundTrip:
+    for n in [0, 3, 200000]:
+      let data = pages(n)
+      for level in 0 .. 9:
+        let label = "gzip size " & $n & ", level " & $level
+        let packed = gzip(data, level)
+        doAssert gzip(data, level) == packed, label & " changed bytes"
+        checkAppends(addGzip, packed, data, level)
+        let grown = gunzip(packed, limit = n)
+        doAssert grown.ok and grown.used == packed.len and grown.data == data, label
+        var dst = newSeq[byte](n)
+        let fixed = gunzipInto(packed, dst)
+        doAssert fixed.ok and fixed.used == packed.len and fixed.written == n and
+          dst == data, label & " fixed"
 
   block lazy:
     # The last "abc" can match three bytes immediately, or wait one byte

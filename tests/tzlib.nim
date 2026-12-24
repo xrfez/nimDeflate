@@ -3,6 +3,7 @@
 ## Nim writes requests, one Python process answers, and Nim compares the results.
 ## Without Python 3.8 or newer with zlib, skip locally and fail if CI is set.
 ## The gzip comparisons failed to compile without gunzip and gunzipInto.
+## The writer comparison failed to compile without gzip and addGzip.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
@@ -108,17 +109,22 @@ proc writeStreams(f: File, input: Sample) =
   f.write char(input.mutate)
   f.writeBlob(input.data)
   for level in 0 .. 9:
-    for raw in [false, true]:
+    for window in [15, -15, 31]:
       var bytes = @[42'u8]
       var text = "*"
-      if raw:
+      case window
+      of -15:
         f.writeBlob(deflateRaw(input.data, level))
         bytes.addDeflateRaw(input.data, level)
         text.addDeflateRaw(input.data, level)
-      else:
+      of 15:
         f.writeBlob(deflate(input.data, level))
         bytes.addDeflate(input.data, level)
         text.addDeflate(input.data, level)
+      else:
+        f.writeBlob(gzip(input.data, level))
+        bytes.addGzip(input.data, level)
+        text.addGzip(input.data, level)
       doAssert bytes[0] == 42 and text[0] == '*'
       f.writeBlob(bytes.toOpenArray(1, bytes.high))
       f.writeBlob(text.toOpenArrayByte(1, text.high))
@@ -145,19 +151,24 @@ proc checkDamage(f: File, window: int, label: string) =
         context & " input " & $stream
       doAssert fixed.used == used and fixed.written == data.len and dst == data, context
 
+proc checkWritten(f: File, input: Sample, label: string) =
+  for path in ["return", "append bytes", "append string"]:
+    let used = f.readCount()
+    let data = f.readBlob()
+    doAssert used > 0 and data == input.data, label & " " & path
+
 proc checkWriters(f: File, input: Sample) =
   for level in 0 .. 9:
-    for raw in [false, true]:
-      let label = input.name & " level " & $level & " raw=" & $raw
-      for path in ["return", "append bytes", "append string"]:
-        let used = f.readCount()
-        let data = f.readBlob()
-        doAssert used > 0 and data == input.data, label & " " & path
+    let label = input.name & " level " & $level
+    for window in [15, -15]:
+      let format = label & " window " & $window
+      f.checkWritten(input, format)
       if input.mutate:
         for writer in ["Nim", "zlib"]:
-          f.checkDamage((if raw: -15 else: 15), label & " " & writer)
+          f.checkDamage(window, format & " " & writer)
+    f.checkWritten(input, label & " gzip")
     if input.mutate:
-      f.checkDamage(31, input.name & " level " & $level & " gzip")
+      f.checkDamage(31, label & " gzip")
 
 proc pythonCode(
     python: string, args: openArray[string]

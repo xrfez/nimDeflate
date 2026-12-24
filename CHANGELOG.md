@@ -11,6 +11,8 @@
 
 ### Writing
 
+- `gzip` returns a deterministic gzip member, and `addGzip` appends a member
+  directly to a string or byte sequence. Both use compression levels 0 to 9.
 - Compressing small inputs takes less time.
 
 ## 0.4.0 (2026-12-24)

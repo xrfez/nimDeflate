@@ -2,7 +2,7 @@
 ##
 ## Changing the Adler-32 checksum in either example failed its decoded-byte check.
 ## Setting the first example's limit to zero failed "README round trip".
-## Changing the gzip example's CRC failed "README gzip".
+## The gzip example failed to compile before gzip was exported.
 
 import std/[assertions, macros, strutils]
 
@@ -30,7 +30,9 @@ macro readmeExamples(checks: varargs[untyped]): untyped =
 readmeExamples(
   doAssert(decoded.status == isOk and decoded.data == @data, "README round trip"),
   doAssert(decoded.status == isOk and dst == [byte('a')], "README buffer decode"),
-  doAssert(decoded.ok and decoded.data.len == 6 and decoded.used == 46, "README gzip"),
+  doAssert(
+    decoded.ok and decoded.data == @data and decoded.used == packed.len, "README gzip"
+  ),
 )
 
 when isMainModule:

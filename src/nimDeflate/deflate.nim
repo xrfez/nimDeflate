@@ -1,4 +1,4 @@
-## Encodes byte arrays as zlib and raw Deflate streams.
+## Encodes byte arrays as zlib, raw Deflate, and gzip streams.
 ##
 ## Input is cut into blocks. Each becomes tokens: a literal byte, or a match
 ## (copy `length` bytes from `distance` back). A token with `distance` 0 is a
@@ -12,6 +12,7 @@
 from std/bitops import fastLog2
 from std/math import nextPowerOfTwo
 from ./adler32 import adler32
+from ./crc32 import crc32
 import ./huffman
 
 const
@@ -268,6 +269,20 @@ proc addDeflate*(
   for shift in countdown(24, 0, 8):
     dst.addByte byte((checksum shr shift) and 255)
 
+proc addGzip*(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
+) =
+  ## Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`.
+  ## The storage for `src` must be separate from `dst`.
+  const Header = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+  for b in Header:
+    dst.addByte b
+  addDeflateRaw(dst, src, level)
+  # ISIZE stores the input length modulo 2^32.
+  for value in [crc32(src), uint32(src.len)]:
+    for shift in countup(0, 24, 8):
+      dst.addByte byte((value shr shift) and 255)
+
 proc deflate*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951).
   ## Level 0 stores bytes verbatim. Levels 1 through 9 search progressively
@@ -282,3 +297,9 @@ proc deflateRaw*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, BlockSize) + 5)
   addDeflateRaw(result, src, level)
+
+proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] =
+  ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
+  ## Uses the same levels as `deflate`.
+  result = newSeqOfCap[byte](min(src.len, BlockSize) + 23)
+  addGzip(result, src, level)

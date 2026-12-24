@@ -11,8 +11,8 @@
 - `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
 - `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
   tables built at compile time.
-- `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the zlib wrapper
-  for zlib streams.
+- `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the wrappers
+  for zlib streams and gzip members.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
 - `tests/utils/deflatewrite.nim` writes fixtures. `tests/utils/inflateref.nim` is the
   byte-at-a-time reference used to compare status, counts, and destination bytes.
@@ -76,12 +76,17 @@ bytes into a new sequence, even on failure. During growth or this final copy,
 the old and new allocations can coexist.
 The fast loop borrows the buffer only while its size stays fixed.
 
-`deflate` and `deflateRaw` return byte sequences. `addDeflate` and `addDeflateRaw`
-write directly into a caller's string or byte sequence after its existing bytes.
+`deflate`, `deflateRaw`, and `gzip` return byte sequences. `addDeflate`,
+`addDeflateRaw`, and `addGzip` append directly to a caller's string or byte sequence.
 The source and destination must use separate storage. The same block writer
-serves all four calls. It tracks pending bits independently of the destination
-length and pads the final block to a byte boundary. The zlib encoder writes a
-two-byte header before the blocks and a four-byte Adler-32 checksum afterward.
+serves all six calls. It tracks pending bits independently of the destination
+length and pads the final block to a byte boundary.
+
+The zlib encoder writes a two-byte header and a four-byte Adler-32 checksum.
+Each gzip call writes one member. A fixed 10-byte header records Deflate, zero
+flags, a zero timestamp and extra flags, and OS 255 (unknown). The trailer stores
+the CRC-32 and the input length modulo 2^32 as two little-endian 32-bit integers.
+Calling `addGzip` again on the same destination appends another member.
 
 Levels 1 through 9 keep 32,768 hash buckets and a ring of back links across blocks.
 The ring rounds the input length up to a power of two, with at least one and at
