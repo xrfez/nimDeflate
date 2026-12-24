@@ -7,6 +7,8 @@
 ## Passing no `level`, `sizeHint` or `final` on from a text form failed the
 ## assertion for its call. Without the length check in `toString` an empty result
 ## raised an index defect. A name added to or dropped from the exports failed "public names".
+## Dropping the level from the text form of `addDeflateRaw` or `addGzip` failed "string".
+## Removing the export of `pieceReader.ok` failed to compile at `ok(default(FeedResult))`.
 ## Without the check for shared storage `addDeflate`, `addDeflateRaw` and `addGzip` each
 ## failed "whole, spare 0", and under `nim asan` read freed memory. Taking only a source
 ## that begins where the target does for a shared one failed for the slices, and
@@ -36,15 +38,16 @@ func toArray[N: static int, T](s: openArray[T]): array[N, T] =
 
 template appended(call, src: untyped): untyped =
   ## What `call` appends to a `string` and to a `seq[byte]` that hold something.
+  ## Level 0 stores the bytes, which no other level does with `Text`.
   block:
     var text = "x"
     var data = @[1'u8]
-    call(text, src, 1)
-    call(data, src, 1)
+    call(text, src, 0)
+    call(data, src, 0)
     (text, data)
 
 template written(src: untyped): untyped =
-  ## The six writers. Level 1 differs from the default in the zlib header.
+  ## The six writers, each at a level that differs from the default in its bytes.
   (
     deflate(src),
     deflate(src, 0),
@@ -283,6 +286,9 @@ proc checkNames() =
     doAssert declared(InflateResult) and declared(InflateStatus) and declared(Inflated)
     doAssert declared(Inflater) and declared(describe) and declared(initInflater)
     doAssert declared(ok) and declared(status) and declared(toString)
+  # Two modules export an `ok`, so the name alone does not show that both are there.
+  doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
+  doAssert not ok(Inflated(status: isTruncated))
 
 checkWriters()
 checkReaders()
