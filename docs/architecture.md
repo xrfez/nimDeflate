@@ -6,8 +6,10 @@
 - `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
   wrapper.
 - `src/nimDeflate/pieceblocks.nim` resumes raw Deflate blocks with caller-owned buffers and a 32 KiB history ring.
-- `src/nimDeflate/pieces.nim` drives that block decoder for raw Deflate and zlib
-  streams supplied in pieces.
+- `src/nimDeflate/pieces.nim` drives that block decoder for raw Deflate, zlib and
+  gzip streams supplied in pieces.
+- `src/nimDeflate/piecegzip.nim` reads gzip headers and trailers across buffer
+  boundaries and tracks each member's CRC-32 and size.
 - `src/nimDeflate/private/inflatekernel.nim` provides the bit reader, Huffman symbol
   decoder and fast loop used by `inflate` and `pieceblocks`.
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
@@ -38,7 +40,7 @@ the kernel. The raw decoder reads stored, fixed and dynamic blocks. The
 whole-buffer zlib entry points check the wrapper header, delegate to the raw
 decoder, and validate Adler-32 and the end of the stream.
 
-`pieces` uses `pieceblocks` and `adler32` to decode into successive buffers.
+`pieces` uses `pieceblocks`, `adler32` and `piecegzip` to decode into successive buffers.
 The caller advances input by `consumed` and takes the `written` bytes on each
 call. `used` is the stream offset reached and can lag accepted input while a
 field is incomplete. A bad zlib header leaves `used` at zero. A missing or
@@ -51,6 +53,15 @@ It accepts the trailer byte by byte. After a valid trailer it waits for
 `final` or reports `isTrailing` if another byte arrives. Take the written
 bytes on every return, also when the stream ends in `isNoChecksum`. Until
 `isOk` they are unverified.
+
+For gzip, the decoder skips optional header fields without storing them and
+checks the header CRC when present. Each member starts with empty history, a
+new CRC-32, and a length counted modulo 2³². The output limit and total span
+all members. After a verified trailer, the decoder holds a split magic byte
+or accepts tentative zero padding. It reports `isOk` only on `final`. A bad or
+cut member header leaves `used` at the member start. A bad or short trailer
+leaves it at the end of the blocks. A nonzero suffix other than a new member
+gives `isTrailing` at the end of the last verified trailer.
 
 `decodeBlocks` starts a fresh match history at the supplied output offset and
 leaves spare space in the destination. The raw wrapper trims a growing sequence

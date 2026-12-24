@@ -156,7 +156,7 @@ proc reusedBuffers(format: InflateFormat, src: var seq[byte]) =
   doAssert last.state == fsDone and last.status == isOk and last.written == 4 and
     dst == [65'u8, 65, 65, 65], "reusing released buffers changed the output"
 
-proc schedules(format: InflateFormat) =
+proc schedules(format: range[ifRaw .. ifZlib]) =
   proc expected(src: openArray[byte], limit: int): Inflated =
     case format
     of ifRaw:
@@ -215,7 +215,7 @@ proc main*() =
   headerFailures()
   blockFailures()
   checksumCuts()
-  for format in InflateFormat:
+  for format in ifRaw .. ifZlib:
     schedules(format)
   echo "Inflater bytes: ", sizeof(Inflater)
 

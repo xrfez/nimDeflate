@@ -22,6 +22,7 @@ proc checkSchedule*(
     dst: var seq[byte],
     late = false,
     needsFinal = false,
+    allowsTrailingLookahead = false,
 ) =
   var
     inPos, outPos = 0
@@ -31,7 +32,12 @@ proc checkSchedule*(
   for _ in 0 .. raw.len + want.data.len + 3:
     dst[room] = 0xA5
     let r =
-      resume(s, raw.toOpenArray(inPos, inEnd - 1), dst.toOpenArray(0, room - 1), final)
+      if inPos < inEnd:
+        resume(
+          s, raw.toOpenArray(inPos, inEnd - 1), dst.toOpenArray(0, room - 1), final
+        )
+      else:
+        resume(s, [], dst.toOpenArray(0, room - 1), final)
     doAssert r.consumed in 0'i64 .. (inEnd - inPos).int64,
       name & ": input count exceeds buffer"
     doAssert r.written in 0'i64 .. room.int64, name & ": output count exceeds buffer"
@@ -50,7 +56,7 @@ proc checkSchedule*(
         name & ": got " & $r.status & ", expected " & $want.status
       doAssert outPos == want.data.len, name & ": output length differs"
       doAssert r.used == want.used.int64, name & ": terminal used differs"
-      if r.status in {isOk, isTrailing}:
+      if r.status == isOk or (r.status == isTrailing and not allowsTrailingLookahead):
         doAssert inPos == want.used, name & ": accepted input past stream end"
       if needsFinal and r.status == isOk:
         doAssert final, name & ": reported isOk before final"
@@ -103,15 +109,16 @@ proc everyCut*(raw: openArray[byte], size: int, name: string, expected, check: a
     )
     if i < raw.len:
       let short = expected(raw.toOpenArray(0, i - 1), room)
-      check(
-        raw.toOpenArray(0, i - 1),
-        room,
-        short,
-        Cuts(firstIn: 1, firstOut: room, inChunk: raw.len, outChunk: room),
-        name,
-        dst,
-        late = true,
-      )
+      for late in [false, true]:
+        check(
+          raw.toOpenArray(0, i - 1),
+          room,
+          short,
+          Cuts(firstIn: 1, firstOut: room, inChunk: raw.len, outChunk: room),
+          name,
+          dst,
+          late,
+        )
   for o in 0 .. room:
     check(
       raw,
