@@ -1,11 +1,13 @@
-## The parts of tools/fuzz.nim that need no clang: the run time it accepts and which runs
-## count as failed.
+## The parts of tools/fuzz.nim that need no clang: the run time it accepts, the limits it
+## passes to libFuzzer and which runs count as failed.
 ##
 ## Seen to fail: without `result < 1` in `seconds`, "0 s was accepted"; without
 ## `inputs.len == 0` in `report`, "a saved slow input passed"; without `code == 0` there,
-## "exit code 1 passed".
+## "exit code 1 passed"; without `args.len > 1` in `seconds`, "1 2 s was accepted"; with
+## `-report_slow_units=11`, "slow units are not reported at the timeout"; without the
+## memory limit in `limits`, "the replay lacks the memory limit".
 
-import std/[assertions, os, tempfiles]
+import std/[assertions, os, strutils, tempfiles]
 
 import ../tools/fuzz
 
@@ -18,7 +20,18 @@ block run_time:
       discard seconds(args)
     except ValueError:
       accepted = false
-    doAssert not accepted, args[0] & " s was accepted"
+    doAssert not accepted, args.join(" ") & " s was accepted"
+
+block limits_passed:
+  for target in ["fdeflate", "finflate"]:
+    let flags = runFlags(target).split(' ')
+    doAssert "-timeout=10" in flags
+    doAssert "-report_slow_units=10" in flags,
+      "slow units are not reported at the timeout"
+  let command = replay("dir", "fdeflate", "input").split(' ')
+  doAssert "-timeout=10" in command
+  doAssert "-rss_limit_mb=1024" in command, "the replay lacks the memory limit"
+  doAssert "-rss_limit_mb=1024" in runFlags("fdeflate").split(' ')
 
 block what_fails:
   let folder = createTempDir("nimDeflate-tfuzztool-", "")

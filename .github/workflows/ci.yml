@@ -26,6 +26,8 @@ jobs:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-linux
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
@@ -33,13 +35,13 @@ jobs:
       # Safe here: CI has no bind-mounted sibling repositories.
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
-      - run: nim depsCheck
       # Compiles only what changed since an older run of the same compiler.
       - uses: actions/cache@v4
         with:
           path: nimcache-linux
           key: nimcache-linux-2.4.2-${{ github.sha }}
           restore-keys: nimcache-linux-2.4.2-
+      - run: nim depsCheck
       - name: nph, the formatter tformat checks with (keep in step with the nim-dev image)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" https://github.com/arnetheduck/nph/releases/download/v0.7.0/nph-linux_x64.tar.gz
@@ -47,12 +49,9 @@ jobs:
           mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Tests (the format guard included)
-        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
         run: nim test
       - run: nim nimPortable
-        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
       - name: Docs build
-        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux' }
         run: nim docs
 
   windows-tests:
@@ -68,6 +67,8 @@ jobs:
         with: { nim-version: '2.4.2' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      # For tests/tester.nim, which reads XDG_CACHE_HOME here too and keeps the tests' compile
+      # caches under it. Nim itself does not read it on Windows.
       - uses: actions/cache@v4
         with:
           path: nimcache-win
@@ -115,6 +116,8 @@ jobs:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-linux32
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
@@ -128,12 +131,12 @@ jobs:
           restore-keys: nimcache-linux32-2.4.2-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
-      # tdeps, tformat and ttester check the tools, not the library: the other jobs run them. tpages
-      # compiles the pages' examples for the host, not for 32 bits: the Linux job does that already.
+      # tdeps, tformat, tfuzztool and ttester check the tools, not the library: the other jobs run
+      # them. tpages compiles the pages' examples for the host, not for 32 bits: the Linux job does
+      # that already.
       - name: Tests as a 32-bit program
-        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-linux32' }
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tpages|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
 
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
@@ -141,6 +144,8 @@ jobs:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-24.04      # as contrib/devcontainer: its clang is 18, like the library below
     timeout-minutes: 45
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-sanitizers
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
@@ -161,13 +166,12 @@ jobs:
           mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Tests under AddressSanitizer and UndefinedBehaviorSanitizer
-        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-sanitizers' }
         run: nim asan
       # TMPDIR: where `nim fuzz` makes its folder, so that the step below finds it.
       - name: Fuzz targets
+        if: ${{ !cancelled() }}    # after a failed `nim asan` too; the job stays red
         env:
           TMPDIR: ${{ runner.temp }}/fuzz
-          XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-sanitizers
         run: mkdir -p "$TMPDIR" && nim fuzz 60
       - name: Keep the inputs found
         if: failure()
