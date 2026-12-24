@@ -9,7 +9,8 @@
 ## widths go first, run-length packed and Huffman-coded themselves
 ## (`DynamicHeader`).
 
-from std/bitops import fastLog2
+from std/bitops import countTrailingZeroBits, fastLog2
+from std/endians import littleEndian64
 from std/math import nextPowerOfTwo
 from ./adler32 import adler32
 from ./crc32 import crc32
@@ -89,6 +90,23 @@ func bucket(src: openArray[byte], pos: int): int {.inline.} =
     (src[pos].uint32 shl 16) or (src[pos + 1].uint32 shl 8) or src[pos + 2].uint32
   result = int((key * 0x9E3779B1'u32) shr 17)
 
+proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline.} =
+  # The caller limits the later position to the block end. Since candidate
+  # precedes pos, the same check keeps both loads inside src.
+  result = 0
+  while result <= limit - 8:
+    var left, right: uint64
+    copyMem(addr left, addr src[candidate + result], 8)
+    copyMem(addr right, addr src[pos + result], 8)
+    let difference = left xor right
+    if difference != 0:
+      var ordered: uint64
+      littleEndian64(addr ordered, addr difference)
+      return result + (countTrailingZeroBits(ordered) shr 3)
+    result += 8
+  while result < limit and src[candidate + result] == src[pos + result]:
+    inc result
+
 proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int): Match =
   result = Match(length: 1)
   let limit = min(MaxMatch, stop - pos)
@@ -111,9 +129,7 @@ proc longest[T](h: var History[T], src: openArray[byte], pos, stop, depth: int):
         break
       # A longer match must agree at the first byte beyond the best so far.
       if src[candidate + best] == src[pos + best]:
-        var n = 0
-        while n < limit and src[candidate + n] == src[pos + n]:
-          inc n
+        let n = matchLength(src, candidate, pos, limit)
         if n > best:
           best = n
           result = Match(length: n, distance: pos - candidate)
