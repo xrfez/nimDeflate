@@ -2,7 +2,8 @@
 # check included), the portable build and the docs build. Windows and macOS each run the suite
 # natively, because the library promises both and path names, line endings and system libraries
 # differ there; neither checks the formatting, which one platform is enough for. 32-bit Linux runs
-# the library's tests as a 32-bit program, to check its size arithmetic with a 32-bit int. Every
+# the library's tests as a 32-bit program, to check its size arithmetic with a 32-bit int. The
+# sanitizers job runs the suite under them and then the fuzz targets, on Linux. Every
 # job is skipped in a private repository, where the minutes are billed; in a public one they are
 # free.
 name: CI
@@ -130,6 +131,44 @@ jobs:
         run: |
           names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
+
+  # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
+  sanitizers:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: '2.4.2' }
+      - name: Fetch dependencies
+        run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim
+          key: nimcache-sanitizers-2.4.2-${{ github.sha }}
+          restore-keys: nimcache-sanitizers-2.4.2-
+      - name: clang with its sanitizers and libFuzzer
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev
+      - name: nph, which tformat needs (keep in step with the nim-dev image)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" https://github.com/arnetheduck/nph/releases/download/v0.7.0/nph-linux_x64.tar.gz
+          echo "1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Tests under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: nim asan
+      # TMPDIR: where `nim fuzz` makes its folder, so that the step below finds it.
+      - name: Fuzz targets
+        env: { TMPDIR: '${{ runner.temp }}/fuzz' }
+        run: mkdir -p "$TMPDIR" && nim fuzz 60
+      - name: Keep the inputs found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-inputs
+          path: ${{ runner.temp }}/fuzz/*/found/
+          if-no-files-found: ignore
 
   container:                           # contrib/devcontainer works for someone who just cloned this
     if: ${{ !github.event.repository.private }}   # free on public repositories only
