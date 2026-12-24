@@ -2,69 +2,60 @@
 
 ## Unreleased
 
-- Without Nim installed you can build and test in a container, with an editor that reads
-  devcontainer files or with Docker alone. See `contrib/devcontainer`. In the container
-  git accepts a repository that belongs to another user, which is how one on a Windows
-  drive looks from inside.
-
-- Added task guides, a status reference, and a generated API reference.
-
-### Text
-
-- Every call takes text as well as bytes: a `string`, a slice of one, or an array or `seq`
-  of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)` compile.
-- `toString` gives the decoded bytes of a result as a `string`.
-- The six writing calls declare `{.raises: [].}`, as the reading calls do.
-- A call kept in a variable now needs its type spelled out. `let pack = gzip` no longer
-  compiles, since every call has two forms, and the type selects the one for bytes:
-
-  ```nim fragment
-  let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
-    nimcall, raises: []
-  .} = gzip
-  ```
-
 ### Reading
 
-- Unpack a file or stream larger than memory: `initInflater` and `feed` decode raw
-  Deflate, zlib and gzip a buffer at a time, under an output limit. A caller works
-  with the types `Inflater`, `FeedResult` and `FeedState`. `status` is never `isOk`
-  before the end. `ok` tells a finished, verified stream. `DeflateFormat` names the
-  format. See `docs/guide/large-files.md`.
-- Decoding in pieces takes fewer instructions for matches the fast loop leaves
-  to the careful loop, especially with small buffers.
-- Speed up zlib reads and writes on larger buffers with a faster Adler-32 checksum,
-  including in programs compiled for `x86-64-v3`.
-- Decoding into a growing result takes fewer instructions when the last growth
-  stops at the limit or an oversized buffer is released.
+- `initInflater` and `feed` decode raw Deflate, zlib and gzip a buffer at a time under
+  an output limit, so a file or stream can be larger than memory. Choose a `DeflateFormat`
+  and use the `FeedState` in each `FeedResult` to decide what to do next. `status` is
+  never `isOk` before the end, and `ok` reports a finished, verified stream. See
+  [decode in pieces](docs/guide/large-files.md).
+  `feed` takes fewer instructions on compressed text, especially with small buffers.
+  Decoding into a growing result takes fewer instructions when the last growth stops
+  at the limit or an oversized buffer is released.
 
 ### Writing
 
-- `addDeflate`, `addDeflateRaw` and `addGzip` accept their target, or a slice of it, as
-  the source, as in `addGzip(s, s)`. Until now that could read freed memory.
-- Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
-- Text and JSON compress faster at levels 6 and 7 with a shorter second match search.
-- Sizes from `deflate`, `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw` and
-  `addGzip` changed, and the compressed bytes differ from 0.5.0. At levels 4 to 9
-  a three-byte match is taken only within 4,096 bytes, as in zlib.
-  - JSON sizes stay within 0.2% of 0.5.0 at level 6 and are 0.6% smaller at
-    level 7, 0.8% at level 4, 1.3% at level 5, and 1.6 to 1.8% at levels 8
-    and 9. Base64 and noisy RGBA images come out about 2% smaller. Plain text
-    is about half a percent smaller. Logs stay within half a percent at
-    levels 6 and 7. Drawings in flat colours come out up to 7% smaller.
-  - Noisy 8-bit grayscale images come out up to 8% larger, noisy 16-bit
-    images and audio about half a percent, at the size zlib gives.
-  - At levels 1 to 3, sizes stay within about half a percent of 0.5.0's, and
-    drawings in flat colours within 2%. Large inputs that are almost entirely
-    repetition are excepted, not only zeros.
-  - 4 MiB of zeros comes out 17% smaller, and 4 MiB of one repeated RGBA pixel
-    18% smaller, at levels 1 to 9. Other such inputs also come out smaller.
-  - A file that changes its kind of data midway can come out about 3 KB larger
-    for each change.
+- `addDeflate`, `addDeflateRaw` and `addGzip` accept their target or a slice of it as
+  the source, as in `addGzip(s, s)`. The input is copied before the target grows.
+- Compression compares matches eight bytes at a time to speed up the search.
+  Levels 6 and 7 trade a little size for speed on some inputs by shortening the
+  second match search, which speeds up text and JSON compression.
+- Compressed bytes differ from 0.5.0. At levels 4 to 9 a three-byte match is taken
+  only within 4,096 bytes, as in zlib.
+  Across three seeds, JSON is 0.8% smaller at level 4, 1.3% smaller at 5, 0.2%
+  larger at 6 (the default), 0.6% smaller at 7, and 1.6% to 1.8% smaller at 8 and 9.
+  Plain text is about 0.35% smaller at levels 6 and 7 and about 0.5% smaller
+  at 4, 5, 8 and 9. Logs are 0.4% smaller at level 4, 0.3% smaller at 5, 0.1%
+  larger at 6, 0.3% smaller at 7, and 0.7% smaller at 8 and 9. DNA with repeats is
+  0.75% larger at level 7, matching zlib. Noisy 8-bit grayscale images are up to
+  8% larger, and noisy 16-bit images and audio about 0.5% larger, also at zlib's
+  size. Base64 and noisy RGBA images are about 2% smaller, and drawings in flat
+  colours are up to 7% smaller.
+- At levels 1 to 3, sizes usually stay within about 0.5% of 0.5.0, and within 2%
+  for drawings in flat colours. Large, highly repetitive inputs can shrink much more.
+  At levels 1 to 9, 4 MiB of zeros shrinks by 17% and 4 MiB of a repeated RGBA pixel
+  by 18%. A file that changes its kind of data can grow by about 3 KB for each change.
+- A faster Adler-32 speeds up zlib reads and writes on larger buffers, including
+  in programs compiled for `x86-64-v3`. Processing CRC-32 in 16-byte blocks speeds
+  up gzip reads and writes.
 
-### gzip
+### Text
 
-- Process CRC-32 in 16-byte blocks to speed up gzip reads and writes.
+- Every call that takes bytes also accepts a `string`, a slice of one, or an array
+  or `seq` of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)`
+  compile. `toString` gives the decoded bytes of a result as a `string`. The six
+  writing calls declare `{.raises: [].}`, as the reading calls do.
+- With two forms of `gzip`, `let pack = gzip` is ambiguous. An explicit proc type
+  selects the byte form.
+  `let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.nimcall, raises: [].} = gzip`.
+  For text, wrap the call in a proc such as `proc (s: string): seq[byte] = gzip(s)`.
+
+### Guides and builds
+
+Added task guides, a status reference, and a generated API reference. Build and test
+without installing Nim using Docker or an editor that reads devcontainer files. See
+`contrib/devcontainer`. Git inside the container accepts repositories owned by another
+user, including those mounted from a Windows drive.
 
 ## 0.5.0 (2026-12-24)
 
