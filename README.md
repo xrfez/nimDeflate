@@ -103,3 +103,6 @@ See the
 Needs a checkout of the repository.
 
     nim test
+
+Without Nim on your machine: [contrib/devcontainer](contrib/devcontainer/README.md) is a
+small container that has what is needed, for your editor or for Docker alone.
