@@ -5,6 +5,7 @@
 ## The CRC and block tests failed to compile without crc32 and decodeBlocks.
 ## Allowing a distance into the preceding output in either loop accepted a match
 ## at the start of a new stream. Trimming per stream discarded spare room.
+## Writing consecutive members failed to compile before addGzip was exported.
 
 import std/[assertions, monotimes, sequtils, strutils, times]
 import nimDeflate
@@ -99,6 +100,18 @@ block members:
     check(A & tail, isTrailing, Abc, 23, 4)
   for tail in [bytes("1f"), bytes("1f8b")]:
     check(A & tail, isTruncated, Abc, 23)
+
+block appendedMembers:
+  let suffix = [byte('d'), byte('e'), byte('f')]
+  var buf: seq[byte] = @[]
+  addGzip(buf, Abc)
+  addGzip(buf, suffix, level = 0)
+  check(buf, isOk, Both, buf.len)
+
+  var text = ""
+  addGzip(text, Abc)
+  addGzip(text, suffix, level = 0)
+  check(text.toOpenArrayByte(0, text.high), isOk, Both, text.len)
 
 block cuts:
   let stream = A & B

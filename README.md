@@ -1,12 +1,13 @@
 # nimDeflate
 
-nimDeflate reads and writes zlib (RFC 1950) and raw Deflate (RFC 1951) streams.
-It also reads gzip (RFC 1952). It uses pure Nim with no external dependencies.
+nimDeflate reads and writes zlib (RFC 1950), raw Deflate (RFC 1951), and gzip
+(RFC 1952) streams. It uses pure Nim with no external dependencies.
 
 - Reading is for untrusted input. It never writes past the destination and never
   raises. Every failure is a status.
-- Writes zlib and raw Deflate streams with compression levels 0 to 9 (default 6).
+- Writes zlib, raw Deflate, and gzip with compression levels 0 to 9 (default 6).
   Level 0 stores the input verbatim inside the stream.
+- Writes deterministic gzip members with a fixed header and no filename or timestamp.
 - Reads stored, fixed-Huffman, and dynamic-Huffman blocks.
 - Reads all members of a gzip file into one output. Each member has its own CRC-32
   and length check. Only zero padding is accepted after the last member.
@@ -27,7 +28,7 @@ It also reads gzip (RFC 1952). It uses pure Nim with no external dependencies.
 
 ## Not yet
 
-Writing is missing gzip, streaming, and preset dictionaries.
+Writing is missing streaming and preset dictionaries.
 Reading is missing streaming and preset dictionaries.
 
 ## Install
@@ -74,19 +75,22 @@ else:
 
 Use `inflateRaw` or `inflateRawInto` for input without the zlib wrapper.
 
-## Read a gzip file
+## Write and read gzip
 
 ```nim
 import nimDeflate
 
-let member = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 0x4b, 0x4c, 0x4a, 6, 0,
-              0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0]
-let decoded = gunzip(@member & @member, limit = 100)
+let data = [byte('h'), byte('i')]
+let packed = gzip(data)
+let decoded = gunzip(packed, limit = 100)
 if decoded.ok:
-  echo decoded.data.len # 6
+  echo char(decoded.data[0]), char(decoded.data[1]) # hi
 else:
   echo describe(decoded.status)
 ```
+
+Use `addGzip(dst, src)` to append a gzip member to a string or byte sequence.
+The source and destination must use separate storage.
 
 The limit and optional `sizeHint` count bytes across all members. If a later member
 fails, `data` still holds the earlier output and the bytes decoded before the error.
