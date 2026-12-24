@@ -1,13 +1,17 @@
 ## All six Nim readers decode streams made by zlib. zlib reads each Nim writer's output to
 ## the exact end. Cut and changed streams of both writers get the same verdict from zlib
-## and from us. For an accepted stream the data and the bytes used are equal. For a
-## refused one, what zlib gave before it stopped is the beginning of our data.
+## and from us. For an accepted stream both readers match zlib's data and bytes used.
+## The script marks refusal with `used` zero, including trailing bytes in exact mode.
+## On refusal the growing reader must contain zlib's entire decoded prefix. The fixed
+## reader matches that prefix up to its written length and may fall short on `isTooLong`.
 ## Nim writes requests, one Python process answers, and Nim compares the results.
 ## Without Python 3.8 or newer with zlib, skip locally and fail if CI is set.
 ## The gzip comparisons failed to compile without gunzip and gunzipInto.
 ## The writer comparison failed to compile without gzip and addGzip.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
-## The refused comparison failed when a failed decode returned its first byte changed.
+## Each reader's refused comparison failed when its first byte was changed on failure.
+## The fixed comparison also failed when the reader reported one fewer byte on failure.
+## Removing either gzip trailer check (CRC or length) let a bad Nim-written stream through.
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
 import nimDeflate
@@ -154,11 +158,18 @@ proc checkDamage(f: File, window: int, label: string) =
         context & " input " & $stream
       doAssert fixed.used == used and fixed.written == data.len and dst == data, context
     else:
-      # zlib gives no `used` here, and loses the output of the call that raises,
-      # so its data is only a prefix. `limit` is never below its length, so
-      # reaching our limit cannot make ours the shorter one.
+      # The script marks refusal with `used` zero, including trailing bytes in exact mode.
+      # zlib loses the output of the call that raises. The growing reader compares the
+      # entire prefix because its limit covers it. The fixed reader compares the overlap
+      # and may fall short on `isTooLong`.
       doAssert decoded.data.len >= data.len and decoded.data[0 ..< data.len] == data,
         context & " " & $decoded.status & " prefix " & $data.len & " input " & $stream
+      let n = min(fixed.written, data.len)
+      doAssert n == data.len or fixed.status == isTooLong,
+        context & " fixed " & $fixed.status & " wrote " & $n & " of " & $data.len &
+          " prefix bytes"
+      doAssert dst[0 ..< n] == data[0 ..< n],
+        context & " fixed " & $fixed.status & " prefix " & $n & " input " & $stream
 
 proc checkWritten(f: File, input: Sample, label: string) =
   for path in ["return", "append bytes", "append string"]:
