@@ -135,7 +135,7 @@ jobs:
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
   sanitizers:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04      # as contrib/devcontainer: its clang is 18, like the library below
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
