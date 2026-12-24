@@ -443,7 +443,13 @@ proc resumeBlocks*(
   ## offer more bytes or signal `final` with empty input. A finished raw stream
   ## leaves any suffix unaccepted. Further calls return zero deltas.
   let room = min(dst.len.int64, s.limit - s.total).int
-  let step = s.decode(src, dst.toOpenArray(0, room - 1), result.written)
+  # An empty destination may have no storage; a view of it adds zero to null.
+  let step =
+    if unlikely(room == 0):
+      var none: array[0, byte]
+      s.decode(src, none, result.written)
+    else:
+      s.decode(src, dst.toOpenArray(0, room - 1), result.written)
   if step == bsNeedInput and final:
     discard s.finish(isTruncated)
   result.stop =
