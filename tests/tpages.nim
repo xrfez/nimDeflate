@@ -13,10 +13,11 @@
 ## fences also ran, and an example without its own import failed to compile.
 ## Changing a fence to ```nim extra, ```nim,extra or ```nim fragment more made this
 ## test fail with the page name.
+## Catching the fence's assertion under `nim asan` leaked the strings `blockKind`
+## built (LeakSanitizer: 608 bytes in 8 objects). A Defect ends the program, so the
+## check stays for an ordinary run and is left out when `nimDeflateSanitize` is defined.
 ## Removing the heading assertion made the missing-heading checks fail.
-## Catching that assert under `nim asan` leaked the strings `blockKind` built
-## (LeakSanitizer: 608 bytes in 8 objects). A Defect ends the program, so the
-## check stays for an ordinary run and is left out under the sanitizer.
+## Counting a trailing line end as its own line failed a README of exactly 150 lines.
 
 import std/[algorithm, os, osproc, sequtils, sets, strutils, tables, tempfiles]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -198,7 +199,8 @@ proc main*() =
     checkLink(root, index, "#no-such-heading")
   checkLinks(root, index, pages)
 
-  doAssert readFile(readme).countLines <= ReadmeLines,
+  let text = readFile(readme)
+  doAssert text.countLines - ord(text.endsWith('\n')) <= ReadmeLines,
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
   doAssert readme.links.anyIt(it.split('#', maxsplit = 1)[0] == "docs/index.md"),
     "README.md does not lead to docs/index.md"
@@ -208,8 +210,8 @@ proc main*() =
       "docs/api.md is out of date: run `nim apidoc`"
 
   # Catching AssertionDefect does not destroy blockKind's strings. `nim asan`
-  # passes these defines; an ordinary run still checks the refusal.
-  when not (defined(useMalloc) and defined(noSignalHandler)):
+  # defines nimDeflateSanitize; an ordinary run still checks the refusal.
+  when not defined(nimDeflateSanitize):
     doAssertRaises(AssertionDefect):
       discard blockKind("fixture", ["nim,extra"])
     doAssertRaises(AssertionDefect):

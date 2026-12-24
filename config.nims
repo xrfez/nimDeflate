@@ -45,8 +45,9 @@ task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
 
 task asan, "Run the tests under AddressSanitizer and UndefinedBehaviorSanitizer (clang)":
   # Without -fno-sanitize-recover an undefined behaviour is printed and the run still passes.
+  # nimDeflateSanitize names this run. useMalloc and noSignalHandler alone do not.
   selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim " &
-    "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
+    "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler -d:nimDeflateSanitize --debugger:native " &
     "--passC:-fsanitize=address,undefined --passC:-fno-sanitize-recover=undefined " &
     "--passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined'"
 
