@@ -12,8 +12,10 @@
 ### Reading
 
 - Unpack a file or stream larger than memory: `initInflater` and `feed` decode raw
-  Deflate, zlib and gzip a buffer at a time, under an output limit, and `ok` tells a
-  finished, verified stream. `DeflateFormat` names the format. See `docs/guide/large-files.md`.
+  Deflate, zlib and gzip a buffer at a time, under an output limit. A caller works
+  with the types `Inflater`, `FeedResult` and `FeedState`. `status` is never `isOk`
+  before the end. `ok` tells a finished, verified stream. `DeflateFormat` names the
+  format. See `docs/guide/large-files.md`.
 - Speed up zlib reads and writes on larger buffers with a faster Adler-32 checksum,
   including in programs compiled for `x86-64-v3`.
 - Decoding into a growing result takes fewer instructions when the last growth
@@ -22,9 +24,9 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
-- Sizes from `deflate`, `deflateRaw` and `gzip` changed, and the compressed
-  bytes differ from 0.5.0. At levels 4 to 9 a three-byte match is taken only
-  within 4,096 bytes, as in zlib.
+- Sizes from `deflate`, `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw` and
+  `addGzip` changed, and the compressed bytes differ from 0.5.0. At levels 4 to 9
+  a three-byte match is taken only within 4,096 bytes, as in zlib.
   - JSON comes out 1 to 2% smaller at levels 4 to 9 (0.8% at 4, 1.3% at 5,
     1.6 to 1.8% at 6 to 9). Base64 and noisy RGBA images come out about 2%
     smaller. Logs and plain text about half a percent, drawings in flat
@@ -34,8 +36,8 @@
   - At levels 1 to 3, sizes stay within about half a percent of 0.5.0's, and
     drawings in flat colours within 2%. Large inputs that are almost entirely
     repetition are excepted, not only zeros.
-  - Such inputs, for example 4 MiB of zeros or of one repeated pixel, come
-    out 13 to 20% smaller at levels 1 to 9.
+  - 4 MiB of zeros comes out 17% smaller, and 4 MiB of one repeated RGBA pixel
+    18% smaller, at levels 1 to 9. Other such inputs also come out smaller.
   - A file that changes its kind of data midway can come out about 3 KB larger
     for each change.
 
