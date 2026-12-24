@@ -32,26 +32,25 @@ type
     isOk
       ## the stream is complete. A fixed buffer is exactly full, and growing output
       ## can be shorter than the limit.
-    isBadHeader ## the zlib header is wrong or asks for a dictionary
+    isBadHeader ## invalid zlib or gzip header, or a preset dictionary
     isBadBlockType ## a block of type 3
     isBadStored ## a stored block whose length and its complement differ
     isBadTable ## a code set that is over-subscribed or incomplete, or a bad repeat
     isBadCode ## a bit pattern or symbol that no code gives
-    isBadDistance ## a match reaching before the start of the output
-    isTruncated
-      ## the input ends before the zlib header or final Deflate block is complete
-    isNoChecksum ## the final block ended with a missing or incomplete checksum
-    isBadChecksum ## the checksum differs from the output's
+    isBadDistance ## a match reaching before the current stream or member
+    isTruncated ## the input ends before the header or final Deflate block is complete
+    isNoChecksum ## missing or incomplete zlib or gzip trailer
+    isBadChecksum ## wrong checksum or gzip member size
     isTooLong ## the stream exceeds the buffer size or output limit
     isTooShort ## the stream ends before filling the buffer (fixed buffer only)
-    isTrailing ## bytes follow the checksum
+    isTrailing ## unexpected bytes follow a verified stream
 
   InflateResult* = object ## The status and byte counts for a fixed buffer.
     status*: InflateStatus ## outcome of the decode
     written*: int ## bytes written, unverified on `isNoChecksum` or `isBadChecksum`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
 
-  Inflated* = object ## The result of `inflate` or `inflateRaw`.
+  Inflated* = object ## The result of `inflate`, `inflateRaw` or `gunzip`.
     status*: InflateStatus ## outcome of the decode
     data*: seq[byte] ## decoded bytes, possibly partial or unverified on failure
     used*: int ## input bytes consumed up to the end of the stream or the failure
@@ -76,15 +75,15 @@ func describe*(s: InflateStatus): string =
   ## Returns a short description of the decode status.
   case s
   of isOk: "no problem"
-  of isBadHeader: "the zlib header is not valid"
+  of isBadHeader: "the stream header is not valid"
   of isBadBlockType: "a block has the reserved type"
   of isBadStored: "a stored block's length does not match its check"
   of isBadTable: "a Huffman table is not valid"
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
-  of isNoChecksum: "the stream checksum is missing or incomplete"
-  of isBadChecksum: "the stream checksum does not match"
+  of isNoChecksum: "the checksum trailer is missing or incomplete"
+  of isBadChecksum: "the checksum or decoded size does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
   of isTrailing: "there are bytes after the end of the data"

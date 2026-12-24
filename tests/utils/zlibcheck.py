@@ -1,12 +1,14 @@
 """Nim sends a damage flag, an input blob and 60 streams per sample. A blob
 is a little-endian uint32 length followed by that many bytes.
 
-Return 700 zlib streams (levels 0..9, five strategies, window bits 9..15,
-wrapped then raw). Then decode the Nim streams in order (levels 0..9,
-wrapped then raw, return value then byte and string appends). Each reply
+Return 750 streams (levels 0..9, five strategies, window bits 9..15,
+wrapped then raw, then one gzip stream with window 31). Then decode the Nim
+streams in order (levels 0..9, wrapped then raw, return value then byte
+and string appends). Each reply
 gives the bytes used (little-endian uint32, zero on rejection) and an output
 blob. With the flag set, follow each triple of replies with ten damaged
 streams from each writer (Nim then zlib), each with its own reply.
+End each mutated level with ten damaged gzip streams from zlib.
 """
 
 import random
@@ -26,10 +28,9 @@ def write_blob(out, data):
 def compress(out, data):
     for level in range(10):
         for strategy in STRATEGIES:
-            for bits in range(9, 16):
-                for window in (bits, -bits):
-                    encoder = zlib.compressobj(level, wbits=window, strategy=strategy)
-                    write_blob(out, encoder.compress(data) + encoder.flush())
+            for window in (9, -9, 10, -10, 11, -11, 12, -12, 13, -13, 14, -14, 15, -15, 31):
+                encoder = zlib.compressobj(level, wbits=window, strategy=strategy)
+                write_blob(out, encoder.compress(data) + encoder.flush())
 
 
 def decode(stream, window, exact):
@@ -53,7 +54,7 @@ def reply(out, stream, window, *, exact=True):
 def damage(out, stream, window, rng):
     def send(changed):
         write_blob(out, changed)
-        # Nothing may follow a zlib stream. Raw deflate ignores the rest.
+        # The appended nonzero byte is trailing for both wrappers.
         reply(out, changed, window, exact=window > 0)
 
     for _ in range(3):
@@ -73,7 +74,7 @@ def read_blob(src):
     return src.read(size)
 
 
-def check(src, out, mutate, rng):
+def check(src, out, mutate, rng, gzip_rng):
     data = read_blob(src)
     compress(out, data)
     for level in range(10):
@@ -86,6 +87,9 @@ def check(src, out, mutate, rng):
                 encoder = zlib.compressobj(level, wbits=window)
                 damage(out, stream, window, rng)
                 damage(out, encoder.compress(data) + encoder.flush(), window, rng)
+        if mutate:
+            encoder = zlib.compressobj(level, wbits=31)
+            damage(out, encoder.compress(data) + encoder.flush(), 31, gzip_rng)
 
 
 # A complete zlib member alone cannot prove the writer stopped there.
@@ -97,8 +101,9 @@ assert raw_used == len(raw_stream) and raw_data == b"", "raw trailing not locate
 
 with open(sys.argv[1], "rb") as requests, open(sys.argv[2], "wb") as answers:
     rng = random.Random(8128)
+    gzip_rng = random.Random(1952)
     while True:
         flag = requests.read(1)
         if not flag:
             break
-        check(requests, answers, flag == b"\x01", rng)
+        check(requests, answers, flag == b"\x01", rng, gzip_rng)

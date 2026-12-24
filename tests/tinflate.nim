@@ -34,6 +34,7 @@
 ## A cut checksum that gives `isTruncated` again fails `r.status == isNoChecksum`
 ## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoChecksum)`
 ## and `describe(isBadChecksum)` fail to compile with the old status names.
+## The zlib-only header message also failed the description check.
 ##
 ## The first-level tables hold as many entries as the longest code needs. With the lookup
 ## of `decodeSym` masked to 10 bits whatever the set, a stream with one distance code of
@@ -670,8 +671,9 @@ proc main*() =
         let st = status(z.toOpenArray(0, cut - 1), data.len)
         doAssert st == isTruncated, "cut at " & $cut & " of " & $z.len & ": " & $st
   block missing_checksum:
-    doAssert describe(isBadChecksum) == "the stream checksum does not match"
-    doAssert describe(isNoChecksum) == "the stream checksum is missing or incomplete"
+    doAssert describe(isBadHeader) == "the stream header is not valid"
+    doAssert describe(isBadChecksum) == "the checksum or decoded size does not match"
+    doAssert describe(isNoChecksum) == "the checksum trailer is missing or incomplete"
     for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:
       for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
         let blockEnd = z.len - 4

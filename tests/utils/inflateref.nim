@@ -85,15 +85,15 @@ func describe*(s: InflateStatus): string =
   ## A short phrase for a refusal, for a caller's message.
   case s
   of isOk: "no problem"
-  of isBadHeader: "the zlib header is not valid"
+  of isBadHeader: "the stream header is not valid"
   of isBadBlockType: "a block has the reserved type"
   of isBadStored: "a stored block's length does not match its check"
   of isBadTable: "a Huffman table is not valid"
   of isBadCode: "a Huffman code is not valid"
   of isBadDistance: "a match reaches before the start of the data"
   of isTruncated: "the compressed data ends too soon"
-  of isNoChecksum: "the stream checksum is missing or incomplete"
-  of isBadChecksum: "the stream checksum does not match"
+  of isNoChecksum: "the checksum trailer is missing or incomplete"
+  of isBadChecksum: "the checksum or decoded size does not match"
   of isTooLong: "the data is longer than it should be"
   of isTooShort: "the data is shorter than it should be"
   of isTrailing: "there are bytes after the end of the data"
