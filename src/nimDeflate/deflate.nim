@@ -101,6 +101,10 @@ proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline
     let difference = left xor right
     if difference != 0:
       var ordered: uint64
+      # The swap (nothing on a little-endian machine) puts the first byte of
+      # the source into the low bits, so the trailing zero bits divided by
+      # eight count the equal bytes before the first difference; without it a
+      # big-endian machine would count from the wrong end.
       littleEndian64(addr ordered, addr difference)
       return result + (countTrailingZeroBits(ordered) shr 3)
     result += 8
