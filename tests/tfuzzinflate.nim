@@ -29,7 +29,7 @@ proc checkNoHistory(tail: int) =
   var w = BitWriter()
   w.putFixed(@[Token(value: 3, dist: 3)] & repeat(Token(value: ord('d')), tail), true)
   let header = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
-  # The trailer that would be right if the match could copy "abc".
+  # CRC-32 and length of "abc". Fits the second member only when `tail` is 0.
   let trailer = @[0xc2'u8, 0x41, 0x24, 0x35, 3, 0, 0, 0]
   let file = header & deflateFixed(data) & trailer & header & w.finish() & trailer
   var dst = newSeq[byte](6 + tail)
