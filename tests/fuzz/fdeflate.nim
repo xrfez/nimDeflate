@@ -1,25 +1,17 @@
 ## libFuzzer target for the compressor. The first byte gives the level, the second
 ## how far the rest is repeated and at what distance (see `probeDeflate`).
 ##
-## Build from the package root, with W set to a writable scratch directory.
-##
-##   nim c --path:src --cc:clang --panics:on --noMain:on -d:noSignalHandler -d:useMalloc -g \
-##     -d:release --passC:"-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined" \
-##     --passC:"-fno-sanitize-coverage=trace-cmp" \
-##     --passL:"-fsanitize=fuzzer,address,undefined" -o:"$W/fdeflate" tests/fuzz/fdeflate.nim
-##   mkdir -p "$W/corpus"
-##   printf '\006\000the cat sat on the mat' > "$W/corpus/text"
-##   printf '\001\016\000' > "$W/corpus/run"
-##   printf '\011\331' > "$W/corpus/far"
-##   "$W/fdeflate" -max_len=4096 -len_control=0 -max_total_time=300 -rss_limit_mb=1024 "$W/corpus"
-##
-## A sanitizer report ends the run. Comparison tracing is off: in the match search it costs most of the speed.
+## `nim fuzz [SECONDS]`, run from the package root, builds this target, seeds it and runs
+## it (tools/fuzz.nim holds the flags, the seeds and the limits). A finding fails the run.
 ##
 ## `-d:fuzzStandalone` builds a program that replays the files named by its arguments
-## without libFuzzer:
+## without libFuzzer, here with the same sanitizers. W is a writable scratch directory
+## and INPUT a saved file:
 ##
-##   nim c --path:src --panics:on -d:fuzzStandalone -o:"$W/replay" tests/fuzz/fdeflate.nim
-##   "$W/replay" "$W/corpus/text"
+##   nim c --path:src --cc:clang --panics:on -d:fuzzStandalone -d:useMalloc -d:noSignalHandler \
+##     -g -d:release --passC:"-fsanitize=address,undefined -fno-sanitize-recover=undefined" \
+##     --passL:"-fsanitize=address,undefined" -o:"$W/replay" tests/fuzz/fdeflate.nim
+##   "$W/replay" INPUT
 ##
 ## tests/tfuzzdeflate.nim exercises the same probe deterministically.
 

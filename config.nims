@@ -36,9 +36,9 @@ task winRelease, "Cross-compile the Windows .exe with zig cc (no MinGW)":
     "--passC:'-target x86_64-windows-gnu' --passL:'-target x86_64-windows-gnu' " &
     "-o:bin/nimDeflate.exe " & main
 
-proc testerArgs(task: string): string =
-  # Everything after this task's name goes to the tester. test and asan share
-  # it, so a name narrows either run and an unknown name fails the same way.
+proc argsAfter(task: string): string =
+  # Everything after this task's name, for the program the task runs. test and asan
+  # share the tester, so a name narrows either run and an unknown name fails the same way.
   result = ""
   var seen = false
   for i in 1 .. paramCount():
@@ -50,7 +50,7 @@ proc testerArgs(task: string): string =
 
 task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
   selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim" &
-    testerArgs("test")
+    argsAfter("test")
 
 task asan,
   "Run the tests under AddressSanitizer and UndefinedBehaviorSanitizer (clang; names narrow it)":
@@ -58,10 +58,14 @@ task asan,
   # nimDeflateSanitize names this run. useMalloc and noSignalHandler alone do not.
   # Sanitizer flags follow the names, so a caller's --flags cannot drop them.
   selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim" &
-    testerArgs("asan") & " " &
+    argsAfter("asan") & " " &
     "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler -d:nimDeflateSanitize --debugger:native " &
     "--passC:-fsanitize=address,undefined --passC:-fno-sanitize-recover=undefined " &
     "--passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined'"
+
+task fuzz,
+  "Fuzz the targets in tests/fuzz side by side (clang; SECONDS each, 60 by default)":
+  selfExec "r --hints:off --warnings:off tools/fuzz.nim" & argsAfter("fuzz")
 
 task fmt, "Format every Nim file with nph (only when no one is editing them)":
   exec "nph src tests tools"
