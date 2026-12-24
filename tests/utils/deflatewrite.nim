@@ -282,7 +282,12 @@ proc deflateStored*(data: openArray[byte]): seq[byte] =
   var i = 0
   while true:
     let n = min(65535, data.len - i)
-    w.putStored(data.toOpenArray(i, i + n - 1), i + n >= data.len)
+    # No data may have no storage to take a view of. `nim asan` guards this: seen to
+    # fail in tinflate and tgrowing with the branch taken out.
+    if n == 0:
+      w.putStored([], true)
+    else:
+      w.putStored(data.toOpenArray(i, i + n - 1), i + n >= data.len)
     i += n
     if i >= data.len:
       break

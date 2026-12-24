@@ -43,10 +43,12 @@ task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
     elif paramStr(i) == "test": seen = true
   selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim" & args
 
-task asan, "Run the tests under AddressSanitizer (clang)":
+task asan, "Run the tests under AddressSanitizer and UndefinedBehaviorSanitizer (clang)":
+  # Without -fno-sanitize-recover an undefined behaviour is printed and the run still passes.
   selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim " &
     "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
-    "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address'"
+    "--passC:-fsanitize=address,undefined --passC:-fno-sanitize-recover=undefined " &
+    "--passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined'"
 
 task fmt, "Format every Nim file with nph (only when no one is editing them)":
   exec "nph src tests tools"

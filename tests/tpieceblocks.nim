@@ -12,6 +12,8 @@
 ## past the ring's end. Making `if first < fromHistory` in `resumeMatch` false
 ## lost bytes a read carried past that end. Removing `s.clLengths = default(...)`
 ## in `readTableCounts` kept the first block's lengths past the second HCLEN.
+## A view of an empty destination failed under `nim asan` with
+## "applying zero offset to null pointer".
 
 import std/[assertions, sequtils]
 
@@ -162,6 +164,28 @@ proc invalidBlocks() =
   w = BitWriter()
   w.putFixed([Token(value: 65), Token(value: 258, dist: 1)], true)
   bad(w.finish(), isTooLong, 3, 4, "match cut by limit")
+
+proc emptySeqs() =
+  # An empty seq has no storage. A view of it adds zero to a null pointer.
+  block empty_dst:
+    var
+      s = initBlocks(8)
+      dst: seq[byte]
+    let r = s.resumeBlocks(newSeq[byte](), dst)
+    doAssert r.stop == fsNeedInput and r.written == 0 and r.consumed == 0,
+      "empty destination changed an empty call"
+    let raw = deflateFixed([65'u8])
+    let blocked = s.resumeBlocks(raw, dst)
+    doAssert blocked.stop == fsNeedOutput and blocked.written == 0 and
+      blocked.consumed > 0, "no room did not pause"
+  block empty_src:
+    var
+      s = initBlocks(8)
+      src: seq[byte]
+      dst = newSeq[byte](8)
+    let r = s.resumeBlocks(src, dst)
+    doAssert r.stop == fsNeedInput and r.written == 0 and r.consumed == 0,
+      "empty input changed a fresh call"
 
 proc emptyAndReset() =
   var
@@ -340,6 +364,7 @@ proc main*() =
   ringEnds()
   secondDynamic()
   readerPauses()
+  emptySeqs()
   emptyAndReset()
   independentCopy()
   invalidBlocks()

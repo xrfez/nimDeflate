@@ -18,6 +18,8 @@
 ## "index out of bounds, the container is empty [IndexDefect]"
 ## removed `doAssert written <= min(data.len, size)` (src/nimDeflate/inflate.nim:91):
 ## tgrowing failed with "expected raising 'AssertionDefect', instead nothing was raised"
+## A temporary argument of `resized` leaked under `nim asan` (LeakSanitizer:
+## 22 bytes in 2 objects). A Defect ends the program, so only this test can catch it.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -50,9 +52,11 @@ proc checkHints(src: openArray[byte], limit: int, raw: bool) =
 proc main*() =
   block broken_length:
     # No decoder asks for this, so the private proc is called directly.
+    # A temporary argument is not destroyed when the assert raises.
+    let data = @[1'u8, 2, 3]
     for (written, size) in [(4, 8), (3, 2)]: # over the data, over the new size
       doAssertRaises AssertionDefect:
-        discard resized(@[1'u8, 2, 3], written, size)
+        discard resized(data, written, size)
   block first_step:
     # 64 literals, no hint, limit 512: 128 is asked for and that capacity is kept.
     var tokens = newSeq[Token](64)
