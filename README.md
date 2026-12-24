@@ -13,6 +13,7 @@ pure Nim with no external dependencies.
   zero bytes.
 - For an unknown size, `inflate` and `inflateRaw` grow a byte sequence up to a limit
   you choose. Even on failure you get the bytes decoded so far.
+  An optional `sizeHint` estimates the decoded byte count without changing the limit.
 - Returns a status and byte counts. It refuses preset dictionaries, malformed blocks and
   codes, invalid match distances, truncated input, and output that passes the limit or
   differs from the buffer's size. The zlib reader also checks the header and Adler-32

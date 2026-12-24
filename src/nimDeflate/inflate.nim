@@ -403,7 +403,14 @@ proc grow(dst: var seq[byte], written, need, limit: int) {.inline.} =
   let spare = dst.len - written
   if need > spare:
     let extra = max(dst.len, need - spare)
-    dst.setLenUninit(dst.len + min(extra, limit - dst.len))
+    let remaining = limit - dst.len
+    if remaining > 0 and remaining < dst.len:
+      # setLenUninit would double the allocation past the limit on this last growth.
+      var full = newSeqUninit[byte](limit)
+      full[0 ..< written] = dst.toOpenArray(0, written - 1)
+      dst = full
+    else:
+      dst.setLenUninit(dst.len + min(extra, remaining))
 
 proc inflateCodes(
     src: openArray[byte],
@@ -687,22 +694,47 @@ proc inflateInto*(
   ## valid checksum and following bytes gives `isTooShort`.
   decodeZlib(src, dst, dst.len)
 
-proc inflateRaw*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
+func outputBound(srcLen, limit: int): int =
+  # RFC 1951 allows at most 258 bytes per two bits. Compare before multiplying
+  # so even a source longer than int.high div 1032 cannot overflow the product.
+  const MaxExpansion = 1032
+  result = max(0, limit)
+  if srcLen <= result div MaxExpansion:
+    result = srcLen * MaxExpansion
+
+proc inflateGrowing(
+    src: openArray[byte], limit, sizeHint: int, raw: static bool
+): Inflated =
+  let bound = outputBound(src.len, limit)
+  var data = newSeqUninit[byte](clamp(sizeHint, 0, bound))
+  let decoded =
+    when raw:
+      decodeRaw(src, data, bound)
+    else:
+      decodeZlib(src, data, bound)
+  # setLen keeps the allocation. Release a large overestimate even on failure.
+  if data.capacity - decoded.written > decoded.written:
+    data = data[0 ..< decoded.written]
+  result = Inflated(status: decoded.status, data: data, used: decoded.used)
+
+proc inflateRaw*(
+    src: openArray[byte], limit: int, sizeHint = 0
+): Inflated {.raises: [].} =
   ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) to at most
   ## `limit` bytes. Negative limits count as zero. On failure `data` holds the
   ## bytes decoded so far, including the full prefix up to the limit on `isTooLong`.
-  ## Capacity grows with the output to about twice its length at most.
+  ## A positive `sizeHint` reserves up to `min(limit, src.len * 1032)` bytes.
+  ## Smaller estimates grow as needed. Zero and negative hints reserve nothing.
+  ## The returned sequence keeps at most about twice its length in capacity.
   ## Bytes after the final block are ignored. `used` tells where they start.
-  var data: seq[byte] = @[]
-  let decoded = decodeRaw(src, data, max(0, limit))
-  result = Inflated(status: decoded.status, data: data, used: decoded.used)
+  result = inflateGrowing(src, limit, sizeHint, raw = true)
 
-proc inflate*(src: openArray[byte], limit: int): Inflated {.raises: [].} =
+proc inflate*(src: openArray[byte], limit: int, sizeHint = 0): Inflated {.raises: [].} =
   ## Decodes the zlib stream `src` (RFC 1950) to at most `limit` bytes, with the same
   ## `limit` and the same bytes on failure as `inflateRaw`. A missing or incomplete
   ## checksum (`isNoAdler`) or a wrong checksum (`isBadAdler`) leaves all of the
   ## output in `data`, unverified. `used` marks the end of the blocks in both cases.
   ## `isTrailing` means bytes follow a complete stream with a valid checksum.
-  var data: seq[byte] = @[]
-  let decoded = decodeZlib(src, data, max(0, limit))
-  result = Inflated(status: decoded.status, data: data, used: decoded.used)
+  ## As in `inflateRaw`, a positive `sizeHint` estimates the decoded byte count.
+  ## The initial allocation is capped by `limit` and `src.len * 1032`.
+  result = inflateGrowing(src, limit, sizeHint, raw = false)
