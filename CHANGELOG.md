@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Reading
+
+### Writing
+
+### gzip
+
 ## 0.5.0 (2026-12-24)
 
 ### Reading
@@ -8,6 +16,7 @@
   with `isBadChecksum`. The old names have no aliases.
 - `gunzip` and `gunzipInto` read gzip files, including concatenated members.
   The output limit applies to the whole file.
+- `describe` words header and checksum failures for zlib and gzip alike.
 
 ### Writing
 

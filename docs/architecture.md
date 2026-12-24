@@ -18,8 +18,12 @@
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
 - `tests/utils/deflatewrite.nim` writes fixtures. `tests/utils/inflateref.nim` is the
   byte-at-a-time reference used to compare status, counts, and destination bytes.
-- `tests/fuzz/finflate.nim` is the libFuzzer target. It and `tests/tfuzzinflate.nim` share
-  `tests/utils/inflateprobe.nim`, which runs the reader against the reference.
+- `tests/fuzz/finflate.nim` is the decoder's libFuzzer target. It and
+  `tests/tfuzzinflate.nim` share `tests/utils/inflateprobe.nim`, which runs the reader
+  against the reference.
+- `tests/fuzz/fdeflate.nim` is the compressor's libFuzzer target. It and
+  `tests/tfuzzdeflate.nim` share `tests/utils/deflateprobe.nim`, which reads back what
+  the zlib and raw Deflate writers wrote.
 
 ## Layers and import rules
 
@@ -40,9 +44,10 @@ Both loops look a code up in a first-level table indexed with as many bits as th
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.
 
-`deflate` imports `huffman` and `adler32`. The library otherwise depends only on
-the Nim standard library. The public facade imports `inflate`, `gunzip` and `deflate` and
-keeps the checksum and Huffman helpers internal.
+`gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32` and
+`crc32`. The library otherwise depends only on the Nim standard library. The public
+facade imports `inflate`, `gunzip` and `deflate` and keeps the checksum and Huffman
+helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
 cost of storing the bytes (including alignment), using fixed Huffman codes, and
