@@ -1,0 +1,201 @@
+# nimDeflate: the API
+
+Everything `import nimDeflate` gives you. Run `nim apidoc` to regenerate this page from the doc comments in `src/`.
+For guides and examples, start at [index.md](index.md).
+
+## nimDeflate/deflate
+
+### `addDeflateRaw`
+
+```nim fragment
+proc addDeflateRaw(dst: var (string | seq[byte]); src: openArray[byte];
+                   level: range[0 .. 9] = 6)
+```
+
+Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to a byte boundary. Uses the same levels as `deflate`. The storage for `src` must be separate from `dst`.
+
+### `addDeflate`
+
+```nim fragment
+proc addDeflate(dst: var (string | seq[byte]); src: openArray[byte];
+                level: range[0 .. 9] = 6)
+```
+
+Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`. The storage for `src` must be separate from `dst`.
+
+### `addGzip`
+
+```nim fragment
+proc addGzip(dst: var (string | seq[byte]); src: openArray[byte];
+             level: range[0 .. 9] = 6)
+```
+
+Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`. The storage for `src` must be separate from `dst`.
+
+### `deflate`
+
+```nim fragment
+proc deflate(src: openArray[byte]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951). Level 0 stores bytes verbatim. Levels 1 through 9 search progressively more of the 32 KiB history for matches. More search usually, not always, gives smaller output. Each block costs at most as much as storing it, with up to 65535 input bytes per block.
+
+Raises nothing.
+
+### `deflateRaw`
+
+```nim fragment
+proc deflateRaw(src: openArray[byte]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary. Uses the same levels as `deflate`.
+
+Raises nothing.
+
+### `gzip`
+
+```nim fragment
+proc gzip(src: openArray[byte]; level: range[0 .. 9] = 6): seq[byte]
+```
+
+Encodes `src` as one deterministic gzip member with no filename or timestamp. Uses the same levels as `deflate`.
+
+Raises nothing.
+
+## nimDeflate/gunzip
+
+### `gunzipInto`
+
+```nim fragment
+proc gunzipInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
+```
+
+Decodes all gzip members in `src` into a separate buffer of the exact total size, without heap allocation. Checks header CRCs and skips header fields. `written` includes earlier members and any bytes decoded before failure. A valid short result gives `isTooShort` even if extra bytes follow it. Zero padding at the end counts toward `used`. Other trailing bytes do not.
+
+Raises nothing.
+
+### `gunzip`
+
+```nim fragment
+proc gunzip(src: openArray[byte]; limit: int; sizeHint = 0): Inflated
+```
+
+Decodes all gzip members in `src` up to a total of `limit` bytes. Negative limits count as zero. A positive `sizeHint` reserves at most the limit and `src.len * 1032` bytes. Checks header CRCs and skips header fields. On failure `data` keeps the decoded prefix. `used` stops before a bad or cut header, or at the end of the blocks for a missing or invalid trailer. Final zero padding is accepted. Other trailing bytes give `isTrailing` with `used` just after the last verified member.
+
+Raises nothing.
+
+## nimDeflate/inflate
+
+### `InflateStatus`
+
+```nim fragment
+InflateStatus = enum
+  isOk, ## the stream is complete. A fixed buffer is exactly full, and growing output
+         ## can be shorter than the limit.
+  isBadHeader,              ## invalid zlib or gzip header, or a preset dictionary
+  isBadBlockType,           ## a block of type 3
+  isBadStored,              ## a stored block whose length and its complement differ
+  isBadTable,               ## a code set that is over-subscribed or incomplete, or a bad repeat
+  isBadCode,                ## a bit pattern or symbol that no code gives
+  isBadDistance,            ## a match reaching before the current stream or member
+  isTruncated,              ## the input ends before the header or final Deflate block is complete
+  isNoChecksum,             ## missing or incomplete zlib or gzip trailer
+  isBadChecksum,            ## wrong checksum or gzip member size
+  isTooLong,                ## the stream exceeds the buffer size or output limit
+  isTooShort,               ## the stream ends before filling the buffer (fixed buffer only)
+  isTrailing                 ## unexpected bytes follow a verified stream
+```
+
+The outcome of decoding one stream.
+
+### `InflateResult`
+
+```nim fragment
+InflateResult = object
+  status*: InflateStatus     ## outcome of the decode
+  written*: int              ## bytes written, unverified on `isNoChecksum` or `isBadChecksum`
+  used*: int                 ## bytes of the input consumed (to where the stream ended or failed)
+```
+
+The status and byte counts for a fixed buffer.
+
+### `Inflated`
+
+```nim fragment
+Inflated = object
+  status*: InflateStatus     ## outcome of the decode
+  data*: seq[byte]           ## decoded bytes, possibly partial or unverified on failure
+  used*: int                 ## input bytes consumed up to the end of the stream or the failure
+```
+
+The result of `inflate`, `inflateRaw` or `gunzip`.
+
+### `describe`
+
+```nim fragment
+func describe(s: InflateStatus): string
+```
+
+Returns a short description of the decode status.
+
+Raises nothing.
+
+### `ok`
+
+```nim fragment
+func ok(r: InflateResult): bool
+```
+
+Returns true when the decoder completed with status `isOk`.
+
+Raises nothing.
+
+### `ok`
+
+```nim fragment
+func ok(r: Inflated): bool
+```
+
+Returns true when the decoder completed with status `isOk`.
+
+Raises nothing.
+
+### `inflateRawInto`
+
+```nim fragment
+proc inflateRawInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
+```
+
+Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`. `written` and `used` say how far it got; `isOk` means the final block ended with `dst` exactly full. Bytes after the final block are not looked at.
+
+Raises nothing.
+
+### `inflateInto`
+
+```nim fragment
+proc inflateInto(src: openArray[byte]; dst: var openArray[byte]): InflateResult
+```
+
+Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to exactly what the stream must give. Never writes past `dst`; `isOk` only when the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing follows it. On `isTooShort` `written` bytes are valid. `isNoChecksum` means the final block ended with a missing or incomplete checksum, even when the output is shorter than `dst`. `written` gives the length of the complete, unverified output, and `used` marks the end of the blocks. `isTrailing` means `written == dst.len` and the checksum was verified, so a caller that accepts padding after the stream may use the buffer. A short output with a valid checksum and following bytes gives `isTooShort`.
+
+Raises nothing.
+
+### `inflateRaw`
+
+```nim fragment
+proc inflateRaw(src: openArray[byte]; limit: int; sizeHint = 0): Inflated
+```
+
+Decodes the raw deflate stream `src` (RFC 1951, no zlib header) to at most `limit` bytes. Negative limits count as zero. On failure `data` holds the bytes decoded so far, including the full prefix up to the limit on `isTooLong`. A positive `sizeHint` reserves up to `min(limit, src.len * 1032)` bytes. Smaller estimates grow as needed. Zero and negative hints reserve nothing. The returned sequence keeps at most about twice its length in capacity. Bytes after the final block are ignored. `used` tells where they start.
+
+Raises nothing.
+
+### `inflate`
+
+```nim fragment
+proc inflate(src: openArray[byte]; limit: int; sizeHint = 0): Inflated
+```
+
+Decodes the zlib stream `src` (RFC 1950) to at most `limit` bytes, with the same `limit` and the same bytes on failure as `inflateRaw`. A missing or incomplete checksum (`isNoChecksum`) or a wrong checksum (`isBadChecksum`) leaves all of the output in `data`, unverified. `used` marks the end of the blocks in both cases. `isTrailing` means bytes follow a complete stream with a valid checksum. As in `inflateRaw`, a positive `sizeHint` estimates the decoded byte count. The initial allocation is capped by `limit` and `src.len * 1032`.
+
+Raises nothing.

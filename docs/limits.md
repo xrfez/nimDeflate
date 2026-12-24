@@ -1,0 +1,90 @@
+# Limits and errors
+
+## Supported streams
+
+The one-shot API reads stored, fixed-Huffman and dynamic-Huffman blocks.
+Choose the decoder for the wrapper your input uses. The library supports
+whole-stream compression and decompression without preset dictionaries.
+ZIP and tar archives require an archive library. Supported targets are 64-bit
+Linux, Windows and macOS, and 32-bit Linux.
+
+## Output and buffers
+
+Use `limit` to give a growing decoder the maximum number of decoded bytes
+you can accept. Negative limits count as zero. An empty decoded stream can
+succeed at zero. With a zero or negative `sizeHint`, allocation waits for the
+first output byte. A positive hint reserves space up to the output limit and
+the input's maximum expansion.
+
+Pass a separate destination of the exact expected size to a fixed-buffer
+decoder. These calls allocate no heap memory. An empty buffer can accept an
+empty decoded stream. Keep the source and destination in separate storage
+when appending compressed bytes with `addDeflate`, `addDeflateRaw` or `addGzip`.
+
+## What a status means
+
+Both forms report an `InflateStatus` in `status` and the input byte count in `used`.
+`InflateResult.written` counts bytes placed in a fixed buffer. `Inflated.data.len`
+counts the returned bytes, including partial output on failure.
+`ok` returns true for either result type when its status is `isOk`.
+
+Use `describe(status)` for a short diagnostic.
+
+| Status | What happened | What to do |
+|---|---|---|
+| `isOk` | The stream is complete. A fixed buffer is exactly full. | Use the decoded bytes. |
+| `isBadHeader` | The zlib or gzip header is invalid, or zlib requests a preset dictionary. | Check the wrapper and reject invalid input. Use a dictionary-aware decoder if one is required. |
+| `isBadBlockType` | A block uses the reserved Deflate block type. | Reject the stream. |
+| `isBadStored` | A stored block's length and its complement differ. | Reject the stream. |
+| `isBadTable` | A Huffman code set is over-subscribed or incomplete, or a code-length repeat is invalid. | Reject the stream. |
+| `isBadCode` | The bit pattern or symbol has no valid code. | Reject the stream. |
+| `isBadDistance` | A match reaches before the start of this stream or gzip member. | Reject the stream. |
+| `isTruncated` | The input ends inside a header or before the end of the final Deflate block. | Supply the complete compressed input. |
+| `isNoChecksum` | The final block ended and the zlib checksum or gzip trailer is missing or incomplete. | Obtain the missing bytes. Treat the decoded output as unverified. |
+| `isBadChecksum` | The Adler-32, CRC-32 or gzip member length differs from the decoded output. | Reject the damaged stream. |
+| `isTooLong` | The output would exceed the buffer size or output limit. | Check the expected size. Retry only if you can accept a larger bound. |
+| `isTooShort` | The stream ended before filling the fixed buffer. | Check the expected size or use a growing decoder with a limit. |
+| `isTrailing` | Unexpected bytes follow a verified zlib stream or gzip member. | Use `used` to locate the suffix and check whether your format permits it. |
+
+- `isTooLong` means the output would exceed the bound. A growing destination
+  returns the entire prefix up to the limit, even within an overlapping match
+  or a stored block. A fixed destination leaves the whole offending match or
+  stored block unwritten.
+- `isTruncated` means the input ended inside a zlib or gzip header or
+  before the end of the final Deflate block. A growing destination keeps
+  available stored bytes. If they exactly reach the limit and the block is
+  incomplete, the result is still `isTruncated`. A fixed destination checks
+  room for the declared block first.
+- Bytes returned before an error can be incomplete or unverified.
+
+## Checksums and trailing bytes
+
+- For raw Deflate, `used` marks the byte boundary after the final block. Following
+  bytes are ignored.
+- For zlib, `isNoChecksum` means the final block ended with fewer than four bytes
+  of Adler-32. `isBadChecksum` means the checksum differs from the output's. Both
+  statuses leave all decoded bytes unverified and `used` at the byte boundary
+  after the final block. This also applies when the output is shorter than the
+  fixed buffer. `written` gives its length.
+- For zlib, `isTrailing` means bytes follow a complete stream with a valid checksum.
+  `used` includes the checksum and excludes the extra bytes. A short fixed-buffer
+  result with a valid checksum stays `isTooShort` even when bytes follow it.
+
+## Gzip members
+
+A file contains one or more members. Empty input gives `isTruncated`. An empty
+member is valid even at the output limit. Both forms count the combined output
+for the limit or buffer size, and `sizeHint` estimates that same total.
+
+- A bad magic byte, method other than 8, reserved flag or wrong header CRC gives
+  `isBadHeader`, even if later bytes are missing. The decoder skips the extra
+  field, name and comment, and checks the low 16 bits of CRC-32 when present.
+  A bad or cut header leaves `used` at the start of the member.
+- A trailer shorter than eight bytes gives `isNoChecksum`. A mismatch in the
+  member CRC-32 or its uncompressed size modulo 2^32 gives `isBadChecksum`.
+  Both leave `used` at the end of the blocks. On any failure the output
+  includes earlier members and the decoded prefix of the failing member.
+- After a member, `1f 8b` or a lone final `1f` begins the next header. A suffix
+  of zero bytes counts as padding and is included in `used`. Any other suffix,
+  even zeros followed by another member, gives `isTrailing` with `used` before
+  the suffix. A short fixed buffer result takes precedence as `isTooShort`.

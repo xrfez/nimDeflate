@@ -1,0 +1,13 @@
+# nimDeflate documentation
+
+| You want to | Read |
+|---|---|
+| Install the library and run your first round trip | [Getting started](guide/getting-started.md) |
+| Decode zlib or raw Deflate when the output size is unknown | [Decode with a size limit](guide/unknown-size.md) |
+| Decode directly into a buffer you already have | [Decode into a buffer](guide/into-a-buffer.md) |
+| Write gzip or read a file with several gzip members | [Write and read gzip](guide/gzip.md) |
+| Look up a function, a type or what it raises | [API reference](api.md) |
+| Interpret a status or check an input constraint | [Limits and errors](limits.md) |
+| Change the library code | [Architecture](architecture.md) |
+
+Each complete Nim example can be copied and run on its own. The test suite runs them all.

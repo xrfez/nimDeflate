@@ -54,6 +54,9 @@ task fmt, "Format every Nim file with nph (only when no one is editing them)":
 task docs, "HTML documentation into htmldocs/":
   selfExec "doc --project --outdir:htmldocs " & main
 
+task apidoc, "Write docs/api.md from the doc comments (tests/tpages.nim checks it)":
+  selfExec "r --hints:off --warnings:off tools/apidoc.nim"
+
 task depsStatus, "Each locked dependency: locked vs checked-out commit, mounts, local changes":
   selfExec "r --hints:off --warnings:off tools/deps.nim status"
 

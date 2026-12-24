@@ -96,7 +96,7 @@ The limit and optional `sizeHint` count bytes across all members. If a later mem
 fails, `data` still holds the earlier output and the bytes decoded before the error.
 
 See the
-[architecture and decoding contract](docs/architecture.md) for status and buffer details.
+[documentation index](docs/index.md) for status and buffer details.
 
 ## Running the tests
 
