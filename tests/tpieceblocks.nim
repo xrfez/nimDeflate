@@ -14,6 +14,12 @@
 ## in `readTableCounts` kept the first block's lengths past the second HCLEN.
 ## A view of an empty destination failed under `nim asan` with
 ## "applying zero offset to null pointer".
+## Forcing the length or distance phase repeated a field and changed the output.
+## Reading distance extras outside their phase masked a reserved distance code.
+## Ignoring short length extras, a short distance code or short distance
+## extras changed the status. Ignoring the distance code range indexed outside
+## the table, and skipping the history check accepted a distance into the
+## previous member.
 
 import std/[assertions, sequtils]
 
@@ -336,6 +342,18 @@ proc ringEnds() =
       dst,
     )
 
+proc matchFields() =
+  let prefix = toSeq(0'u8 .. 31'u8)
+  # Nine-bit literals shift the fields relative to the byte cuts, so a cut
+  # lands in the length extras, distance code and distance extras.
+  for literals in 1 .. 4:
+    var w: BitWriter
+    w.putStored(prefix, false)
+    var tokens = newSeqWith(literals, Token(value: 200))
+    tokens.add Token(value: 250, dist: 33)
+    w.putFixed(tokens, true)
+    everyCut(w.finish(), prefix.len + literals + 250, "match fields", expected, check)
+
 proc secondDynamic() =
   let raw = twoDynamicBlocks()
   let want = inflateRaw(raw, 8)
@@ -361,6 +379,7 @@ proc secondDynamic() =
   )
 
 proc main*() =
+  matchFields()
   ringEnds()
   secondDynamic()
   readerPauses()

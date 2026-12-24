@@ -16,6 +16,8 @@
   with the types `Inflater`, `FeedResult` and `FeedState`. `status` is never `isOk`
   before the end. `ok` tells a finished, verified stream. `DeflateFormat` names the
   format. See `docs/guide/large-files.md`.
+- Decoding in pieces takes fewer instructions for matches the fast loop leaves
+  to the careful loop, especially with small buffers.
 - Speed up zlib reads and writes on larger buffers with a faster Adler-32 checksum,
   including in programs compiled for `x86-64-v3`.
 - Decoding into a growing result takes fewer instructions when the last growth
