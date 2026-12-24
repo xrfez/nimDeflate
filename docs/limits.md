@@ -34,8 +34,8 @@ Use `describe(status)` for a short diagnostic.
 |---|---|---|
 | `isOk` | The stream is complete. A fixed buffer is exactly full. | Use the decoded bytes. |
 | `isBadHeader` | The zlib or gzip header is invalid, or zlib requests a preset dictionary. | Check the wrapper and reject invalid input. Use a dictionary-aware decoder if one is required. |
-| `isBadBlockType` | A block uses the reserved Deflate block type. | Reject the stream. |
-| `isBadStored` | A stored block's length and its complement differ. | Reject the stream. |
+| `isBadBlockType` | A block uses the reserved Deflate block type. | Check the wrapper if you called `inflateRaw`. Otherwise reject the stream. |
+| `isBadStored` | A stored block's length and its complement differ. | Check the wrapper if you called `inflateRaw`. Otherwise reject the stream. |
 | `isBadTable` | A dynamic block declares too many codes, omits the end-of-block code, defines an over-subscribed or incomplete Huffman code set, or has an invalid code-length repeat. | Reject the stream. |
 | `isBadCode` | The bit pattern or symbol has no valid code. | Reject the stream. |
 | `isBadDistance` | A match reaches before the start of this stream or gzip member. | Reject the stream. |
@@ -64,14 +64,17 @@ Use `describe(status)` for a short diagnostic.
   `data` holds the bytes decoded so far.
 - Treating `isNoChecksum` or `isBadChecksum` as a cut Deflate block can discard
   complete output. All blocks of that zlib stream or gzip member were decoded.
-  The checksum trailer is missing, incomplete or wrong. A reader may choose to
-  accept the unverified output when its format allows it. Many PDF files contain
-  zlib streams with a missing or incomplete checksum and complete decoded data.
+  The checksum trailer is missing, incomplete or wrong. For gzip, members after
+  the failing one are not decoded. A reader may choose to accept the unverified
+  output when its format allows it. Many PDF files contain zlib streams with a
+  missing or incomplete checksum and complete decoded data.
 - Passing gzip to `inflate` gives `isBadHeader`. Use `gunzip` for gzip (`1f 8b`).
   Use `inflate` for zlib (often `78 01`, `78 5e`, `78 9c` or `78 da`). Raw
   Deflate has no identifying header. Use `inflateRaw` when the enclosing format
   specifies it. Passing raw Deflate to `inflate` gives `isBadHeader` if its first
   two bytes fail the zlib header check. A coincidental header match can get further.
+  The other way round, passing zlib to `inflateRaw` usually gives `isBadStored`,
+  and passing gzip gives `isBadBlockType`. Use `inflate` or `gunzip`.
 - Relying on `sizeHint` for a cap only sets the initial allocation. Set `limit`
   from a bound your application can afford, independently of any size field in
   untrusted input. Use a size from that field as a hint within your bound.

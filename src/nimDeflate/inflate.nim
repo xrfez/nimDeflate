@@ -34,7 +34,9 @@ type
     isBadHeader ## invalid zlib or gzip header, or a preset dictionary
     isBadBlockType ## a block of type 3
     isBadStored ## a stored block whose length and its complement differ
-    isBadTable ## a code set that is over-subscribed or incomplete, or a bad repeat
+    isBadTable
+      ## a dynamic block with too many codes, no end-of-block code, a code set that is
+      ## over-subscribed or incomplete, or a bad repeat
     isBadCode ## a bit pattern or symbol that no code gives
     isBadDistance ## a match reaching before the current stream or member
     isTruncated ## the input ends before the header or final Deflate block is complete
