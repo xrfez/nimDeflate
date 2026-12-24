@@ -6,11 +6,14 @@
 - `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
   wrapper.
 - `src/nimDeflate/pieceblocks.nim` resumes raw Deflate blocks with caller-owned buffers and a 32 KiB history ring.
+- `src/nimDeflate/pieces.nim` drives that block decoder for raw Deflate and zlib
+  streams supplied in pieces.
 - `src/nimDeflate/private/inflatekernel.nim` provides the bit reader, Huffman symbol
   decoder and fast loop used by `inflate` and `pieceblocks`.
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
-- `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
+- `src/nimDeflate/adler32.nim` computes Adler-32 in one call or continues a checksum
+  over successive pieces.
 - `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
 - `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
   tables built at compile time.
@@ -31,9 +34,22 @@
 
 `inflate` imports `hufftables`, `adler32` and `private/inflatekernel`. The kernel also
 imports `hufftables`. `pieceblocks` imports `hufftables`, `inflate` (for the status) and
-the kernel. The raw decoder reads stored, fixed and dynamic blocks. Both
-zlib entry points check the wrapper header, delegate to the raw decoder, and
-validate Adler-32 and the end of the stream.
+the kernel. The raw decoder reads stored, fixed and dynamic blocks. The
+whole-buffer zlib entry points check the wrapper header, delegate to the raw
+decoder, and validate Adler-32 and the end of the stream.
+
+`pieces` uses `pieceblocks` and `adler32` to decode into successive buffers.
+The caller advances input by `consumed` and takes the `written` bytes on each
+call. `used` is the stream offset reached and can lag accepted input while a
+field is incomplete. A bad zlib header leaves `used` at zero. A missing or
+wrong checksum leaves it at the end of the blocks.
+
+The raw stream ends at the final block, leaving any suffix available to the
+caller. For zlib, the decoder checks both header bytes together, refuses
+preset dictionaries, and updates the checksum over the output of each call.
+It accepts the trailer byte by byte. After a valid trailer it waits for
+`final` or reports `isTrailing` if another byte arrives. Output is provisional
+until the terminal status is `isOk`.
 
 `decodeBlocks` starts a fresh match history at the supplied output offset and
 leaves spare space in the destination. The raw wrapper trims a growing sequence
@@ -59,9 +75,11 @@ stored blocks, then fixed codes.
 
 ## Threads and data ownership
 
-Each call runs synchronously and keeps its decoding state local. The caller owns
-the compressed bytes. The decoder specializes the block readers at compile time
-for two destinations.
+Each call runs synchronously. The caller owns the compressed bytes and any
+buffers passed to the decoder. The whole-buffer decoder specializes the block
+readers at compile time for two destinations. Between calls, `Inflater` keeps
+the stream state and history in the caller's value, with no heap allocation or
+references to input or output buffers.
 
 See [Limits and errors](limits.md) for the behavior of both destinations.
 

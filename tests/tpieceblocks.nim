@@ -13,13 +13,10 @@
 ## lost bytes a read carried past that end. Removing `s.clLengths = default(...)`
 ## in `readTableCounts` kept the first block's lengths past the second HCLEN.
 
-import std/[assertions, random, sequtils]
+import std/[assertions, sequtils]
 
 import nimDeflate/[inflate, pieceblocks]
-import utils/deflatewrite
-
-type Cuts = object
-  firstIn, firstOut, inChunk, outChunk: int
+import utils/[deflatewrite, pieceschedules]
 
 proc check(
     raw: openArray[byte],
@@ -31,131 +28,10 @@ proc check(
     late = false,
 ) =
   var s = initBlocks(limit)
-  var
-    inPos, outPos = 0
-    inEnd = min(raw.len, cuts.firstIn)
-    room = cuts.firstOut
-    final = inEnd == raw.len and not late
-  for _ in 0 .. raw.len + want.data.len + 3:
-    dst[room] = 0xA5
-    let r = s.resumeBlocks(
-      raw.toOpenArray(inPos, inEnd - 1), dst.toOpenArray(0, room - 1), final
-    )
-    doAssert r.consumed in 0 .. inEnd - inPos, name & ": input count exceeds buffer"
-    doAssert r.written in 0 .. room, name & ": output count exceeds buffer"
-    doAssert dst[room] == 0xA5, name & ": wrote beyond room"
-    inPos += r.consumed
-    doAssert r.used in 0'i64 .. inPos.int64, name & ": used exceeds accepted input"
-    doAssert outPos + r.written <= want.data.len, name & ": excess output"
-    if r.written > 0:
-      doAssert equalMem(addr dst[0], addr want.data[outPos], r.written),
-        name & ": output bytes differ"
-    outPos += r.written
-    doAssert r.total == outPos.int64, name & ": total differs"
-    case r.stop
-    of fsDone:
-      doAssert r.status == want.status,
-        name & ": got " & $r.status & ", expected " & $want.status
-      doAssert outPos == want.data.len, name & ": output length differs"
-      doAssert r.used == want.used.int64, name & ": terminal used differs"
-      if r.status == isOk:
-        doAssert inPos == want.used, name & ": consumed raw suffix"
-      let again = s.resumeBlocks([0xFF'u8], dst, true)
-      doAssert again ==
-        BlockResult(stop: fsDone, status: r.status, used: r.used, total: r.total),
-        name & ": advanced after completion"
-      return
-    of fsNeedInput:
-      doAssert not final, name & ": asked for input after final"
-      doAssert inPos == inEnd, name & ": asked for input with bytes left"
-      inEnd = min(inEnd + cuts.inChunk, raw.len)
-      final = inEnd == raw.len and (not late or (inPos == inEnd))
-    of fsNeedOutput:
-      doAssert r.written == room, name & ": asked for output with room left"
-    room = cuts.outChunk
-  doAssert false, name & ": calls did not advance"
+  checkSchedule(s, resumeBlocks, raw, want, cuts, name, dst, late)
 
-proc everyPair(raw: openArray[byte], size: int, name: string) =
-  var dst = newSeq[byte](size + 2)
-  for limit in -1 .. size + 1:
-    let want = inflateRaw(raw, limit)
-    for i in 0 .. raw.len:
-      for o in 0 .. size + 1:
-        for late in [false, true]:
-          check(
-            raw,
-            limit,
-            want,
-            Cuts(firstIn: i, firstOut: o, inChunk: max(1, raw.len), outChunk: size + 1),
-            name,
-            dst,
-            late,
-          )
-
-proc everyCut(raw: openArray[byte], size: int, name: string) =
-  let room = size + 1
-  var dst = newSeq[byte](room + 1)
-  let want = inflateRaw(raw, room)
-  doAssert want.status == isOk and want.data.len == size, name & ": invalid fixture"
-  for i in 0 .. raw.len:
-    check(
-      raw,
-      room,
-      want,
-      Cuts(firstIn: i, firstOut: room, inChunk: raw.len, outChunk: room),
-      name,
-      dst,
-    )
-    if i < raw.len:
-      let short = raw.toOpenArray(0, i - 1).inflateRaw(room)
-      check(
-        raw.toOpenArray(0, i - 1),
-        room,
-        short,
-        Cuts(firstIn: 1, firstOut: room, inChunk: raw.len, outChunk: room),
-        name,
-        dst,
-        late = true,
-      )
-  for o in 0 .. room:
-    check(
-      raw,
-      room,
-      want,
-      Cuts(firstIn: raw.len, firstOut: o, inChunk: raw.len, outChunk: room),
-      name,
-      dst,
-    )
-  for limit in 0 .. room:
-    check(
-      raw,
-      limit,
-      inflateRaw(raw, limit),
-      Cuts(firstIn: raw.len, firstOut: room, inChunk: raw.len, outChunk: room),
-      name,
-      dst,
-    )
-  for late in [false, true]:
-    check(
-      raw,
-      room,
-      want,
-      Cuts(firstIn: 1, firstOut: 1, inChunk: 1, outChunk: 1),
-      name,
-      dst,
-      late,
-    )
-  var rng = initRand(1951)
-  for _ in 0 ..< 12:
-    let inChunk = rng.rand(1 .. 93)
-    let outChunk = rng.rand(1 .. min(67, room))
-    let cuts = Cuts(
-      firstIn: rng.rand(0 .. inChunk),
-      firstOut: rng.rand(0 .. outChunk),
-      inChunk: inChunk,
-      outChunk: outChunk,
-    )
-    check(raw, room, want, cuts, name, dst, late = rng.rand(1) == 1)
+func expected(raw: openArray[byte], limit: int): Inflated =
+  inflateRaw(raw, limit)
 
 proc fixedHeader(w: var BitWriter) =
   w.put(3, 3)
@@ -352,7 +228,7 @@ proc emptyBlocksAtLimit() =
   w.putFixed([Token(value: 65)], false)
   w.putStored([], false)
   w.putDynamic([], true)
-  everyPair(w.finish(), 1, "empty blocks at limit")
+  everyPair(w.finish(), 1, "empty blocks at limit", expected, check)
 
 const ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
@@ -471,14 +347,20 @@ proc main*() =
   emptyBlocksAtLimit()
   let tiny = @[65'u8, 65, 65, 65, 65]
   for raw in [deflateStored(tiny), deflateFixed(tiny), deflateDynamic(tiny)]:
-    everyPair(raw, tiny.len, "paired cuts")
-    everyPair(raw & @[0xFE'u8, 0xED], tiny.len, "trailing raw suffix")
+    everyPair(raw, tiny.len, "paired cuts", expected, check)
+    everyPair(raw & @[0xFE'u8, 0xED], tiny.len, "trailing raw suffix", expected, check)
   let text = toSeq(0 ..< 380).mapIt((it mod 13 + 65).byte)
-  everyCut(deflateStored(text), text.len, "stored cuts")
-  everyCut(deflateFixed(text), text.len, "fixed cuts")
-  everyCut(deflateDynamic(text), text.len, "dynamic cuts")
-  everyCut(longCodes(), 323, "long-code cuts")
-  everyCut(farMatch(), 32768 + 3 + 2 * 258 + 4, "distance 32768 and overlap cuts")
+  everyCut(deflateStored(text), text.len, "stored cuts", expected, check)
+  everyCut(deflateFixed(text), text.len, "fixed cuts", expected, check)
+  everyCut(deflateDynamic(text), text.len, "dynamic cuts", expected, check)
+  everyCut(longCodes(), 323, "long-code cuts", expected, check)
+  everyCut(
+    farMatch(),
+    32768 + 3 + 2 * 258 + 4,
+    "distance 32768 and overlap cuts",
+    expected,
+    check,
+  )
   echo "BlockState bytes: ", sizeof(BlockState)
 
 when isMainModule:
