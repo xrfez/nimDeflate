@@ -32,6 +32,11 @@ const
   # Try the next byte only when the current match is shorter than this limit.
   # Zero means no second search, and no limit on three-byte matches either.
   LazyLimit = [0, 0, 0, 0, 4, 8, 16, 32, 128, 258]
+  # Quartering the next search after a good match trades some longer matches
+  # for speed. Levels 4 and 5 only search again after shorter matches.
+  # Levels 8 and 9 keep the full depth for smaller output.
+  GoodMatch = 8
+  QuickLevel = 7
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
 
@@ -190,7 +195,12 @@ proc tokenize[T](h: var History[T], src: openArray[byte], start, level: int): To
     var best = h.longest(src, pos, SearchDepth[level])
     # Emit one literal when waiting buys a longer match at the next byte.
     while best.length > 1 and best.length < LazyLimit[level]:
-      let next = h.longest(src, pos + 1, SearchDepth[level])
+      let depth =
+        if level <= QuickLevel and best.length >= GoodMatch:
+          SearchDepth[level] div 4
+        else:
+          SearchDepth[level]
+      let next = h.longest(src, pos + 1, depth)
       if next.length <= best.length:
         break
       result.addLiteral(src[pos])

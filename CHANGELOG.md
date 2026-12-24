@@ -26,13 +26,15 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
+- Text and JSON compress faster at levels 6 and 7 with a shorter second match search.
 - Sizes from `deflate`, `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw` and
   `addGzip` changed, and the compressed bytes differ from 0.5.0. At levels 4 to 9
   a three-byte match is taken only within 4,096 bytes, as in zlib.
-  - JSON comes out 1 to 2% smaller at levels 4 to 9 (0.8% at 4, 1.3% at 5,
-    1.6 to 1.8% at 6 to 9). Base64 and noisy RGBA images come out about 2%
-    smaller. Logs and plain text about half a percent, drawings in flat
-    colours up to 7%.
+  - JSON sizes stay within 0.2% of 0.5.0 at level 6 and are 0.6% smaller at
+    level 7, 0.8% at level 4, 1.3% at level 5, and 1.6 to 1.8% at levels 8
+    and 9. Base64 and noisy RGBA images come out about 2% smaller. Plain text
+    is about half a percent smaller. Logs stay within half a percent at
+    levels 6 and 7. Drawings in flat colours come out up to 7% smaller.
   - Noisy 8-bit grayscale images come out up to 8% larger, noisy 16-bit
     images and audio about half a percent, at the size zlib gives.
   - At levels 1 to 3, sizes stay within about half a percent of 0.5.0's, and

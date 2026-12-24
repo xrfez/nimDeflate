@@ -38,11 +38,16 @@
 ## Allowing one extra token with `<=` made the first block of 16,384 literals final.
 ## Setting the final flag one byte before the end failed "16,384 literals
 ## require a nonfinal first block at level 1, deflateRaw".
+## Keeping full depth failed "eight-byte match at level 6 skips candidate 33".
+## Dropping the length check shortened the lazy search after seven bytes.
+## Dropping the level check shortened it at level 8. Changing the depth by
+## one candidate in either direction failed the bounds at levels 6 and 7.
+## Ending the shorter search at level 6 let level 7 reach candidate 65.
 
-import std/[assertions, importutils, random, sets]
+import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import
-  initHistory, longest, needsWidePositions, encodeBlocks
+  initHistory, longest, needsWidePositions, encodeBlocks, tokenize
 from nimDeflate/huffman import buildCodes
 
 proc noise(n: int): seq[byte] =
@@ -457,6 +462,45 @@ proc checkGzip() =
         doAssert fixed.ok and fixed.used == packed.len and fixed.written == n and
           dst == data, label & " fixed"
 
+proc lazyChain(length, rank: int): (seq[byte], int) =
+  const Target = "abcdefghijklmnopqrstuvwxyz012345"
+  # At the final copy, the first search finds only the short prefix. One byte
+  # later, its "bcd" and the decoys precede the long match in the hash chain.
+  let prefix =
+    Target[1 ..^ 1] & "!" & repeat("bcd?", rank - 2) & Target[0 ..< length] & "#"
+  var data: seq[byte] = @[]
+  for c in prefix & Target:
+    data.add byte(c)
+  result = (data, prefix.len)
+
+proc checkLazyDepth() =
+  for (length, level, rank, waits, message) in [
+    (7, 6, 33, true, "seven-byte match keeps full lazy depth"),
+    (8, 6, 32, true, "level 6 lazy search reaches candidate 32"),
+    (8, 6, 33, false, "eight-byte match at level 6 skips candidate 33"),
+    (8, 7, 64, true, "level 7 lazy search reaches candidate 64"),
+    (8, 7, 65, false, "level 7 lazy search skips candidate 65"),
+    (8, 8, 257, true, "level 8 keeps full lazy depth"),
+  ]:
+    let (data, start) = lazyChain(length, rank)
+    var h = initHistory[int32](data.len, level)
+    let tokens = h.tokenize(data, start, level)
+    privateAccess(typeof(tokens))
+    privateAccess(typeof(tokens.items[0]))
+    doAssert (tokens.items[0].symbol == uint16('a')) == waits, message
+
+  for (level, rank, size) in [(6, 33, 47), (7, 65, 48)]:
+    let (data, _) = lazyChain(8, rank)
+    let raw = deflateRaw(data, level)
+    doAssert raw.len == size, "shorter lazy search changes raw size at level " & $level
+    let wrapped = check(data, level)
+    checkRaw(data, wrapped, level)
+    checkAppends(addDeflate, wrapped, data, level)
+    let member = gzip(data, level)
+    doAssert member[10 ..< member.len - 8] == raw,
+      "gzip payload differs from deflateRaw"
+    checkAppends(addGzip, member, data, level)
+
 proc checkMatches() =
   block eighthByteMismatch:
     var data: seq[byte] = @[]
@@ -491,6 +535,7 @@ proc checkMatches() =
     discard check(expired, 6)
 
 proc main*() =
+  checkLazyDepth()
   checkHuffmanCodes()
   checkReach()
   checkHistoryStorage()

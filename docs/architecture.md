@@ -143,6 +143,10 @@ every kind of data. Levels 1 through 3 make no lazy search and take three-byte
 matches at any distance, as zlib does. Limiting them there makes small and noisy
 images larger.
 
+At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
+to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte
+before that length. Levels 8 and 9 search to full depth for smaller output.
+
 ## Gzip members
 
 Each call to `decodeBlocks` starts at the previous output length. Neither
