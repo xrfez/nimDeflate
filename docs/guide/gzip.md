@@ -3,16 +3,16 @@
 ```nim
 import nimDeflate
 
-var packed = gzip([byte('h')])
-addGzip(packed, [byte('i')])
+var packed = gzip("h")
+addGzip(packed, "i")
 let decoded = gunzip(packed, limit = 100)
 if decoded.ok:
-  echo char(decoded.data[0]), char(decoded.data[1]) # hi
+  echo decoded.toString # hi
 else:
   echo describe(decoded.status)
 
-doAssert decoded.ok and decoded.data == @[byte('h'), byte('i')] and
-  decoded.used == packed.len, "gzip round trip"
+doAssert decoded.ok and decoded.toString == "hi" and decoded.used == packed.len,
+  "gzip round trip"
 ```
 
 `gzip` writes a deterministic member with a fixed header and no filename or timestamp.

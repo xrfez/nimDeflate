@@ -3,7 +3,9 @@
 ## Modules
 
 - `src/nimDeflate.nim` re-exports the decoding and encoding APIs, including decoding in
-  pieces.
+  pieces, one name at a time.
+- `src/nimDeflate/textforms.nim` gives each call a second form for input held as text,
+  which passes the same bytes on, and `toString` for a result.
 - `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
   wrapper.
 - `src/nimDeflate/pieceblocks.nim` resumes raw Deflate blocks with caller-owned buffers and a 32 KiB history ring.
@@ -83,8 +85,8 @@ code of its set has, at most 10. Only those entries are filled, and longer codes
 decoded bit by bit in the checked loop.
 
 `gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32` and
-`crc32`. The library otherwise depends only on the Nim standard library. The public
-facade imports `inflate`, `gunzip`, `deflate`, `pieces` and, for `FeedState`,
+`crc32`. `textforms` imports `deflate`, `inflate`, `gunzip` and `pieces`. The library otherwise depends only on the Nim standard library. The public
+facade imports `inflate`, `gunzip`, `deflate`, `pieces`, `textforms` and, for `FeedState`,
 `pieceblocks`, and keeps the checksum and Huffman helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit

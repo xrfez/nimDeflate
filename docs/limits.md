@@ -100,9 +100,6 @@ since the status alone cannot identify the input.
 - Passing a buffer larger than the decoded output to an `Into` call can give
   `isTooShort` even for a valid stream. Pass a buffer of the exact decoded size,
   or use the growing decoder with a limit if you only know the maximum.
-- Converting text to a byte sequence by hand adds a copy. Use `toOpenArrayByte`
-  to pass a `string` as input. When you need the compressed bytes in a `string`,
-  append them directly with `addDeflate` or `addGzip`.
 - Comparing compressed bytes across versions or libraries can flag valid output
   as different. Decode both streams, check their statuses and compare their
   decoded bytes.
@@ -110,22 +107,6 @@ since the status alone cannot identify the input.
   growth or a final trim, the old and new buffers can coexist. An exact
   `sizeHint` avoids those copies on a successful decode. See the
   [allocation rules](architecture.md#threads-and-data-ownership).
-
-```nim
-import nimDeflate
-
-let text = "hi"
-var zlib, gz: string
-addDeflate(zlib, text.toOpenArrayByte(0, text.high))
-addGzip(gz, text.toOpenArrayByte(0, text.high))
-
-let decoded = inflate(zlib.toOpenArrayByte(0, zlib.high), limit = 100)
-let unzipped = gunzip(gz.toOpenArrayByte(0, gz.high), limit = 100)
-doAssert decoded.ok, describe(decoded.status)
-doAssert unzipped.ok, describe(unzipped.status)
-doAssert decoded.data == @[byte('h'), byte('i')]
-doAssert unzipped.data == decoded.data
-```
 
 ## Checksums and trailing bytes
 

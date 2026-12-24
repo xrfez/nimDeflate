@@ -9,6 +9,13 @@
 
 - Added task guides, a status reference, and a generated API reference.
 
+### Text
+
+- Every call takes text as well as bytes: a `string`, a slice of one, or an array or `seq`
+  of `char`. `gzip("hello")` and `gunzip(readFile("a.gz"), limit = n)` compile.
+- `toString` gives the decoded bytes of a result as a `string`.
+- The six writing calls declare `{.raises: [].}`, as the reading calls do.
+
 ### Reading
 
 - Unpack a file or stream larger than memory: `initInflater` and `feed` decode raw
