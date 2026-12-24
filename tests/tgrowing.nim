@@ -12,6 +12,9 @@
 ## oversized buffer failed capacity checks. A negative allocation failed too.
 ## Asking for a literal's room before the output is full failed "first growth step
 ## lost, capacity 64". Setting `LiteralRoom` to 1 kept capacity 64 for 64 literals, not 128.
+## With the block copy of the last growth one byte short, `lastGrowth` failed with
+## "lost a byte in the last growth". Without its check that something was written,
+## trimming an empty result raised `IndexDefect`.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -54,6 +57,34 @@ proc main*() =
     doAssert got.status == isOk and got.data == want, "64 literals"
     doAssert got.data.capacity == 128,
       "first growth step lost, capacity " & $got.data.capacity
+  block lastGrowth:
+    # The limit is less than a doubling away when the buffer fills. No byte is
+    # zero, so one left behind by the copy shows.
+    var distinct100 = newSeq[byte](100)
+    for i in 0 ..< distinct100.len:
+      distinct100[i] = byte(i + 1)
+    let twice = distinct100 & distinct100
+    var w = BitWriter()
+    w.putStored(distinct100, false)
+    w.putStored(distinct100, true)
+    let literals = toSeq(1'u8 .. 200'u8)
+    for (stream, want) in [
+      (deflateFixed(literals), literals),
+      (deflateFixed(twice), twice),
+      (w.finish(), twice),
+    ]:
+      for limit in [150, 200]:
+        for raw in [true, false]:
+          let src =
+            if raw:
+              stream
+            else:
+              zlibWrap(stream, want)
+          let got = growing(src, limit, raw)
+          doAssert got.data == want[0 ..< limit], "lost a byte in the last growth"
+    for limit in [150, 200]:
+      doAssert gunzip(gzip(twice), limit).data == twice[0 ..< limit],
+        "lost a byte in the last growth of gunzip"
   let data = repeat(@[97'u8, 98, 99], 4).concat()
   for raw in [true, false]:
     block reservation:
