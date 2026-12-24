@@ -3,8 +3,10 @@
 ## Modules
 
 - `src/nimDeflate.nim` re-exports the decoding and encoding APIs.
-- `src/nimDeflate/inflate.nim` reads bits, decodes raw Deflate blocks and validates
-  the zlib wrapper.
+- `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
+  wrapper.
+- `src/nimDeflate/private/inflatekernel.nim` provides the bit reader, Huffman symbol
+  decoder and fast loop used by `inflate`.
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
 - `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
@@ -21,9 +23,10 @@
 
 ## Layers and import rules
 
-`inflate` imports `hufftables` and `adler32`. The raw decoder reads stored, fixed,
-and dynamic blocks. Both zlib entry points check the wrapper header,
-delegate to the raw decoder, and validate Adler-32 and the end of the stream.
+`inflate` imports `hufftables`, `adler32` and `private/inflatekernel`. The kernel also
+imports `hufftables`. The raw decoder reads stored, fixed and dynamic blocks. Both
+zlib entry points check the wrapper header, delegate to the raw decoder, and
+validate Adler-32 and the end of the stream.
 
 `decodeBlocks` starts a fresh match history at the supplied output offset and
 leaves spare space in the destination. The raw wrapper trims a growing sequence

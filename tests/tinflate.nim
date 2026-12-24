@@ -51,6 +51,7 @@
 import std/[assertions, sequtils, times]
 import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
+from nimDeflate/private/inflatekernel import Reader, getBits
 import utils/[deflatewrite, inflateprobe]
 from utils/inflateref import nil
 
