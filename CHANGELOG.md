@@ -8,6 +8,8 @@
 ### Reading
 
 - Process Adler-32 in 16-byte blocks to speed up zlib reads and writes.
+- Decoding into a growing result takes fewer instructions when the last growth
+  stops at the limit or an oversized buffer is released.
 
 ### Writing
 

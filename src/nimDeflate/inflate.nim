@@ -85,6 +85,14 @@ func ok*(r: Inflated): bool {.inline.} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
 
+func resized(data: seq[byte], written, size: int): seq[byte] {.inline.} =
+  ## A new sequence of `size` bytes that starts with the first `written` of `data`.
+  result = newSeqUninit[byte](size)
+  # A slice copies byte by byte, so the bytes go over in one block. With nothing
+  # written, either sequence may have no first byte to take the address of.
+  if written > 0 and written <= min(data.len, size):
+    copyMem(addr result[0], addr data[0], written)
+
 proc grow(dst: var seq[byte], written, need, limit: int) {.inline.} =
   ## Makes room for `need` bytes after the first `written`, or for as many as `limit`
   ## allows. The length doubles, or grows by what is missing when that is more. The
@@ -95,9 +103,7 @@ proc grow(dst: var seq[byte], written, need, limit: int) {.inline.} =
     let remaining = limit - dst.len
     if remaining > 0 and remaining < dst.len:
       # setLenUninit would double the allocation past the limit on this last growth.
-      var full = newSeqUninit[byte](limit)
-      full[0 ..< written] = dst.toOpenArray(0, written - 1)
-      dst = full
+      dst = dst.resized(written, limit)
     else:
       dst.setLenUninit(dst.len + min(extra, remaining))
 
@@ -393,7 +399,7 @@ proc trimExcess*(data: var seq[byte], written: int) {.inline.} =
   ## Releases excess capacity before returning the decoded bytes.
   # setLen keeps the allocation. Release a large overestimate even on failure.
   if data.capacity - written > written:
-    data = data[0 ..< written]
+    data = data.resized(written, written)
 
 proc inflateGrowing(
     src: openArray[byte], limit, sizeHint: int, raw: static bool
