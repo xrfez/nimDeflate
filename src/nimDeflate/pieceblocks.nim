@@ -4,10 +4,6 @@ import hufftables
 from inflate import InflateStatus
 import private/inflatekernel
 
-const
-  WindowSize = 32768
-  WindowMask = WindowSize - 1
-
 type
   FeedState* = enum ## What the caller can do after a decode call.
     fsNeedInput ## offer input
@@ -58,8 +54,7 @@ type
     clLengths: array[19, uint8]
     lengths: array[286 + 30, uint8]
     lit, dist: Huff
-    history: array[WindowSize, byte]
-    historyNext, historyLen: int
+    history: History
     limit, total, accepted: int64
 
 func initBlocks*(limit: int64): BlockState =
@@ -72,8 +67,8 @@ proc resetMember*(s: var BlockState) {.raises: [].} =
   s.rd = Reader()
   s.phase = bpHeader
   s.status = isOk
-  s.historyNext = 0
-  s.historyLen = 0
+  s.history.next = 0
+  s.history.len = 0
 
 proc finish(s: var BlockState, status: InflateStatus): Step {.inline.} =
   s.phase = bpDone
@@ -285,9 +280,9 @@ proc runFast(
     s: var BlockState, src: openArray[byte], dst: var openArray[byte], written: var int
 ) =
   if s.fixed:
-    fastCodes(src, s.rd, dst, written, 0, FixedLit, FixedDist)
+    fastCodes(src, s.rd, dst, written, s.history, FixedLit, FixedDist)
   else:
-    fastCodes(src, s.rd, dst, written, 0, s.lit, s.dist)
+    fastCodes(src, s.rd, dst, written, s.history, s.lit, s.dist)
   # Whole lookahead bytes came from this call. The careful path may fetch them
   # again, and the caller can release the buffer as soon as the call returns.
   s.rd.pos -= s.rd.cnt shr 3
@@ -339,7 +334,7 @@ proc readMatch(s: var BlockState, src: openArray[byte], written: int): Step =
       result = s.finish(isBadCode)
   if s.phase == bpDistanceExtra and s.rd.readBits(src, s.extra, bits):
     inc s.distance, bits
-    if s.distance - written > s.historyLen:
+    if s.distance - written > s.history.len:
       result = s.finish(isBadDistance)
     else:
       s.phase = bpMatch
@@ -359,11 +354,11 @@ proc resumeMatch(s: var BlockState, dst: var openArray[byte], written: var int):
   let stop = written + n
   let fromHistory = min(n, s.distance - written)
   if fromHistory > 0:
-    let start = (s.historyNext - (s.distance - written)) and WindowMask
+    let start = (s.history.next - (s.distance - written)) and WindowMask
     let first = min(fromHistory, WindowSize - start)
-    copyMem(addr dst[written], addr s.history[start], first)
+    copyMem(addr dst[written], addr s.history.data[start], first)
     if first < fromHistory:
-      copyMem(addr dst[written + first], addr s.history[0], fromHistory - first)
+      copyMem(addr dst[written + first], addr s.history.data[0], fromHistory - first)
     inc written, fromHistory
   # Now any remaining match refers to the current output, including bytes the
   # match itself has written when it overlaps.
@@ -384,16 +379,16 @@ proc resumeMatch(s: var BlockState, dst: var openArray[byte], written: var int):
 
 proc remember(s: var BlockState, dst: openArray[byte], written: int) =
   if written >= WindowSize:
-    copyMem(addr s.history[0], addr dst[written - WindowSize], WindowSize)
-    s.historyNext = 0
-    s.historyLen = WindowSize
+    copyMem(addr s.history.data[0], addr dst[written - WindowSize], WindowSize)
+    s.history.next = 0
+    s.history.len = WindowSize
   elif written > 0:
-    let first = min(written, WindowSize - s.historyNext)
-    copyMem(addr s.history[s.historyNext], addr dst[0], first)
+    let first = min(written, WindowSize - s.history.next)
+    copyMem(addr s.history.data[s.history.next], addr dst[0], first)
     if first < written:
-      copyMem(addr s.history[0], addr dst[first], written - first)
-    s.historyNext = (s.historyNext + written) and WindowMask
-    s.historyLen = min(s.historyLen + written, WindowSize)
+      copyMem(addr s.history.data[0], addr dst[first], written - first)
+    s.history.next = (s.history.next + written) and WindowMask
+    s.history.len = min(s.history.len + written, WindowSize)
 
 proc decode(
     s: var BlockState, src: openArray[byte], dst: var openArray[byte], written: var int

@@ -4,10 +4,21 @@ import std/endians
 
 import ../hufftables
 
-type Reader* = object
-  buf*: uint64
-  cnt*: int
-  pos*: int
+const
+  WindowSize* = 32768 ## the farthest distance a match can have
+  WindowMask* = WindowSize - 1
+
+type
+  Reader* = object
+    buf*: uint64
+    cnt*: int
+    pos*: int
+
+  History* = object
+    ## The last output of earlier calls within one member, kept in a ring.
+    data*: array[WindowSize, byte]
+    next*: int ## index in `data` of the next byte to write
+    len*: int ## bytes held, the newest just before `next`
 
 const
   WideDist = [0, 8, 8, 9, 8, 10, 12, 14]
@@ -121,13 +132,27 @@ proc copyMatch(dp: ptr UncheckedArray[byte], op, d, n: int) {.inline.} =
     dp[i] = dp[i - d]
     inc i
 
+proc copyHistory(
+    h: History, dst: var openArray[byte], op, back, n: int
+): bool {.inline.} =
+  ## Writes at `op` the `n` bytes that begin `back` bytes before this call's output.
+  ## False, with nothing written, unless they all lie in the history and in one
+  ## unbroken part of the ring.
+  # `fastCodes` keeps 258 bytes of room, so the last check never fails there today.
+  result = false
+  if back <= h.len and n <= back and n <= dst.len - op:
+    let at = (h.next - back) and WindowMask
+    if n <= WindowSize - at:
+      copyMem(addr dst[op], addr h.data[at], n)
+      result = true
+
 # A static zero keeps the raw and zlib loops free of a per-match subtraction.
 proc fastCodes*(
     src: openArray[byte],
     rd: var Reader,
     dst: var openArray[byte],
     o: var int,
-    start: static[int] or int,
+    start: static[int] or int or History,
     lit, dist: Huff,
 ) {.noinline.} =
   ## Decodes symbols while 8 input bytes and 258 bytes of room remain, so that no step
@@ -139,6 +164,10 @@ proc fastCodes*(
   ## the start) it stops with `rd` and `o` just before that symbol, and the careful loop
   ## in `inflateCodes` decides what it is. It writes exactly the bytes the careful loop
   ## would write, none beyond them.
+  ##
+  ## `start` is the offset in `dst` where the member begins. A member that began in an
+  ## earlier call passes its `History` instead, and `dst` then continues it from offset
+  ## 0: a match before that offset is decoded here if `copyHistory` can copy it whole.
   if src.len < 8 or dst.len < 258:
     return
   let sp = cast[ptr UncheckedArray[byte]](addr src[0])
@@ -198,11 +227,19 @@ proc fastCodes*(
     c -= int(de and 15)
     let dx = int((de shr 4) and 15)
     let d = int(de shr 16) + int(b and ((1'u64 shl dx) - 1))
-    if d > op - start:
-      break
-    buf = b shr dx
-    cnt = c - dx
-    copyMatch(dp, op, d, n)
+    when start is History:
+      if d <= op:
+        copyMatch(dp, op, d, n)
+      elif not start.copyHistory(dst, op, d - op, n):
+        break
+      buf = b shr dx
+      cnt = c - dx
+    else:
+      if d > op - start:
+        break
+      buf = b shr dx
+      cnt = c - dx
+      copyMatch(dp, op, d, n)
     op += n
   # bits of `buf` above `cnt` are the next input bytes, as `refill` expects
   rd.buf = buf
