@@ -1,11 +1,15 @@
-## Bounds on deterministic 150,000-byte inputs at levels 1, 6, and 9.
+## Bounds on the sizes of deterministic inputs at levels 1, 6, and 9: five kinds
+## of 150,000 bytes and two noisy images of 20,000.
 ## Removing reach, fixing it at 4096, and cutting blocks at 65535 bytes
-## each exceeded at least one bound.
+## each exceeded at least one bound. Starting level 1 with a reach of 4096
+## exceeded the bounds of all three noisy images there.
 
 import std/assertions
 import nimDeflate
 
-const DataSize = 150_000
+const
+  DataSize = 150_000
+  SmallSize = 20_000
 
 type
   Generator = object
@@ -17,6 +21,8 @@ type
     noisyGray
     flatUi
     fasta
+    smallRgb
+    smallGray
 
 proc pick(g: var Generator, limit: int): int =
   g.state = g.state xor (g.state shl 13)
@@ -50,28 +56,32 @@ proc base64(g: var Generator): string =
   for c in result.mitems:
     c = Alphabet[g.pick(Alphabet.len)]
 
-proc gray(g: var Generator): string =
-  const
-    Width = 500
-    Step = 32
-    GridWidth = Width div Step + 2
-    GridHeight = (DataSize div Width) div Step + 2
-  var heights: array[GridHeight, array[GridWidth, int]]
-  for row in heights.mitems:
-    for height in row.mitems:
-      height = 20 + g.pick(200)
-  result = newString(DataSize)
-  for y in 0 ..< DataSize div Width:
-    let top = y div Step
+proc shades(g: var Generator, width, height: int): seq[int] =
+  # A coarse grid of random heights, blended in between.
+  const Step = 32
+  let gridWidth = width div Step + 2
+  var heights = newSeq[int](gridWidth * (height div Step + 2))
+  for value in heights.mitems:
+    value = 20 + g.pick(200)
+  result = newSeq[int](width * height)
+  for y in 0 ..< height:
     let fy = y mod Step
-    for x in 0 ..< Width:
-      let left = x div Step
+    for x in 0 ..< width:
+      let corner = y div Step * gridWidth + x div Step
       let fx = x mod Step
-      let a = heights[top][left] * (Step - fx) + heights[top][left + 1] * fx
-      let b = heights[top + 1][left] * (Step - fx) + heights[top + 1][left + 1] * fx
-      let shade = (a * (Step - fy) + b * fy) div (Step * Step)
-      let noise = g.pick(5) + g.pick(5) - 4
-      result[y * Width + x] = char(clamp(shade + noise, 0, 255))
+      let a = heights[corner] * (Step - fx) + heights[corner + 1] * fx
+      let b =
+        heights[corner + gridWidth] * (Step - fx) + heights[corner + gridWidth + 1] * fx
+      result[y * width + x] = (a * (Step - fy) + b * fy) div (Step * Step)
+
+proc image(g: var Generator, size, width, channels, noise: int): string =
+  ## A smooth image of `channels` bytes a pixel. Each byte is off by less than
+  ## `noise`, small errors being the most likely.
+  let smooth = g.shades(width, size div (width * channels) + 1)
+  result = newString(size)
+  for i, c in result.mpairs:
+    let error = g.pick(noise) + g.pick(noise) - noise + 1
+    c = char(clamp(smooth[i div channels] + error, 0, 255))
 
 proc flat(g: var Generator): string =
   const
@@ -123,6 +133,8 @@ proc main*() =
       [113847, 112278, 112278], # noisy grayscale
       [3399, 1165, 1144], # flat UI
       [50985, 38542, 27524], # FASTA
+      [16674, 16924, 16924], # 20,000-byte RGB
+      [17057, 17363, 17363], # 20,000-byte grayscale
     ]
   for kind in Kind:
     var g = Generator(state: 0x9E3779B9'u32)
@@ -133,12 +145,16 @@ proc main*() =
       of base64Text:
         g.base64()
       of noisyGray:
-        g.gray()
+        g.image(DataSize, width = 500, channels = 1, noise = 5)
       of flatUi:
         g.flat()
       of fasta:
         g.dna()
-    doAssert data.len == DataSize
+      of smallRgb:
+        g.image(SmallSize, width = 80, channels = 3, noise = 8)
+      of smallGray:
+        g.image(SmallSize, width = 200, channels = 1, noise = 8)
+    doAssert data.len == (if kind >= smallRgb: SmallSize else: DataSize)
     for i, level in Levels:
       let size = deflate(data.toOpenArrayByte(0, data.high), level).len
       let bound = Bounds[kind][i]

@@ -33,6 +33,7 @@
 ## match price checks.
 ## Starting levels 1 to 3 at 4096 failed "three-byte match at distance 4097, level 1".
 ## Learning a reach at level 1 too failed "level 1 refused triples".
+## Setting the final flag one byte before the end failed the noise sizes round 16383.
 
 import std/[assertions, importutils, random, sets]
 import nimDeflate
@@ -413,6 +414,14 @@ proc main*() =
             doAssert (raw[2].ord and 6) == 0, "expected stored noise"
             doAssert page.len < n div 4, "page did not compress"
             doAssert zeros.len < n div 100, "run did not compress"
+
+  block firstBlockEnd:
+    # Noise makes about one token a byte, so the first block ends at, just
+    # before or just after the end of the input.
+    for n in 16383 .. 16440:
+      let data = noise(n)
+      for level in [1, 6]:
+        discard check(data, level)
 
   block headerLimit:
     let data = headerPast7()
