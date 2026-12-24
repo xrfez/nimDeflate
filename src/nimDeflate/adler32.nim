@@ -1,25 +1,75 @@
 ## Computes the Adler-32 checksum shared by the zlib reader and writer.
+## Large inputs accumulate 32 lanes per batch of up to 5,552 bytes.
 
 const
   Base = 65521'u32
   BatchSize = 5552
-  BlockSize = 16
+  Lanes = 32
+  ScalarLimit = 256
+  ByteWeights = block:
+    var weights: array[ScalarLimit, uint16]
+    for i in 0 ..< weights.len:
+      weights[i] = i.uint16
+    weights
 
-func blockSums(data: openArray[byte]): tuple[sum, weighted: uint16] {.noinline.} =
-  # An out-of-line loop lets the C compiler vectorize the two reductions.
-  # For 16 bytes the largest sums are 4080 and 34680, respectively.
-  var weight = BlockSize.uint16
-  for value in data:
-    result.sum += value.uint16
-    result.weighted += weight * value.uint16
-    weight -= 1
+type LaneSums = object
+  total: array[Lanes, uint16]
+  before: array[Lanes, uint32]
+
+func batchSums(data: openArray[byte]): LaneSums {.noinline.} =
+  # Lane j sums every 32nd byte. It also sums its totals before each step so
+  # the caller can recover the weight of each byte from its distance to the end.
+  # The 32-byte steps fit a full AVX2 load. GCC turned the 16-lane form
+  # with 32-bit totals into separate scalar accumulators.
+  # With 0 <= j < Lanes and 0 <= step < data.len div Lanes, the index
+  # step * Lanes + j is at most data.len - 1. Up to 173 steps fit in a
+  # batch, so the largest lane total is 44,115 and the largest sum of
+  # prior totals is 3,793,890.
+  doAssert data.len mod Lanes == 0
+  {.push boundChecks: off, overflowChecks: off.}
+  for step in 0 ..< data.len div Lanes:
+    for j in 0 ..< Lanes:
+      result.before[j] += result.total[j].uint32
+      result.total[j] += data[step * Lanes + j]
+  {.pop.}
+
+func fold(sums: LaneSums): tuple[sum, weighted: uint32] {.inline.} =
+  # Each earlier step adds Lanes to a byte's weight. The final step gives
+  # lane j weight Lanes - j. The whole batch fits at most 5,536 bytes in
+  # lanes, so the sum is at most 1,411,680 and the weighted sum 3,908,236,080.
+  for j in 0 ..< Lanes:
+    result.sum += sums.total[j].uint32
+    result.weighted +=
+      Lanes.uint32 * sums.before[j] + (Lanes - j).uint32 * sums.total[j].uint32
+
+func batchedChecksum(data: openArray[byte], previous: uint32): uint32 {.noinline.} =
+  var a = previous and 0xFFFF
+  var b = previous shr 16
+  var i = 0
+  while i < data.len:
+    # Each starting half is at most 65535. For n <= 5552 bytes this
+    # gives b <= 65535 * (n + 1) + 255 * n * (n + 1) / 2 < 2^32.
+    let n = min(data.len - i, BatchSize)
+    let whole = n - n mod Lanes
+    let tail = i + whole
+    let stop = i + n
+    let (sum, weighted) = fold(batchSums(data.toOpenArray(i, tail - 1)))
+    b += whole.uint32 * a + weighted
+    a += sum
+    for value in data.toOpenArray(tail, stop - 1):
+      a += value.uint32
+      b += a
+    i = stop
+    a = a mod Base
+    b = b mod Base
+  result = (b shl 16) or a
 
 func checksum(
     data: openArray[byte], previous: uint32, continued: static bool
 ): uint32 {.inline.} =
   var a = previous and 0xFFFF
   var b = previous shr 16
-  if data.len < BlockSize:
+  if data.len < 16:
     for value in data:
       a += value.uint32
       b += a
@@ -27,27 +77,27 @@ func checksum(
     when continued:
       a = a mod Base
       b = b mod Base
+    result = (b shl 16) or a
+  elif data.len < ScalarLimit:
+    # Fixed weights let the compiler vectorize the byte loop without a
+    # per-byte dependency. Its 16-bit products are at most 254 * 255.
+    var
+      sum = 0'u32
+      weighted = 0'u32
+    for i, value in data:
+      sum += value.uint32
+      weighted += (ByteWeights[i] * value.uint16).uint32
+    a += sum
+    # Each byte at offset i contributes data.len - i times to b.
+    b += data.len.uint32 * a - weighted
+    when continued:
+      # The starting half plus at most 255 bytes is below twice Base.
+      if a >= Base:
+        a -= Base
+    b = b mod Base
+    result = (b shl 16) or a
   else:
-    var i = 0
-    while i < data.len:
-      # Both sums start at most 65520. After n <= 5552 bytes, a <= 1481280
-      # and b <= 65520 * (n + 1) + 255 * n * (n + 1) / 2 <= 4294690200.
-      let stop = i + min(data.len - i, BatchSize)
-      {.push overflowChecks: off.}
-      while i <= stop - BlockSize:
-        let (sum, weighted) = blockSums(data.toOpenArray(i, i + BlockSize - 1))
-        # Each new prefix sum includes the previous a and all bytes up to it.
-        b += BlockSize.uint32 * a + weighted.uint32
-        a += sum.uint32
-        i += BlockSize
-      for value in data.toOpenArray(i, stop - 1):
-        a += value.uint32
-        b += a
-      {.pop.}
-      i = stop
-      a = a mod Base
-      b = b mod Base
-  result = (b shl 16) or a
+    result = batchedChecksum(data, previous)
 
 func adler32*(data: openArray[byte]): uint32 =
   ## The Adler-32 checksum of `data` (RFC 1950).
