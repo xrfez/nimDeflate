@@ -5,6 +5,8 @@
 - Without Nim installed you can build and test in a container, with an editor that reads
   devcontainer files or with Docker alone. See `contrib/devcontainer`.
 
+- Added task guides, a status reference, and a generated API reference.
+
 ### Reading
 
 - Process Adler-32 in 16-byte blocks to speed up zlib reads and writes.

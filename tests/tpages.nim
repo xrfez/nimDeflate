@@ -1,0 +1,150 @@
+## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
+## a link leads nowhere, when a page cannot be reached from docs/index.md, when README.md grows past
+## `ReadmeLines` or does not lead to docs/index.md, when docs/api.md is not what `nim apidoc` writes,
+## and when an example does not compile and run.
+##
+## Each fenced Nim example compiles and runs in its own empty folder. Mark a snippet
+## that is part of an example as ```nim fragment.
+##
+## Breaking a link, unlinking a page, changing api.md, or making a Nim example
+## fail to compile or fail an assertion made this test fail. Tilde and spaced
+## fences also ran, and an example without its own import failed to compile.
+
+import std/[algorithm, os, osproc, sets, strutils, tempfiles]
+import ../tools/apidoc
+
+const ReadmeLines = 150
+
+type Place = enum
+  text ## an ordinary line
+  fence ## the line that opens or closes a code block
+  code ## a line of a block that is no whole Nim example
+  example ## a line of a whole Nim example
+
+iterator places(page: string): (Place, string) =
+  ## Each line of `page` with where it stands. A block opens with three or more backticks or
+  ## tildes and closes with at least as many of the same; its first word is the language.
+  var open = ""
+  var inside = text
+  for line in readFile(page).splitLines:
+    let bare = line.strip
+    var mark = ""
+    if bare.startsWith("```") or bare.startsWith("~~~"):
+      mark =
+        bare[0].repeat(bare.len - bare.strip(trailing = false, chars = {bare[0]}).len)
+    let info = bare[mark.len .. ^1].splitWhitespace
+    if open.len == 0 and mark.len > 0:
+      open = mark
+      inside = if info.len == 1 and info[0].toLowerAscii == "nim": example else: code
+      yield (fence, line)
+    elif open.len > 0 and mark.startsWith(open) and info.len == 0:
+      open = ""
+      yield (fence, line)
+    elif open.len > 0:
+      yield (inside, line)
+    else:
+      yield (text, line)
+
+proc links(page: string): seq[string] =
+  ## The files the Markdown links of `page` name, code blocks left out.
+  for place, line in page.places:
+    if place != text:
+      continue
+    var at = line.find("](")
+    while at >= 0:
+      let stop = line.find(')', at)
+      if stop < 0:
+        break
+      let target = line[at + 2 ..< stop].split('#')[0]
+      if target.len > 0 and ":" notin target:
+        result.add target
+      at = line.find("](", stop)
+
+iterator examples(page: string): string =
+  ## Each complete example is a separate Nim program.
+  var program = ""
+  var before = text
+  for place, line in page.places:
+    if place == example:
+      program.add line & "\n"
+    elif before == example:
+      yield program
+      program.setLen 0
+    before = place
+  if before == example:
+    yield program
+
+proc checkLinks(root, index: string, pages: seq[string]) =
+  for page in pages:
+    for link in page.links:
+      let target = page.parentDir / link
+      doAssert fileExists(target) or dirExists(target),
+        page.relativePath(root) & " links to " & link & ", which is not there"
+
+  var reached = [index].toHashSet
+  var next = @[index]
+  while next.len > 0:
+    let page = next.pop
+    for link in page.links:
+      let target = normalizedPath(page.parentDir / link)
+      if target.endsWith(".md") and fileExists(target) and
+          not reached.containsOrIncl(target):
+        next.add target
+  for page in pages:
+    doAssert page == root / "README.md" or page in reached,
+      page.relativePath(root) & " cannot be reached from docs/index.md"
+
+proc checkExamples(root: string, pages: seq[string]) =
+  # The dependencies, as nim.cfg gives them.
+  var paths = @["--path:" & root / "src"]
+  for line in lines(root / "nim.cfg"):
+    if line.startsWith("--path:"):
+      paths.add "--path:" & root / line["--path:".len .. ^1].strip(chars = {'"', ' '})
+
+  let scratch = createTempDir("nimDeflate-pages-", "")
+  defer:
+    removeDir(scratch)
+  for i, page in pages:
+    var number = 0
+    for program in page.examples:
+      inc number
+      let exampleDir = scratch / ($i & "-" & $number)
+      let runDir = exampleDir / "run"
+      createDir(runDir)
+      let file = exampleDir / "example.nim"
+      writeFile(file, program)
+      let (output, code) = execCmdEx(
+        quoteShellCommand(
+          @[getCurrentCompilerExe(), "r", "--hints:off", "--warnings:off"] & paths &
+            @["--nimcache:" & exampleDir / "cache", file]
+        ),
+        workingDir = runDir,
+      )
+      doAssert code == 0,
+        "example " & $number & " of " & page.relativePath(root) & " fails:\n" & output
+    if page == root / "README.md":
+      doAssert number > 0, "README.md has no example"
+
+proc main*() =
+  let root = currentSourcePath().parentDir.parentDir
+  let readme = root / "README.md"
+  let index = root / "docs" / "index.md"
+  var pages = @[readme]
+  for page in walkDirRec(root / "docs"):
+    if page.endsWith(".md"):
+      pages.add page
+  pages.sort
+  checkLinks(root, index, pages)
+
+  doAssert readFile(readme).countLines <= ReadmeLines,
+    "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
+  doAssert "docs/index.md" in readme.links, "README.md does not lead to docs/index.md"
+
+  when not defined(windows): # The compiler words some effects by platform.
+    doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
+      "docs/api.md is out of date: run `nim apidoc`"
+
+  checkExamples(root, pages)
+
+when isMainModule:
+  main()

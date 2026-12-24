@@ -1,0 +1,177 @@
+## Writes docs/api.md with the signature and doc comment of every symbol
+## `import nimDeflate` brings in. Run `nim apidoc` after changing the doc comments.
+## tests/tpages.nim fails when the page is out of date.
+##
+##   nim apidoc          # or: nim r tools/apidoc.nim
+##
+## What is public is read from the `export` statements of src/nimDeflate.nim: whole modules, modules
+## with `except`, and single symbols.
+
+import std/[algorithm, json, os, osproc, sequtils, strutils, tables, tempfiles]
+
+const Main = "nimDeflate"
+
+type Exported = object
+  modules: OrderedTable[string, seq[string]]
+    ## path below src/ → the names it leaves out
+  symbols: seq[string]
+
+proc statements(source, keyword: string): seq[string] =
+  ## Each top-level `keyword` statement of `source` on one line, without the keyword.
+  var open = false
+  for raw in source.splitLines:
+    let line = raw.split('#')[0]
+    if line == keyword or line.startsWith(keyword & " "):
+      result.add line[keyword.len .. ^1].strip
+      open = true
+    elif open and line.startsWith(" ") and line.strip.len > 0:
+      result[^1].add " " & line.strip
+    elif line.strip.len > 0:
+      open = false
+
+proc imported(source: string): Table[string, string] =
+  ## Each module `source` imports, by the name it has there: `import a/[b, c as d]` gives
+  ## b → a/b and d → a/c.
+  for text in source.statements("import"):
+    var folder = ""
+    for part in text.replace("[", "[,").split(','):
+      let item = part.strip
+      if item.endsWith("["):
+        folder = item[0 .. ^2]
+        continue
+      let words = item.strip(chars = {']', ' '}).split(" as ")
+      if words[0].len > 0:
+        let path = (folder & words[0].strip).replace(" ", "").replace("./", "")
+        result[words[^1].strip.split('/')[^1]] = path
+      if item.endsWith("]"):
+        folder = ""
+
+proc exported(source: string): Exported =
+  let modules = source.imported
+  for text in source.statements("export"):
+    let halves = text.split(" except ")
+    let left =
+      if halves.len == 2:
+        halves[1].split(',').mapIt(it.strip)
+      else:
+        @[]
+    for name in halves[0].split(','):
+      let last = name.strip.split('.')[^1].strip(chars = {'`'})
+      if last in modules and '.' notin name:
+        result.modules[modules[last]] = left
+      else:
+        result.symbols.add last
+
+proc plain(html: string): string =
+  ## The doc comment of `nim jsondoc`, back from HTML to Markdown.
+  var text = html.multiReplace(
+    ("<tt class=\"docutils literal\">", "`"),
+    ("<tt>", "`"),
+    ("</tt>", "`"),
+    ("<li>", "\n- "),
+    ("</p>", "\n\n"),
+    ("<strong>", "**"),
+    ("</strong>", "**"),
+    ("<em>", "*"),
+    ("</em>", "*"),
+    ("<pre", "\n```\n<pre"),
+    ("</pre>", "\n```\n"),
+  )
+  while true:
+    let first = text.find('<')
+    let last = text.find('>', first + 1)
+    if first < 0 or last < 0:
+      break
+    text.delete(first .. last)
+  text = text.multiReplace(
+    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")
+  )
+  while "\n\n\n" in text:
+    text = text.replace("\n\n\n", "\n\n")
+  text.strip
+
+proc signature(entry: JsonNode): (string, string) =
+  ## The declaration without the compiler's notes on effects, and what it raises, in words.
+  var code = entry["code"].getStr.strip
+  if entry["type"].getStr notin ["skType", "skConst", "skVar", "skLet"]:
+    let pragma = code.rfind("{.")
+    if pragma > 0:
+      let effects = code[pragma .. ^1].splitWhitespace.join(" ")
+      let at = effects.find("raises: [")
+      if at >= 0:
+        let what = effects[at + "raises: [".len .. ^1].split(']')[0]
+        result[1] =
+          if what.len == 0:
+            "Raises nothing."
+          else:
+            "Raises: " & what & "."
+      code = code[0 ..< pragma].strip
+  result[0] = code
+
+proc section(title: string, entries: seq[JsonNode]): string =
+  if entries.len == 0:
+    return
+  result = "\n## " & title & "\n"
+  for entry in entries:
+    let (code, raises) = entry.signature
+    result.add "\n### `" & entry["name"].getStr.strip(chars = {'`'}) &
+      "`\n\n```nim fragment\n" & code & "\n```\n"
+    let description = entry{"description"}.getStr.plain
+    if description.len > 0:
+      result.add "\n" & description & "\n"
+    if raises.len > 0:
+      result.add "\n" & raises & "\n"
+
+proc apiText*(root: string): string =
+  ## The text of docs/api.md for the project at `root`.
+  let main = root / "src" / Main.addFileExt("nim")
+  let public = readFile(main).exported
+  let scratch = createTempDir(Main & "-apidoc-", "")
+  defer:
+    removeDir(scratch)
+  let (output, code) = execCmdEx(
+    quoteShellCommand(
+      [
+        getCurrentCompilerExe(),
+        "jsondoc",
+        "--project",
+        "--docCmd:skip",
+        "--hints:off",
+        "--warnings:off",
+        "--nimcache:" & scratch / "cache",
+        "--outdir:" & scratch / "json",
+        main,
+      ]
+    ),
+    workingDir = root,
+  )
+  doAssert code == 0, "nim jsondoc failed:\n" & output
+
+  result =
+    "# " & Main & ": the API\n\nEverything `import " & Main &
+    "` gives you. Run `nim apidoc` to regenerate this page from the doc comments in `src/`.\n" &
+    "For guides and examples, start at [index.md](index.md).\n"
+  var sections: Table[string, string]
+  for path in walkDirRec(scratch / "json"):
+    if not path.endsWith(".json") or path.extractFilename == "theindex.json":
+      continue
+    let title =
+      path.relativePath(scratch / "json").changeFileExt("").replace(DirSep, '/')
+    var chosen: seq[JsonNode]
+    for entry in parseFile(path){"entries"}.getElems:
+      let name = entry["name"].getStr.strip(chars = {'`'})
+      let whole = title in public.modules and name notin public.modules[title]
+      let single = title notin public.modules and name in public.symbols
+      if title == Main or whole or single:
+        chosen.add entry
+    sections[title] = section(title, chosen)
+  var titles = toSeq(sections.keys)
+  titles.sort
+  for title in titles:
+    result.add sections[title]
+
+when isMainModule:
+  let root = currentSourcePath().parentDir.parentDir
+  createDir(root / "docs")
+  writeFile(root / "docs" / "api.md", apiText(root))
+  echo "docs/api.md written"
