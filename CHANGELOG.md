@@ -22,8 +22,8 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
-- Cut compressed blocks by token count and price three-byte matches using the previous
-  block's literal widths.
+- JSON, base64, hexadecimal text and smooth images come out a few percent smaller at
+  levels 4 to 9, most other data a little. The compressed bytes differ from 0.5.0.
 
 ### gzip
 

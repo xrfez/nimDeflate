@@ -25,10 +25,6 @@ In a project's nimble file:
 
 ## Compress and read back
 
-At compression levels 1 through 9, the worst-case block overhead is five bytes
-per 16,383 input bytes, rounded up to at least one block. Level 0 stores up to
-65,535 bytes per block. The zlib and gzip wrappers add their own bytes.
-
 ```nim
 import nimDeflate
 
