@@ -33,7 +33,8 @@
 ## A reach of 4097 failed "three-byte match at distance 4097, level 4".
 ## Widening the reach by the last block's literal widths failed "three-byte
 ## matches at distance 4097 in a later block, level 4, deflateRaw"; narrowing
-## it by them failed "level 4 refused triples".
+## it by them rejected nearby three-byte matches after cheap literals.
+## Allowing one extra token with `<=` made the first block of 16,384 literals final.
 ## Setting the final flag one byte before the end failed the noise sizes round 16383.
 
 import std/[assertions, importutils, random, sets]
@@ -293,9 +294,9 @@ proc checkReach() =
             "three-byte matches at distance " & $distance & " in a later block, level " &
               $level & ", " & call & ": " & $size & " bytes"
 
-  block noLearnedReach:
-    # The literals of the hexadecimal digits are cheap, so a reach learnt from
-    # them would refuse the repeated triples behind them.
+  block nearbyMatchesAfterCheapLiterals:
+    # The hexadecimal digits use short codes. The nearby triples that follow
+    # should still be taken as matches at every compression level.
     var digits = noise(60000)
     for b in digits.mitems:
       b = "0123456789abcdef"[b.int and 15].byte
@@ -308,12 +309,10 @@ proc checkReach() =
     for level in 1 .. 9:
       let triples = deflateRaw(data, level).len - deflateRaw(digits, level).len
       doAssert triples < 10100,
-        "level " & $level & " refused triples: " & $triples & " bytes"
+        "nearby triples after cheap literals at level " & $level & ": " & $triples &
+          " bytes"
 
-proc main*() =
-  checkHuffmanCodes()
-  checkReach()
-
+proc checkHistoryStorage() =
   block historyStorage:
     for (size, capacity) in [
       (0, 1),
@@ -336,6 +335,7 @@ proc main*() =
       encodeBlocks[int, seq[byte]](packed, data, 6)
       doAssert packed == deflateRaw(data, 6), "wide search changed output"
 
+proc checkZlibAndRaw() =
   block publicRoundTrip:
     for n in [0, 1, 65535, 65536, 200000]:
       let data = pages(n)
@@ -355,6 +355,7 @@ proc main*() =
       checkAppends(addDeflate, z, data, level)
       checkRaw(data, z, level)
 
+proc checkBlocks() =
   block tokenBlocks:
     let repeated = newSeq[byte](200000)
     let stored = deflateRaw(noise(65536), 0)
@@ -369,50 +370,27 @@ proc main*() =
       doAssert len in 16383 ..< 17000, "first stored block has too many input bytes"
       doAssert (blocks[0] and 1) == 0, "first noise block must be nonfinal"
 
-  block gzipBytes:
-    const Abc = [byte('a'), byte('b'), byte('c')]
-    const Header = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
-    const EmptyTrailer = @[0'u8, 0, 0, 0, 0, 0, 0, 0]
-    doAssert gzip(Abc) ==
-      Header & @[0x4b'u8, 0x4c, 0x4a, 6, 0, 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0],
-      "gzip bytes for abc"
-    doAssert gzip([]) == Header & @[3'u8, 0] & EmptyTrailer, "gzip empty bytes"
-    doAssert gzip([], 0) == Header & @[1'u8, 0, 0, 255, 255] & EmptyTrailer,
-      "gzip empty stored bytes"
-
-  block gzipRoundTrip:
-    for n in [0, 3, 200000]:
-      let data = pages(n)
-      for level in 0 .. 9:
-        let label = "gzip size " & $n & ", level " & $level
-        let packed = gzip(data, level)
-        doAssert gzip(data, level) == packed, label & " changed bytes"
-        doAssert packed[10 ..< packed.len - 8] == deflateRaw(data, level),
-          label & " raw payload differs from deflateRaw"
-        checkAppends(addGzip, packed, data, level)
-        let grown = gunzip(packed, limit = n)
-        doAssert grown.ok and grown.used == packed.len and grown.data == data, label
-        var dst = newSeq[byte](n)
-        let fixed = gunzipInto(packed, dst)
-        doAssert fixed.ok and fixed.used == packed.len and fixed.written == n and
-          dst == data, label & " fixed"
-
-  block eighthByteMismatch:
-    var data: seq[byte] = @[]
-    for c in "abcdefghabcdefgX":
-      data.add c.byte
-    var h = initHistory[int32](data.len, 6)
-    let found = h.longest(data, 8, 1)
-    privateAccess(typeof(found))
-    doAssert found.length == 7, "a difference in byte eight leaves seven matching bytes"
-
-  block lazy:
-    # The last "abc" can match three bytes immediately, or wait one byte
-    # and match all of "bcdefghijklmnop".
-    var data: seq[byte] = @[]
-    for c in "abc!bcdefghijklmnop?abcdefghijklmnop":
-      data.add c.byte
-    doAssert check(data, 6).len < check(data, 1).len, "missed lazy match"
+  block exactTokenLimit:
+    var data: array[16384, byte]
+    # The three positions in each group use disjoint byte ranges. The two
+    # nonzero bytes encode the group index, making every triple unique,
+    # including those that straddle groups.
+    for group in 0 ..< data.len div 3:
+      data[3 * group + 1] = byte(1 + group div 128)
+      data[3 * group + 2] = byte(128 + group mod 128)
+    for level in 1 .. 9:
+      let raw = deflateRaw(data, level)
+      let zlib = deflate(data, level)
+      let member = gzip(data, level)
+      for (call, header) in [
+        ("deflateRaw", raw[0]), ("deflate", zlib[2]), ("gzip", member[10])
+      ]:
+        doAssert (header and 1) == 0,
+          "16,384 literals require a nonfinal first block at level " & $level & ", " &
+            call
+      checkAppends(addDeflateRaw, raw, data, level)
+      checkAppends(addDeflate, zlib, data, level)
+      checkAppends(addGzip, member, data, level)
 
   block boundaries:
     for n in [
@@ -448,6 +426,53 @@ proc main*() =
       let z = check(data, level)
       doAssert (z[2].ord and 6) == 4, "expected dynamic codes at level " & $level
 
+proc checkGzip() =
+  block gzipBytes:
+    const Abc = [byte('a'), byte('b'), byte('c')]
+    const Header = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    const EmptyTrailer = @[0'u8, 0, 0, 0, 0, 0, 0, 0]
+    doAssert gzip(Abc) ==
+      Header & @[0x4b'u8, 0x4c, 0x4a, 6, 0, 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0],
+      "gzip bytes for abc"
+    doAssert gzip([]) == Header & @[3'u8, 0] & EmptyTrailer, "gzip empty bytes"
+    doAssert gzip([], 0) == Header & @[1'u8, 0, 0, 255, 255] & EmptyTrailer,
+      "gzip empty stored bytes"
+
+  block gzipRoundTrip:
+    for n in [0, 3, 200000]:
+      let data = pages(n)
+      for level in 0 .. 9:
+        let label = "gzip size " & $n & ", level " & $level
+        let packed = gzip(data, level)
+        doAssert gzip(data, level) == packed, label & " changed bytes"
+        doAssert packed[10 ..< packed.len - 8] == deflateRaw(data, level),
+          label & " raw payload differs from deflateRaw"
+        checkAppends(addGzip, packed, data, level)
+        let grown = gunzip(packed, limit = n)
+        doAssert grown.ok and grown.used == packed.len and grown.data == data, label
+        var dst = newSeq[byte](n)
+        let fixed = gunzipInto(packed, dst)
+        doAssert fixed.ok and fixed.used == packed.len and fixed.written == n and
+          dst == data, label & " fixed"
+
+proc checkMatches() =
+  block eighthByteMismatch:
+    var data: seq[byte] = @[]
+    for c in "abcdefghabcdefgX":
+      data.add c.byte
+    var h = initHistory[int32](data.len, 6)
+    let found = h.longest(data, 8, 1)
+    privateAccess(typeof(found))
+    doAssert found.length == 7, "a difference in byte eight leaves seven matching bytes"
+
+  block lazy:
+    # The last "abc" can match three bytes immediately, or wait one byte
+    # and match all of "bcdefghijklmnop".
+    var data: seq[byte] = @[]
+    for c in "abc!bcdefghijklmnop?abcdefghijklmnop":
+      data.add c.byte
+    doAssert check(data, 6).len < check(data, 1).len, "missed lazy match"
+
   block searchDepth:
     let data = buriedMatch()
     let shallow = check(data, 1)
@@ -462,6 +487,15 @@ proc main*() =
     doAssert check(repeated, 6).len < 67000, "lost full-window match"
     let expired = prefix & @[0'u8] & suffix
     discard check(expired, 6)
+
+proc main*() =
+  checkHuffmanCodes()
+  checkReach()
+  checkHistoryStorage()
+  checkZlibAndRaw()
+  checkBlocks()
+  checkGzip()
+  checkMatches()
 
 when isMainModule:
   main()

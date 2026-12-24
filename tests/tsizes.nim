@@ -125,6 +125,8 @@ proc dna(g: var Generator): string =
   result.setLen(DataSize)
 
 proc main*() =
+  ## Checks compressed size bounds at levels 1, 6, and 9 for JSON, base64,
+  ## noisy grayscale, flat UI, FASTA, and small noisy RGB and grayscale images.
   const
     Levels = [1, 6, 9]
     # Each limit is the measured byte count plus at most 0.3%.
