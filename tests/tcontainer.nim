@@ -1,10 +1,8 @@
-## What is left of the line ends: every file is read through `page`, which turns CRLF into LF once.
-## A checkout that already uses CRLF is the same text. Nothing rewrites the live files into CRLF
-## again.
 ## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
+## Every file is read through `page`, so a checkout with CRLF line ends passes too.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
 ## the README link changed, no command of ci.yml that runs `docker build` on the folder, and no
 ## `safe.directory` for git before USER (a repository on a Windows drive).
