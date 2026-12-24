@@ -56,7 +56,8 @@ type
 const
   FastBits = 10 ## the most bits a first-level table is indexed with
   MaxBits = 15
-  LiteralRoom = 128 ## the least bytes a growing output is extended by for a literal
+  LiteralRoom = 128
+    ## what is asked for a literal; the limit and the input's bound may allow less
   CarefulRun = 32 ## symbols decoded carefully after the fast loop first made no progress
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
   KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is

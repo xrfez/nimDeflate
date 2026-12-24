@@ -58,7 +58,7 @@ normally. The hint never changes the status, decoded bytes or input consumed.
 Only the checked loop grows the sequence for literals and matches. Stored blocks
 reserve space only for bytes present in the input and within the limit. Growth
 normally doubles the space, or makes room for the current write if it needs more.
-A literal that finds no room left asks for at least 128 bytes, within the bounds.
+A literal that finds no room left asks for 128 bytes; the limit and the input's bound may allow less.
 The last growth uses an exact allocation if doubling would exceed either bound.
 If capacity exceeds twice the decoded length, the decoder copies just the decoded
 bytes into a new sequence, even on failure. During growth or this final copy,

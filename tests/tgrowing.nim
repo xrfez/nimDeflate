@@ -11,7 +11,7 @@
 ## dropping either cap, letting setLen double past the limit or keeping an
 ## oversized buffer failed capacity checks. A negative allocation failed too.
 ## Asking for a literal's room before the output is full failed "initial reservation
-## ignored".
+## ignored". Setting `LiteralRoom` to 1 kept capacity 64 for 64 literals, not 128.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -41,6 +41,19 @@ proc checkHints(src: openArray[byte], limit: int, raw: bool) =
         "nonpositive hint changed growth"
 
 proc main*() =
+  block first_step:
+    # 64 literals, no hint, limit 512: 128 is asked for and that capacity is kept.
+    var tokens = newSeq[Token](64)
+    var want = newSeq[byte](64)
+    for i in 0 ..< 64:
+      tokens[i] = Token(value: i)
+      want[i] = byte(i)
+    var w = BitWriter()
+    w.putFixed(tokens, true)
+    let got = growing(w.finish(), 512, true)
+    doAssert got.status == isOk and got.data == want, "64 literals"
+    doAssert got.data.capacity == 128,
+      "first growth step lost, capacity " & $got.data.capacity
   let data = repeat(@[97'u8, 98, 99], 4).concat()
   for raw in [true, false]:
     block reservation:

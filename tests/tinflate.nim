@@ -40,6 +40,8 @@
 ## one bit gave `isBadCode`. With either mask of `fastCodes` so widened, "an unfilled entry
 ## was read". With the size of the tables not capped at 10 bits, an index defect. Taking
 ## any checksum for an empty output failed "wrong checksum of no bytes".
+## With `build` filling all 1024 entries and a mask of 1023 for every set that has a
+## code, the check against the generator's longest code failed.
 ##
 ## Runs alone: one check measures time
 
@@ -307,10 +309,21 @@ proc chainLens(symbols: openArray[int], longest, n: int): seq[int] =
   for i in 0 .. longest:
     result[symbols[i]] = min(i + 1, longest)
 
-proc chainStream(rng: var Lcg, longest: int, distLens: seq[int]): seq[byte] =
+func longestCode(lens: openArray[int]): int =
+  ## The longest code in `lens`, or 0 when the set has none.
+  result = 0
+  for length in lens:
+    if length > result:
+      result = length
+
+proc chainStream(
+    rng: var Lcg, longest: int, distLens: seq[int]
+): tuple[raw: seq[byte], litLongest, distLongest: int] =
   ## A raw dynamic block with literal and length codes of up to `longest` bits and the
-  ## distance codes `distLens`, using each of them. Without a distance code it
-  ## has no match.
+  ## distance codes `distLens`, using each code it has. Matches use the distances there
+  ## are only when there is a length code; with a longest code of 1 bit the stream has
+  ## one literal and the end. Hands back the longest code made for each set, 0 when
+  ## that set has no code, so a filled-out table is not hidden by the decoder's mask.
   const symbols =
     [97, 256, 257, 98, 270, 99, 265, 100, 284, 101, 0, 258, 102, 255, 285, 103]
   let lens = chainLens(symbols, longest, 286)
@@ -336,17 +349,24 @@ proc chainStream(rng: var Lcg, longest: int, distLens: seq[int]): seq[byte] =
       w.putCode(distCodes[d], distLens[d])
       w.put(rng.next() mod (1 shl DistExtra[d].int), DistExtra[d].int)
   w.putCode(codes[256], lens[256])
-  result = w.finish()
+  result =
+    (raw: w.finish(), litLongest: longestCode(lens), distLongest: longestCode(distLens))
 
-proc poisoned(raw, want: openArray[byte]) =
+proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
+  ## The longest codes are the generator's, not the decoder's masks: a table filled out
+  ## to 10 bits would otherwise poison nothing and still pass.
   privateAccess(Huff)
   var rd = Reader()
   var lit, dist: Huff
   var header: int
   doAssert rd.getBits(raw, 3, header)
   doAssert readDynamic(raw, rd, lit, dist) == isOk
+  doAssert lit.mask.int == (1 shl min(litLongest, 10)) - 1,
+    "literal mask is not its longest code"
+  doAssert dist.mask.int == (1 shl min(distLongest, 10)) - 1,
+    "distance mask is not its longest code"
   for j in lit.mask.int + 1 ..< lit.fast.len:
     lit.fast[j] = (90 shl 4) or 1
     lit.wide[j] = (90 shl 16) or KindLiteral or 1
@@ -436,7 +456,7 @@ proc main*() =
       distSets.add chainLens(toSeq(0 .. 15), longest, 16)
     for longest in 1 .. 15:
       for distLens in distSets:
-        let raw = chainStream(rng, longest, distLens)
+        let (raw, litLongest, distLongest) = chainStream(rng, longest, distLens)
         var data = newSeq[byte](100_000)
         data.setLen inflateref.inflateRawInto(raw, data).written
         for size in [data.len, data.len - 1, data.len + 300]:
@@ -453,7 +473,7 @@ proc main*() =
           bad[rng.next() mod bad.len] = byte(rng.next())
           discard sameResults(bad, size, size, true)
           discard sameResults(raw[0 ..< rng.next() mod raw.len], size, size, true)
-        poisoned(raw, data)
+        poisoned(raw, data, litLongest, distLongest)
   block rfc_corners:
     # distance 32768, length 258 and 3, empty blocks, many blocks
     let far = randomBytes(32768, 9) & randomBytes(5, 9)
