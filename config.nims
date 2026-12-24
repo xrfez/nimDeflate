@@ -2,7 +2,7 @@
 # -d:release is passed per task, never globally: a global define would make `nim test`
 # and `nim nimDebug` release builds. Never use --incremental:on (segfaults on Nim 2.4.x).
 
-import std/os
+import std/[os, strutils]
 
 switch("outdir", "bin")
 
@@ -45,7 +45,7 @@ proc testerArgs(task: string): string =
     let arg = paramStr(i)
     if seen:
       result.add " " & quoteShell(arg)
-    elif arg == task:
+    elif cmpIgnoreStyle(arg, task) == 0:
       seen = true
 
 task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
