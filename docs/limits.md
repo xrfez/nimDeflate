@@ -32,6 +32,8 @@ decoder. These calls allocate no heap memory. An empty buffer can accept an
 empty decoded stream. For these calls and for `feed`, input and output must not
 overlap, also when the output buffer is a `string`.
 
+`addDeflate`, `addDeflateRaw` and `addGzip` append straight to a `string` or a `seq[byte]`.
+
 ## What a status means
 
 Both forms report an `InflateStatus` in `status` and the input byte count in `used`.
