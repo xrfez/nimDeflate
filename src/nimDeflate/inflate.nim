@@ -62,7 +62,7 @@ const
   CarefulRun = 32 ## symbols decoded carefully after the fast loop first made no progress
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
 
-func describe*(s: InflateStatus): string =
+func describe*(s: InflateStatus): string {.raises: [].} =
   ## Returns a short description of the decode status.
   case s
   of isOk: "no problem"
@@ -79,11 +79,11 @@ func describe*(s: InflateStatus): string =
   of isTooShort: "the data is shorter than it should be"
   of isTrailing: "there are bytes after the end of the data"
 
-func ok*(r: InflateResult): bool {.inline.} =
+func ok*(r: InflateResult): bool {.inline, raises: [].} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
 
-func ok*(r: Inflated): bool {.inline.} =
+func ok*(r: Inflated): bool {.inline, raises: [].} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
 
