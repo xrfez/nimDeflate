@@ -6,6 +6,10 @@
 ## changed the status, as did opening a trailer after failed or raw blocks.
 ## Ignoring the block pause stalled the call. Omitting short Adler-32
 ## normalization changed the checksum across a cut.
+## removed `r.state == fsDone and` (src/nimDeflate/pieces.nim, `ok`): FieldDefect,
+## "field 'status' is not accessible"; with -d:danger "ok before final".
+## removed `and r.status == isOk` (src/nimDeflate/pieces.nim, `ok`): "a wrong
+## checksum is ok".
 
 import std/[assertions, sequtils, typetraits]
 import nimDeflate/[adler32, inflate, pieces]
@@ -54,6 +58,19 @@ proc trailerBoundary() =
   doAssert late.feed(suffix, dst) ==
     FeedResult(state: fsDone, status: isTrailing, used: z.len),
     "suffix arriving after the trailer"
+
+proc okAnswers() =
+  let z = zlibFixed([65'u8])
+  var dst: array[1, byte]
+  var s = initInflater(ifZlib, dst.len)
+  let waiting = s.feed(z, dst)
+  doAssert waiting.state == fsNeedInput and not waiting.ok, "ok before final"
+  doAssert s.feed([], dst, final = true).ok, "a verified stream is not ok"
+  var bad = z
+  bad[^1] = bad[^1] xor 1
+  s = initInflater(ifZlib, dst.len)
+  let failed = s.feed(bad, dst, final = true)
+  doAssert failed.state == fsDone and not failed.ok, "a wrong checksum is ok"
 
 proc headerFailures() =
   var dst: array[4, byte]
@@ -212,6 +229,7 @@ proc main*() =
     doAssert supportsCopyMem(Inflater) and sizeof(Inflater) <= 48 * 1024
   checksumOutput()
   trailerBoundary()
+  okAnswers()
   headerFailures()
   blockFailures()
   checksumCuts()

@@ -201,3 +201,86 @@ proc inflate(src: openArray[byte]; limit: int; sizeHint = 0): Inflated
 Decodes the zlib stream `src` (RFC 1950) to at most `limit` bytes, with the same `limit` and the same bytes on failure as `inflateRaw`. A missing or incomplete checksum (`isNoChecksum`) or a wrong checksum (`isBadChecksum`) leaves all of the output in `data`, unverified. `used` marks the end of the blocks in both cases. `isTrailing` means bytes follow a complete stream with a valid checksum. As in `inflateRaw`, a positive `sizeHint` estimates the decoded byte count. The initial allocation is capped by `limit` and `src.len * 1032`.
 
 Raises nothing.
+
+## nimDeflate/pieceblocks
+
+### `FeedState`
+
+```nim fragment
+FeedState = enum
+  fsNeedInput,              ## offer input
+  fsNeedOutput,             ## offer room
+  fsDone                     ## read `status`
+```
+
+What the caller can do after a decode call.
+
+## nimDeflate/pieces
+
+### `InflateFormat`
+
+```nim fragment
+InflateFormat = enum
+  ifRaw,                    ## raw Deflate: the caller keeps any bytes after the final block
+  ifZlib,                   ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
+  ifGzip                     ## gzip: decodes all members and accepts zero padding at the end
+```
+
+The expected input format.
+
+### `FeedResult`
+
+```nim fragment
+FeedResult = object
+  consumed*: int64           ## Input bytes accepted in this call.
+  written*: int64 ## Output bytes written in this call. Take them on every return, also
+                  ## when the stream ends in `isNoChecksum`. Until `isOk` they are unverified.
+  used*: int64               ## Input offset reached, with wrapper failures marked at their start.
+  total*: int64              ## Output bytes since initialization.
+  case state*: FeedState
+  of fsDone:
+    status*: InflateStatus   ## Outcome of the completed decode.
+  else:
+    nil
+```
+
+Progress in one call and cumulative stream counts.
+
+### `Inflater`
+
+```nim fragment
+Inflater = object
+```
+
+Holds the decoder and its history inline. Assignment copies progress. A default value starts a raw stream with a zero-byte output limit.
+
+### `ok`
+
+```nim fragment
+func ok(r: FeedResult): bool
+```
+
+True when the stream is complete and verified: `state` is `fsDone` and `status` is `isOk`. Ask this or `state` before reading `status`: a `-d:danger` build can read `isOk` from an unfinished result, without a word.
+
+Raises nothing.
+
+### `initInflater`
+
+```nim fragment
+proc initInflater(format: InflateFormat; limit: int64): Inflater
+```
+
+Starts a stream with the given output byte limit. Negative limits count as zero. The limit for gzip covers all members.
+
+Raises nothing.
+
+### `feed`
+
+```nim fragment
+proc feed(s: var Inflater; src: openArray[byte]; dst: var openArray[byte];
+          final = false): FeedResult
+```
+
+Decodes as far as disjoint input and output buffers allow. Advance by `consumed` and take `written` bytes on every return; they stand at the start of `dst`. On `fsNeedInput` all of `src` was taken: offer more input or signal `final` with empty input. On `fsNeedOutput`, offer fresh room and the unconsumed suffix with the same `final` flag. `status` exists only with `fsDone`. Raw streams leave any suffix to the caller. Zlib and gzip require `final` for `isOk`. Gzip checks all members and may accept tentative padding or the first magic byte of a new member ahead of `used`. After `fsDone`, subsequent calls return the same outcome and zero deltas.
+
+Raises nothing.
