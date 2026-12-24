@@ -163,6 +163,10 @@ proc main*() =
     doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
       "docs/api.md is out of date: run `nim apidoc`"
 
+  doAssertRaises(AssertionDefect):
+    discard blockKind("fixture", ["nim,extra"])
+  doAssertRaises(AssertionDefect):
+    discard blockKind("fixture", ["nim", "fragment", "more"])
   checkExamples(root, pages)
 
 when isMainModule:
