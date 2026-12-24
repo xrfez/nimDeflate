@@ -23,6 +23,9 @@
 
 import std/endians
 
+from ./adler32 import adler32
+import ./hufftables
+
 type
   InflateStatus* = enum
     ## The outcome of decoding one stream.
@@ -54,50 +57,17 @@ type
     used*: int ## input bytes consumed up to the end of the stream or the failure
 
 const
-  FastBits = 10 ## the most bits a first-level table is indexed with
-  MaxBits = 15
   LiteralRoom = 128
     ## what is asked for a literal; the limit and the input's bound may allow less
   CarefulRun = 32 ## symbols decoded carefully after the fast loop first made no progress
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
-  KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is
-  KindLiteral = 0x100'u32
-  KindLength = 0x200'u32
 
-type
-  Huff = object
-    count: array[MaxBits + 1, uint16]
-    symbol: array[288, uint16]
-    mask: uint64
-      ## the bits that index `fast` and `wide`: as many as the longest code has,
-      ## `FastBits` at most, none without a code. Only the entries up to `mask` are
-      ## filled. Every lookup is masked with it, so the others are never read.
-    fast: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
-    sparse: bool ## no code, or one code of one bit: any other pattern is invalid
-    wide: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
-
-  Reader = object
-    buf: uint64
-    cnt: int
-    pos: int
+type Reader = object
+  buf: uint64
+  cnt: int
+  pos: int
 
 const
-  LenBase = [
-    3'u16, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83,
-    99, 115, 131, 163, 195, 227, 258,
-  ]
-  LenExtra = [
-    0'u8, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5,
-    5, 0,
-  ]
-  DistBase = [
-    1'u16, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
-    1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
-  ]
-  DistExtra = [
-    0'u8, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11,
-    12, 12, 13, 13,
-  ]
   WideDist = [0, 8, 8, 9, 8, 10, 12, 14]
     ## the least multiple of a distance (1 to 7) that is 8 or more
   ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
@@ -126,21 +96,6 @@ func ok*(r: InflateResult): bool {.inline.} =
 func ok*(r: Inflated): bool {.inline.} =
   ## Returns true when the decoder completed with status `isOk`.
   r.status == isOk
-
-func adler32*(data: openArray[byte]): uint32 =
-  ## The Adler-32 checksum of `data` (RFC 1950).
-  var a = 1'u32
-  var b = 0'u32
-  var i = 0
-  while i < data.len:
-    let stop = min(data.len, i + 5552) # the most bytes before b can overflow 32 bits
-    while i < stop:
-      a += data[i].uint32
-      b += a
-      inc i
-    a = a mod 65521
-    b = b mod 65521
-  result = (b shl 16) or a
 
 proc refill(rd: var Reader, src: openArray[byte]) {.inline.} =
   ## Tops the bit buffer up to at least 56 bits while input remains. Bits above
@@ -173,78 +128,6 @@ proc getBits(rd: var Reader, src: openArray[byte], n: int, v: var int): bool =
   if result:
     v = int(rd.buf and ((1'u64 shl n) - 1))
     rd.drop n
-
-proc build(h: var Huff, lens: openArray[uint8], single: bool): bool =
-  ## Builds the decoding tables for the code lengths `lens`. False when the set
-  ## is over-subscribed or incomplete; `single` lets one code of one bit pass
-  ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
-  h = Huff()
-  for l in lens:
-    inc h.count[l]
-  if h.count[0].int == lens.len:
-    h.sparse = true
-    return true # no codes at all: nothing decodes
-  var left = 1
-  for l in 1 .. MaxBits:
-    left = left * 2 - h.count[l].int
-    if left < 0:
-      return false
-  if left > 0 and not (single and lens.len - h.count[0].int == 1 and h.count[1] == 1):
-    return false
-  h.sparse = left > 0
-  var longest = MaxBits
-  while h.count[longest] == 0:
-    dec longest
-  let size = 1 shl min(longest, FastBits)
-  h.mask = uint64(size - 1)
-  var offs: array[MaxBits + 2, int]
-  var next: array[MaxBits + 2, int] # the first canonical code of each length
-  var code = 0
-  for l in 1 .. MaxBits:
-    offs[l + 1] = offs[l] + h.count[l].int
-    code = (code + h.count[l - 1].int * ord(l > 1)) shl 1
-    next[l] = code
-  for sym in 0 ..< lens.len:
-    let l = lens[sym].int
-    if l != 0:
-      h.symbol[offs[l]] = sym.uint16
-      inc offs[l]
-      let c = next[l]
-      inc next[l]
-      if l <= FastBits:
-        var rev = 0
-        for i in 0 ..< l:
-          rev = rev or (((c shr i) and 1) shl (l - 1 - i))
-        let entry = (sym shl 4) or l
-        var j = rev
-        while j < size:
-          h.fast[j] = entry.uint16
-          j += 1 shl l
-  result = true
-
-proc buildWide(h: var Huff, isDist: bool) =
-  ## Fills `wide` from `fast`, one 32-bit entry per first-level pattern, so that the fast
-  ## loop needs one lookup for a symbol and what it means. Bits 0 to 3: the code's
-  ## length; 4 to 7: the extra bits; 8 and 9: the kind (a literal, a match length;
-  ## for a distance not used); 16 to 31: the literal, or the base length or distance.
-  ## An entry of 0 is a pattern the fast loop leaves to the careful loop: no code of
-  ## this table, a long code, the end of block or a symbol that has no meaning.
-  for j in 0 .. h.mask.int:
-    let e = h.fast[j].int
-    var w = 0'u32
-    if e != 0:
-      let l = (e and 15).uint32
-      let sym = e shr 4
-      if isDist:
-        if sym < DistBase.len:
-          w = l or (DistExtra[sym].uint32 shl 4) or (DistBase[sym].uint32 shl 16)
-      elif sym < 256:
-        w = l or KindLiteral or (sym.uint32 shl 16)
-      elif sym >= 257 and sym - 257 < LenBase.len:
-        w =
-          l or (LenExtra[sym - 257].uint32 shl 4) or KindLength or
-          (LenBase[sym - 257].uint32 shl 16)
-    h.wide[j] = w
 
 proc decodeSym(h: Huff, rd: var Reader): int {.inline.} =
   ## The next symbol, -1 when the input is short, -2 when no code matches.
@@ -563,24 +446,6 @@ proc readDynamic(
   lit.buildWide(false)
   dist.buildWide(true)
   result = isOk
-
-func fixedSets(): (Huff, Huff) =
-  var lens: array[288, uint8]
-  for i in 0 ..< 288:
-    lens[i] = (if i < 144: 8'u8 elif i < 256: 9 elif i < 280: 7 else: 8)
-  doAssert result[0].build(lens, false)
-  result[0].buildWide(false)
-  # 32 codes of 5 bits, complete; symbols 30 and 31 are refused when they come up
-  var dl32: array[32, uint8]
-  for i in 0 ..< 32:
-    dl32[i] = 5
-  doAssert result[1].build(dl32, false)
-  result[1].buildWide(true)
-
-const
-  FixedSets = fixedSets() ## built once, at compile time
-  FixedLit = FixedSets[0]
-  FixedDist = FixedSets[1]
 
 proc inflateStored(
     src: openArray[byte], rd: var Reader, dst: var auto, limit: int, o: var int

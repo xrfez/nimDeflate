@@ -3,7 +3,11 @@
 ## Modules
 
 - `src/nimDeflate.nim` re-exports the decoding and encoding APIs.
-- `src/nimDeflate/inflate.nim` decodes raw Deflate and validates the zlib wrapper.
+- `src/nimDeflate/inflate.nim` reads bits, decodes raw Deflate blocks and validates
+  the zlib wrapper.
+- `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
+  the fixed tables at compile time.
+- `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
 - `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the zlib wrapper
   for zlib streams.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
@@ -14,9 +18,9 @@
 
 ## Layers and import rules
 
-The reader depends only on the Nim standard library. The raw decoder reads stored, fixed,
-and dynamic blocks. Both zlib entry points check the wrapper header, delegate to the raw
-decoder, and validate Adler-32 and the end of the stream.
+`inflate` imports `hufftables` and `adler32`. The raw decoder reads stored, fixed,
+and dynamic blocks. Both zlib entry points check the wrapper header,
+delegate to the raw decoder, and validate Adler-32 and the end of the stream.
 
 Huffman blocks have two loops. A fast one, without bounds checks, runs while at least 8
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and
@@ -26,9 +30,9 @@ Both loops look a code up in a first-level table indexed with as many bits as th
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.
 
-The encoder imports `huffman` and the Adler-32 helper from `inflate`. Both encoder
-modules use only the standard library beyond those imports. The public facade
-exports the compressor entry points and keeps the encoding helpers internal.
+`deflate` imports `huffman` and `adler32`. The library otherwise depends only on
+the Nim standard library. The public facade imports `inflate` and `deflate` and
+keeps the checksum and Huffman helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
 cost of storing the bytes (including alignment), using fixed Huffman codes, and

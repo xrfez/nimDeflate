@@ -42,10 +42,13 @@
 ## any checksum for an empty output failed "wrong checksum of no bytes".
 ## With `build` filling all 1024 entries and a mask of 1023 for every set that has a
 ## code, the check against the generator's longest code failed.
+## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
+## "build filled past the mask" or "buildWide filled past the mask", respectively.
 ##
 ## Runs alone: one check measures time
 
-import std/[assertions, importutils, sequtils, times]
+import std/[assertions, sequtils, times]
+import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
 import utils/[deflatewrite, inflateprobe]
 from utils/inflateref import nil
@@ -357,7 +360,14 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
   ## The longest codes are the generator's, not the decoder's masks: a table filled out
   ## to 10 bits would otherwise poison nothing and still pass.
-  privateAccess(Huff)
+  proc checkUnfilled(h: var Huff, isDist: bool) =
+    for j in h.mask.int + 1 ..< h.fast.len:
+      doAssert h.fast[j] == 0, "build filled past the mask"
+      h.fast[j] = 1 # a valid code so an extra iteration of buildWide leaves a trace
+    h.buildWide(isDist)
+    for j in h.mask.int + 1 ..< h.wide.len:
+      doAssert h.wide[j] == 0, "buildWide filled past the mask"
+
   var rd = Reader()
   var lit, dist: Huff
   var header: int
@@ -367,6 +377,8 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
     "literal mask is not its longest code"
   doAssert dist.mask.int == (1 shl min(distLongest, 10)) - 1,
     "distance mask is not its longest code"
+  checkUnfilled(lit, false)
+  checkUnfilled(dist, true)
   for j in lit.mask.int + 1 ..< lit.fast.len:
     lit.fast[j] = (90 shl 4) or 1
     lit.wide[j] = (90 shl 16) or KindLiteral or 1
