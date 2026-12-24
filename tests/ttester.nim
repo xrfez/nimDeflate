@@ -3,7 +3,8 @@
 ## keeps the failing run's output; every compile and every run gets its own temporary
 ## directory, between files, retries and testers, and the tester removes them; only a file the
 ## tester killed is reported as timed out (one that exits 124 itself is not), and it is killed,
-## not waited for; bad options and a -r in --flags are argument errors.
+## not waited for; bad options and a -r in --flags are argument errors; naming the runner as a
+## test is rejected.
 
 import std/[algorithm, os, osproc, sequtils, strutils]
 
@@ -110,6 +111,7 @@ echo "second run ok"
       ("t124 --compile-only --flags:-r", "must not contain -r"),
       ("t124 --jobs:many", "--jobs needs a whole number"),
       ("t124 --timeout:", "--timeout needs a whole number"),
+      ("tester", "no test named tester"),
     ]:
       # The built tester itself, so its own exit code is seen (`nim c -r` turns it into 1).
       let (o, code) =

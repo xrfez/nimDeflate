@@ -35,6 +35,7 @@ every system: what runs only on Windows is tested by CI.
     nim test                    # the test suite
     nim test tinflate           # one test file
     nim asan                    # under AddressSanitizer (clang)
+    nim asan tinflate           # one test file; an unknown name fails
     nim fmt                     # format every file (x86-64 only)
     nim docs                    # the HTML documentation
 
