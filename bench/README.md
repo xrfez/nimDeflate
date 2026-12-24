@@ -28,13 +28,12 @@ and `gzip` compresses at level 6. They have the same targets as the rows for
 `inflate`, `inflateInto` and `deflate-6`. Python's side of the `gzip` row goes
 through `zlib.compressobj`, which adds some call overhead on the tiny records.
 
-Before any timing, each row checks every side's output against the original
-records, length included. A decode must give back the original bytes; a
-compressed stream, decoded by this library, must give back the original. The
-zippy column is checked the same way. A mismatch stops the run with a line
-naming the row and the side (for example
-`check failed: text inflateInto, zlib side: record 0 differs from the original`)
-and exits with code 1.
+Before timing a row, the benchmark checks every side's output against the
+original records, length included. Every stream decoded by nimDeflate during
+these checks must return `isOk` and give back the original bytes. The zippy
+column is checked the same way. A failed check stops the run with exit code 1
+and names the row, the side, and the cause. A failed decode names the record and
+status, for example `check failed: text64 gzip, zlib side: record 0 returned isBadChecksum`.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation, alternating the order of nimDeflate
