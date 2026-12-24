@@ -4,5 +4,5 @@
 import nimDeflate/deflate as encoder
 import nimDeflate/inflate as decoder
 
-export decoder
+export decoder except decodeBlocks, outputBound, trimExcess
 export encoder.deflate, encoder.deflateRaw, encoder.addDeflate, encoder.addDeflateRaw

@@ -387,7 +387,7 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
     dist.wide[j] = (1 shl 16) or 1
   var dst = newSeq[byte](want.len + 300)
   var o = 0
-  let st = inflateCodes(raw, rd, dst.toOpenArray(0, dst.high), dst.len, o, lit, dist)
+  let st = inflateCodes(raw, rd, dst.toOpenArray(0, dst.high), dst.len, o, 0, lit, dist)
   doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
     "an unfilled entry was read"
 

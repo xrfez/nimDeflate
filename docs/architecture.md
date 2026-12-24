@@ -8,6 +8,8 @@
 - `src/nimDeflate/hufftables.nim` builds the decoder's Huffman tables, including
   the fixed tables at compile time.
 - `src/nimDeflate/adler32.nim` computes the Adler-32 checksum for both zlib wrappers.
+- `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
+  tables built at compile time.
 - `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the zlib wrapper
   for zlib streams.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
@@ -21,6 +23,10 @@
 `inflate` imports `hufftables` and `adler32`. The raw decoder reads stored, fixed,
 and dynamic blocks. Both zlib entry points check the wrapper header,
 delegate to the raw decoder, and validate Adler-32 and the end of the stream.
+
+`decodeBlocks` starts a fresh match history at the supplied output offset and
+leaves spare space in the destination. The raw wrapper trims a growing sequence
+or checks that the fixed buffer is full.
 
 Huffman blocks have two loops. A fast one, without bounds checks, runs while at least 8
 input bytes and 258 bytes of output room remain. A checked one decodes everything else and

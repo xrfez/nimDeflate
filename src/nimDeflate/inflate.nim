@@ -204,11 +204,13 @@ proc copyMatch(dp: ptr UncheckedArray[byte], op, d, n: int) {.inline.} =
     dp[i] = dp[i - d]
     inc i
 
+# A static zero keeps the raw and zlib loops free of a per-match subtraction.
 proc fastCodes(
     src: openArray[byte],
     rd: var Reader,
     dst: var openArray[byte],
     o: var int,
+    start: static[int] or int,
     lit, dist: Huff,
 ) {.noinline.} =
   ## Decodes symbols while 8 input bytes and 258 bytes of room remain, so that no step
@@ -279,7 +281,7 @@ proc fastCodes(
     c -= int(de and 15)
     let dx = int((de shr 4) and 15)
     let d = int(de shr 16) + int(b and ((1'u64 shl dx) - 1))
-    if d > op:
+    if d > op - start:
       break
     buf = b shr dx
     cnt = c - dx
@@ -313,6 +315,7 @@ proc inflateCodes(
     dst: var auto,
     limit: int,
     o: var int,
+    start: static[int] or int,
     lit, dist: Huff,
 ): InflateStatus =
   ## The symbols of one Huffman-coded block, to its end-of-block symbol. A `dst`
@@ -324,7 +327,7 @@ proc inflateCodes(
       dec careful
     else:
       let before = o
-      fastCodes(src, rd, dst, o, lit, dist)
+      fastCodes(src, rd, dst, o, start, lit, dist)
       if o == before:
         # no progress (long codes, or the ends of the data): do not pay for the
         # fast loop on each of the next symbols; wait longer each time it fails again
@@ -365,7 +368,7 @@ proc inflateCodes(
         return isTruncated
       let d = DistBase[ds].int + int(rd.buf and ((1'u64 shl de) - 1))
       rd.drop de
-      if d > o:
+      if d > o - start:
         return isBadDistance
       when dst is seq[byte]:
         dst.grow(o, n, limit)
@@ -490,38 +493,46 @@ proc inflateStored(
         o += count
         rd.pos += count
 
-proc decodeRaw(src: openArray[byte], dst: var auto, limit: int): InflateResult =
-  ## Raw deflate for both kinds of output. A `dst` that is a seq grows up to `limit`
-  ## and ends at the length decoded; any other is a buffer of `limit` bytes to fill.
-  var rd = Reader()
-  var o = 0
-  var fin = false
-  var st = isOk
-  while st == isOk and not fin:
-    rd.refill(src)
-    if rd.cnt < 3:
-      st = isTruncated
-    else:
-      fin = (rd.buf and 1) == 1
-      let btype = int((rd.buf shr 1) and 3)
-      rd.drop 3
-      case btype
-      of 0:
-        st = inflateStored(src, rd, dst, limit, o)
-      of 1:
-        st = inflateCodes(src, rd, dst, limit, o, FixedLit, FixedDist)
-      of 2:
-        var lit, dist: Huff
-        st = readDynamic(src, rd, lit, dist)
-        if st == isOk:
-          st = inflateCodes(src, rd, dst, limit, o, lit, dist)
+template decodeBlocks*(
+    src: openArray[byte], dst: var typed, limit, start: int
+): InflateResult =
+  ## Decodes one Deflate stream into `dst` starting at `start`. Matches can only
+  ## refer to this stream. `written` includes the prefix, and `limit` bounds the
+  ## total. Leave spare room for another stream, even in a fixed buffer.
+  block:
+    var rd = Reader()
+    var o = start
+    var fin = false
+    var st = isOk
+    while st == isOk and not fin:
+      rd.refill(src)
+      if rd.cnt < 3:
+        st = isTruncated
       else:
-        st = isBadBlockType
+        fin = (rd.buf and 1) == 1
+        let btype = int((rd.buf shr 1) and 3)
+        rd.drop 3
+        case btype
+        of 0:
+          st = inflateStored(src, rd, dst, limit, o)
+        of 1:
+          st = inflateCodes(src, rd, dst, limit, o, start, FixedLit, FixedDist)
+        of 2:
+          var lit, dist: Huff
+          st = readDynamic(src, rd, lit, dist)
+          if st == isOk:
+            st = inflateCodes(src, rd, dst, limit, o, start, lit, dist)
+        else:
+          st = isBadBlockType
+    InflateResult(status: st, written: o, used: rd.pos - (rd.cnt shr 3))
+
+proc decodeRaw(src: openArray[byte], dst: var auto, limit: int): InflateResult =
+  result = decodeBlocks(src, dst, limit, 0)
   when dst is seq[byte]:
-    dst.setLen(o)
-  if st == isOk and o < dst.len:
-    st = isTooShort
-  result = InflateResult(status: st, written: o, used: rd.pos - (rd.cnt shr 3))
+    dst.setLen(result.written)
+  else:
+    if result.status == isOk and result.written < dst.len:
+      result.status = isTooShort
 
 proc decodeZlib(src: openArray[byte], dst: var auto, limit: int): InflateResult =
   ## `decodeRaw` between a zlib header and an Adler-32.
@@ -578,13 +589,20 @@ proc inflateInto*(
   ## valid checksum and following bytes gives `isTooShort`.
   decodeZlib(src, dst, dst.len)
 
-func outputBound(srcLen, limit: int): int =
+func outputBound*(srcLen, limit: int): int =
+  ## Bounds growing output by both the caller's limit and the input size.
   # RFC 1951 allows at most 258 bytes per two bits. Compare before multiplying
   # so even a source longer than int.high div 1032 cannot overflow the product.
   const MaxExpansion = 1032
   result = max(0, limit)
   if srcLen <= result div MaxExpansion:
     result = srcLen * MaxExpansion
+
+proc trimExcess*(data: var seq[byte], written: int) {.inline.} =
+  ## Releases excess capacity before returning the decoded bytes.
+  # setLen keeps the allocation. Release a large overestimate even on failure.
+  if data.capacity - written > written:
+    data = data[0 ..< written]
 
 proc inflateGrowing(
     src: openArray[byte], limit, sizeHint: int, raw: static bool
@@ -596,9 +614,7 @@ proc inflateGrowing(
       decodeRaw(src, data, bound)
     else:
       decodeZlib(src, data, bound)
-  # setLen keeps the allocation. Release a large overestimate even on failure.
-  if data.capacity - decoded.written > decoded.written:
-    data = data[0 ..< decoded.written]
+  data.trimExcess(decoded.written)
   result = Inflated(status: decoded.status, data: data, used: decoded.used)
 
 proc inflateRaw*(
