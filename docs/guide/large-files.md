@@ -2,8 +2,8 @@
 
 `feed` decodes a stream a buffer at a time. You read the input and write the output; the
 decoder keeps its place and its history in an `Inflater` of at most 48 KiB, and allocates
-nothing. Make one with `initInflater` for each stream, giving the format (`ifGzip`, `ifZlib`
-or `ifRaw`) and the largest output you accept.
+nothing. Make one with `initInflater` for each stream, giving the format (`dfGzip`, `dfZlib`
+or `dfRaw`) and the largest output you accept.
 
 This program unpacks a gzip file through two buffers of 64 KiB. It writes to a second file
 and gives that file the result's name only after `isOk`. It first writes a small input of
@@ -16,15 +16,14 @@ import nimDeflate
 const Limit = 64'i64 shl 30 # 64 GiB: the largest output you are prepared to write
 
 proc copyDecoded(src, dst: File): InflateStatus =
-  var s = initInflater(ifGzip, Limit)
+  var s = initInflater(dfGzip, Limit)
   var input, output: array[65536, byte]
   var first, n = 0 # input[first ..< n] is still to be decoded
   var final = false
   while true:
     let r = s.feed(input.toOpenArray(first, n - 1), output, final)
-    first += int(r.consumed)
-    let size = int(r.written)
-    if size > 0 and dst.writeBytes(output, 0, size) != size:
+    first += r.consumed
+    if r.written > 0 and dst.writeBytes(output, 0, r.written) != r.written:
       raise newException(IOError, "short write")
     case r.state
     of fsNeedOutput:
@@ -78,6 +77,10 @@ itself mean the end. With `final`, a cut stream ends in `isTruncated` or `isNoCh
 without it, `feed` keeps asking for input. A raw stream is done at its final block, with or
 without `final`, and leaves what follows to you.
 
+A gzip file may hold several members, so one cut exactly at the end of a member is a shorter
+valid file: it ends in `isOk`. Where that matters, compare `total` or a digest of the output
+with a value you got separately, such as the length your protocol states.
+
 ### Bound the output
 
 A small input can decode to far more than your disk holds. The limit counts all output of
@@ -89,9 +92,8 @@ a size the input claims.
 
 The bytes are handed to you before their checksum can be checked. A later call can still
 report damage, so keep them apart from good data, as the program does, until the status is
-`isOk`. Read `status` only when `state` is `fsDone`, or ask `ok(r)`, which is true only for
-a finished stream with `isOk`. A `-d:danger` build does not stop you from reading `status`
-too early, and it can read as `isOk`.
+`isOk` or `isTrailing`. `status` may be read at any time: until `state` is `fsDone` it is
+`isTruncated`. `ok(r)` is true only for a finished stream with `isOk`.
 
 ### A connection that stays open
 
@@ -105,7 +107,7 @@ import nimDeflate
 let message = "ping"
 let packed = gzip(message.toOpenArrayByte(0, message.high))
 
-var s: Inflater = initInflater(ifGzip, limit = 1024)
+var s: Inflater = initInflater(dfGzip, limit = 1024)
 var output: array[1024, byte]
 var r: FeedResult = s.feed(packed, output)
 doAssert r.state == fsNeedInput and not r.ok # every byte is here, but it may not be all
@@ -117,7 +119,8 @@ doAssert r.ok
 ### Bytes after the stream
 
 `isTrailing` means that something other than another gzip member or zero padding follows a
-verified member, or that any byte follows a zlib stream. What was written is verified, and
+verified member, or that any byte follows a zlib stream. What was written, in this call too,
+is verified, and
 `used` is where the extra bytes begin. The program above rejects such a file; if your format
 allows a suffix, accept `isTrailing` there.
 

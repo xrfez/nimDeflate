@@ -71,7 +71,7 @@ proc check(
     dst: var seq[byte],
     late = false,
 ) =
-  var s = initInflater(ifGzip, limit)
+  var s = initInflater(dfGzip, limit)
   checkSchedule(
     s,
     feed,
@@ -154,7 +154,7 @@ proc trailerCases(a, b: seq[byte]) =
     everyPair(a & tail, 1, "tail " & $tail, expected, check)
 
 proc boundaries(a, b: seq[byte]) =
-  var s = initInflater(ifGzip, 2)
+  var s = initInflater(dfGzip, 2)
   var dst: array[2, byte]
   let first = s.feed(a, dst)
   doAssert first.state == fsNeedInput and first.used == a.len,
@@ -166,7 +166,7 @@ proc boundaries(a, b: seq[byte]) =
   doAssert last.state == fsDone and last.status == isOk and last.total == 2 and
     last.used == a.len + b.len and dst[0] == 66, "split magic lost the next member"
 
-  s = initInflater(ifGzip, 1)
+  s = initInflater(dfGzip, 1)
   let pad = s.feed(a & @[0'u8, 0], dst)
   doAssert pad.state == fsNeedInput and pad.used == a.len and pad.consumed == a.len + 2,
     "padding must wait for final"
@@ -196,14 +196,14 @@ proc members(a, b, empty: seq[byte]) =
 proc reusedBuffers(a, b: seq[byte]) =
   var src = a & b
   var dst: array[1, byte]
-  var s = initInflater(ifGzip, 2)
+  var s = initInflater(dfGzip, 2)
   let first = s.feed(src, dst)
   doAssert first.state == fsNeedOutput and first.written == 1 and dst[0] == 65,
     "second member must wait for room"
-  for i in 0 ..< first.consumed.int:
+  for i in 0 ..< first.consumed:
     src[i] = 0xFF
   dst[0] = 0xFF
-  let last = s.feed(src.toOpenArray(first.consumed.int, src.high), dst, true)
+  let last = s.feed(src.toOpenArray(first.consumed, src.high), dst, true)
   doAssert last.state == fsDone and last.status == isOk and last.written == 1 and
     last.total == 2 and last.used == src.len and dst[0] == 66,
     "reusing released buffers changed the next member"
@@ -220,17 +220,17 @@ proc largeCuts() =
 proc emptyBuffers(a: seq[byte]) =
   let src: seq[byte] = @[]
   var dst: seq[byte] = @[]
-  for format in InflateFormat:
+  for format in DeflateFormat:
     var s = initInflater(format, 1)
     doAssert s.feed(src, dst).state == fsNeedInput, "empty seqs must wait for input"
     let r = s.feed(src, dst, true)
     doAssert r.state == fsDone and r.status == isTruncated and r.used == 0,
       "final empty seqs must truncate"
-  var s = initInflater(ifGzip, 1)
+  var s = initInflater(dfGzip, 1)
   let r = s.feed(a, dst, true)
   doAssert r.state == fsNeedOutput and r.written == 0, "empty dst must pause for output"
   var outByte: array[1, byte]
-  let full = s.feed(a.toOpenArray(r.consumed.int, a.high), outByte, true)
+  let full = s.feed(a.toOpenArray(r.consumed, a.high), outByte, true)
   doAssert full.state == fsDone and full.status == isOk and outByte[0] == 65,
     "resuming after empty dst lost output"
 

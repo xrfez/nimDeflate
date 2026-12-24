@@ -6,21 +6,26 @@
 ## changed the status, as did opening a trailer after failed or raw blocks.
 ## Ignoring the block pause stalled the call. Omitting short Adler-32
 ## normalization changed the checksum across a cut.
-## removed `r.state == fsDone and` (src/nimDeflate/pieces.nim, `ok`): FieldDefect,
-## "field 'status' is not accessible"; with -d:danger "ok before final".
+## removed `if r.state == fsDone` around `r.outcome` (src/nimDeflate/pieces.nim,
+## `status`): "empty == Want(state: fsNeedInput)", also with -d:danger.
+## typed `consumed` and `written` as int64 (src/nimDeflate/pieces.nim): "32-bit
+## counts: ... type mismatch".
 ## removed `and r.status == isOk` (src/nimDeflate/pieces.nim, `ok`): "a wrong
 ## checksum is ok".
 
-import std/[assertions, sequtils, typetraits]
+import std/[assertions, os, osproc, sequtils, typetraits]
 import nimDeflate/[adler32, inflate, pieces]
 import utils/[deflatewrite, pieceschedules]
 
-func `==`(a, b: FeedResult): bool =
-  result =
-    a.state == b.state and a.consumed == b.consumed and a.written == b.written and
-    a.used == b.used and a.total == b.total
-  if result and a.state == fsDone:
-    result = a.status == b.status
+type Want = object ## The fields a call is expected to report.
+  state: FeedState
+  status: InflateStatus = isTruncated
+  consumed, written: int
+  used, total: int64
+
+func `==`(a: FeedResult, b: Want): bool =
+  a.state == b.state and a.status == b.status and a.consumed == b.consumed and
+    a.written == b.written and a.used == b.used and a.total == b.total
 
 proc trailerBoundary() =
   let z = zlibFixed([])
@@ -28,49 +33,75 @@ proc trailerBoundary() =
   let suffix = @[0xFE'u8, 0xFF, 0xFD, 0xFC]
   let padded = z & suffix
   var dst: array[258, byte]
-  var s = initInflater(ifZlib, dst.len)
+  var s = initInflater(dfZlib, dst.len)
   let trailing = s.feed(padded, dst, final = true)
   doAssert trailing.state == fsDone and trailing.status == isTrailing and
     trailing.used == z.len and trailing.consumed == z.len,
     "fast block lookahead shifted the zlib trailer boundary"
 
-  s = initInflater(ifZlib, dst.len)
+  s = initInflater(dfZlib, dst.len)
   let blocks = s.feed(z.toOpenArray(0, blockEnd - 1), dst)
-  doAssert blocks == FeedResult(state: fsNeedInput, used: blockEnd, consumed: blockEnd),
+  doAssert blocks == Want(state: fsNeedInput, used: blockEnd, consumed: blockEnd),
     "trailer start did not match the end of the blocks"
   for i in blockEnd ..< z.high:
     let part = s.feed([z[i]], dst)
-    doAssert part == FeedResult(state: fsNeedInput, used: blockEnd, consumed: 1),
+    doAssert part == Want(state: fsNeedInput, used: blockEnd, consumed: 1),
       "partial checksum changed the block end"
 
   var late = s
   let verified = s.feed([z[^1]], dst)
-  doAssert verified == FeedResult(state: fsNeedInput, used: z.len, consumed: 1),
+  doAssert verified == Want(state: fsNeedInput, used: z.len, consumed: 1),
     "reported isOk before final"
-  doAssert s.feed([], dst) == FeedResult(state: fsNeedInput, used: z.len),
+  doAssert s.feed([], dst) == Want(state: fsNeedInput, used: z.len),
     "empty nonfinal call changed the verified end"
   let done = s.feed([], dst, final = true)
-  doAssert done == FeedResult(state: fsDone, status: isOk, used: z.len),
+  doAssert done == Want(state: fsDone, status: isOk, used: z.len),
     "empty final call did not confirm the trailer"
   doAssert s.feed(suffix, dst) == done, "reopened a finished stream"
 
   discard late.feed([z[^1]], dst)
-  doAssert late.feed(suffix, dst) ==
-    FeedResult(state: fsDone, status: isTrailing, used: z.len),
-    "suffix arriving after the trailer"
+  doAssert late.feed(suffix, dst) == Want(
+    state: fsDone, status: isTrailing, used: z.len
+  ), "suffix arriving after the trailer"
 
 proc okAnswers() =
   let z = zlibFixed([65'u8])
   var dst: array[1, byte]
-  var s = initInflater(ifZlib, dst.len)
+  var s = initInflater(dfZlib, dst.len)
   let waiting = s.feed(z, dst)
   doAssert waiting.state == fsNeedInput and not waiting.ok, "ok before final"
+  doAssert waiting.status == isTruncated, "status before the end"
   doAssert s.feed([], dst, final = true).ok, "a verified stream is not ok"
   var bad = z
   bad[^1] = bad[^1] xor 1
-  s = initInflater(ifZlib, dst.len)
+  s = initInflater(dfZlib, dst.len)
   let failed = s.feed(bad, dst, final = true)
   doAssert failed.state == fsDone and not failed.ok, "a wrong checksum is ok"
+
+proc defaultResults() =
+  # Each way of declaring one, as Nim does not treat them alike.
+  proc unassigned(): FeedResult =
+    discard
+
+  var
+    local: FeedResult
+    inArray: array[1, FeedResult]
+  for r in [local, inArray[0], unassigned(), default(FeedResult), FeedResult()]:
+    doAssert not r.ok, "a default result is ok"
+    doAssert r.status == isTruncated, "a default result reads " & $r.status
+
+proc narrowCounts() =
+  ## The counts of one call index the caller's buffers where `int` is 32 bits.
+  let program = currentSourcePath().parentDir / "utils" / "narrowcounts.nim"
+  let (output, code) = execCmdEx(
+    quoteShellCommand(
+      [
+        getCurrentCompilerExe(), "check", "--cpu:i386", "--os:linux", "--hints:off",
+        "--warnings:off", program,
+      ]
+    )
+  )
+  doAssert code == 0, "32-bit counts: " & output
 
 proc headerFailures() =
   var dst: array[4, byte]
@@ -80,36 +111,36 @@ proc headerFailures() =
     (0x78'u8, 0x02'u8, "header check bits"),
     (0x78'u8, 0x20'u8, "preset dictionary"),
   ]:
-    var s = initInflater(ifZlib, dst.len)
-    doAssert s.feed([cmf], dst) == FeedResult(state: fsNeedInput, consumed: 1),
+    var s = initInflater(dfZlib, dst.len)
+    doAssert s.feed([cmf], dst) == Want(state: fsNeedInput, consumed: 1),
       name & ": validated the first header byte alone"
     doAssert s.feed([flg, 3], dst, final = true) ==
-      FeedResult(state: fsDone, status: isBadHeader, consumed: 1),
+      Want(state: fsDone, status: isBadHeader, consumed: 1),
       name & ": accepted invalid zlib header"
-    s = initInflater(ifZlib, dst.len)
+    s = initInflater(dfZlib, dst.len)
     doAssert s.feed([cmf], dst, final = true) ==
-      FeedResult(state: fsDone, status: isTruncated, consumed: 1),
+      Want(state: fsDone, status: isTruncated, consumed: 1),
       name & ": did not truncate a short header"
 
 proc checksumOutput() =
   let z = zlibFixed([65'u8, 65, 65])
-  var s = initInflater(ifZlib, int64.high)
+  var s = initInflater(dfZlib, int64.high)
   var dst = [0xA5'u8, 0xA5, 0xA5, 0xA5, 0xA5]
   let empty = s.feed([], dst)
-  doAssert empty == FeedResult(state: fsNeedInput)
+  doAssert empty == Want(state: fsNeedInput)
   let r = s.feed(z, dst, final = true)
   doAssert r ==
-    FeedResult(
+    Want(
       state: fsDone, status: isOk, consumed: z.len, written: 3, used: z.len, total: 3
     ), "checksum included output beyond written"
   doAssert dst == [65'u8, 65, 65, 0xA5, 0xA5], "wrote beyond reported output"
 
   var bad = z
   bad[^1] = bad[^1] xor 1
-  s = initInflater(ifZlib, dst.len)
+  s = initInflater(dfZlib, dst.len)
   let wrong = s.feed(bad, dst, final = true)
   doAssert wrong ==
-    FeedResult(
+    Want(
       state: fsDone,
       status: isBadChecksum,
       consumed: z.len,
@@ -117,10 +148,10 @@ proc checksumOutput() =
       used: z.len - 4,
       total: 3,
     ), "accepted a wrong trailer checksum"
-  s = initInflater(ifZlib, dst.len)
+  s = initInflater(dfZlib, dst.len)
   let short = s.feed(z.toOpenArray(0, z.high - 1), dst, final = true)
   doAssert short ==
-    FeedResult(
+    Want(
       state: fsDone,
       status: isNoChecksum,
       consumed: z.len - 1,
@@ -140,17 +171,17 @@ proc checksumCuts() =
 proc blockFailures() =
   var
     dst: array[4, byte]
-    s = initInflater(ifZlib, 0)
+    s = initInflater(dfZlib, 0)
   let short = s.feed([0x78'u8, 0x9C, 1, 2, 0], dst)
-  doAssert short == FeedResult(state: fsNeedInput, consumed: 5, used: 3),
+  doAssert short == Want(state: fsNeedInput, consumed: 5, used: 3),
     "used included whole unread block bytes"
   doAssert s.feed([], dst, final = true) ==
-    FeedResult(state: fsDone, status: isTruncated, used: 3),
+    Want(state: fsDone, status: isTruncated, used: 3),
     "partial block did not truncate on final"
 
-  s = initInflater(ifZlib, dst.len)
+  s = initInflater(dfZlib, dst.len)
   doAssert s.feed([0x78'u8, 0x9C, 7], dst, final = true) ==
-    FeedResult(state: fsDone, status: isBadBlockType, consumed: 3, used: 3),
+    Want(state: fsDone, status: isBadBlockType, consumed: 3, used: 3),
     "a block error advanced to the zlib trailer"
 
   var raw: Inflater
@@ -158,7 +189,7 @@ proc blockFailures() =
   doAssert r.state == fsDone and r.status == isTooLong and r.total == 0,
     "default raw inflater exceeded its zero limit"
 
-proc reusedBuffers(format: InflateFormat, src: var seq[byte]) =
+proc reusedBuffers(format: DeflateFormat, src: var seq[byte]) =
   var
     s = initInflater(format, 5)
     one: array[1, byte]
@@ -166,19 +197,19 @@ proc reusedBuffers(format: InflateFormat, src: var seq[byte]) =
   let first = s.feed(src, one)
   doAssert first.state == fsNeedOutput and first.written == 1 and one[0] == 65,
     "first output did not pause the stream"
-  for i in 0 ..< first.consumed.int:
+  for i in 0 ..< first.consumed:
     src[i] = 0xFE
   one[0] = 0xFF
-  let last = s.feed(src.toOpenArray(first.consumed.int, src.high), dst, final = true)
+  let last = s.feed(src.toOpenArray(first.consumed, src.high), dst, final = true)
   doAssert last.state == fsDone and last.status == isOk and last.written == 4 and
     dst == [65'u8, 65, 65, 65], "reusing released buffers changed the output"
 
-proc schedules(format: range[ifRaw .. ifZlib]) =
+proc schedules(format: range[dfRaw .. dfZlib]) =
   proc expected(src: openArray[byte], limit: int): Inflated =
     case format
-    of ifRaw:
+    of dfRaw:
       inflateRaw(src, limit)
-    of ifZlib:
+    of dfZlib:
       inflate(src, limit)
 
   proc check(
@@ -200,14 +231,14 @@ proc schedules(format: range[ifRaw .. ifZlib]) =
       $format & " " & name,
       dst,
       late,
-      needsFinal = format == ifZlib,
+      needsFinal = format == dfZlib,
     )
 
   proc wrap(raw: seq[byte], data: openArray[byte]): seq[byte] =
     case format
-    of ifRaw:
+    of dfRaw:
       raw
-    of ifZlib:
+    of dfZlib:
       zlibWrap(raw, data)
 
   let tiny = [65'u8, 65, 65, 65, 65]
@@ -230,10 +261,12 @@ proc main*() =
   checksumOutput()
   trailerBoundary()
   okAnswers()
+  defaultResults()
+  narrowCounts()
   headerFailures()
   blockFailures()
   checksumCuts()
-  for format in ifRaw .. ifZlib:
+  for format in dfRaw .. dfZlib:
     schedules(format)
   echo "Inflater bytes: ", sizeof(Inflater)
 
