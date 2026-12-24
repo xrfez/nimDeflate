@@ -145,7 +145,7 @@ jobs:
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/nim
+          path: nimcache-sanitizers
           key: nimcache-sanitizers-2.4.2-${{ github.sha }}
           restore-keys: nimcache-sanitizers-2.4.2-
       - name: clang with its sanitizers and libFuzzer
@@ -157,10 +157,13 @@ jobs:
           mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Tests under AddressSanitizer and UndefinedBehaviorSanitizer
+        env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-sanitizers' }
         run: nim asan
       # TMPDIR: where `nim fuzz` makes its folder, so that the step below finds it.
       - name: Fuzz targets
-        env: { TMPDIR: '${{ runner.temp }}/fuzz' }
+        env:
+          TMPDIR: ${{ runner.temp }}/fuzz
+          XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-sanitizers
         run: mkdir -p "$TMPDIR" && nim fuzz 60
       - name: Keep the inputs found
         if: failure()
