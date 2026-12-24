@@ -30,8 +30,9 @@ differ from 0.5.0.
 
 ### Changed
 
-- An overloaded compression proc needs an explicit type when stored in a
-  variable. The signature below selects the byte overload.
+- A call needs an explicit type when it is stored in a variable or passed to a
+  generic parameter, for compressing and unpacking alike, since each now has a
+  form for bytes and one for text. The signature below selects the byte overload.
 
   ```nim fragment
   let pack: proc(src: openArray[byte], level: range[0 .. 9]): seq[byte] {.
@@ -46,7 +47,7 @@ differ from 0.5.0.
   |---|---|---|
   | JSON | 0.2% larger | 0.6 to 1.8% smaller |
   | Logs | 0.1% larger | 0.3 to 0.7% smaller |
-  | Plain text | 0.35% smaller | 0.35 to 0.5% smaller |
+  | Plain text | 0.35% smaller | 0.35 to 0.6% smaller |
   | Base64, noisy RGBA images | about 2% smaller | about 2% smaller |
   | Drawings in flat colours | up to 7% smaller | up to 7% smaller |
   | Noisy 16-bit images, audio | about 0.5% larger | about 0.5% larger |
