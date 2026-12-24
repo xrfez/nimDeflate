@@ -7,87 +7,114 @@
 
 import ./deflate, ./inflate, ./gunzip, ./pieces
 
+template withBytes(src, call: untyped): untyped =
+  ## `call`, in which `bytes` stands for the bytes of `src`. An empty `string` has no
+  ## storage, and a view on it would compute an address from nil.
+  if src.len > 0:
+    template bytes(): untyped {.inject.} =
+      src.toOpenArrayByte(0, src.high)
+
+    call
+  else:
+    template bytes(): untyped {.inject.} =
+      default(array[0, byte])
+
+    call
+
 proc deflate*[C: char](
     src: openArray[C], level: range[0 .. 9] = 6
 ): seq[byte] {.inline, raises: [].} =
   ## The same for text.
-  deflate(src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    deflate(bytes, level)
 
 proc deflateRaw*[C: char](
     src: openArray[C], level: range[0 .. 9] = 6
 ): seq[byte] {.inline, raises: [].} =
   ## The same for text.
-  deflateRaw(src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    deflateRaw(bytes, level)
 
 proc gzip*[C: char](
     src: openArray[C], level: range[0 .. 9] = 6
 ): seq[byte] {.inline, raises: [].} =
   ## The same for text.
-  gzip(src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    gzip(bytes, level)
 
 proc addDeflate*[C: char](
     dst: var (string | seq[byte]), src: openArray[C], level: range[0 .. 9] = 6
 ) {.inline, raises: [].} =
   ## The same for text.
-  addDeflate(dst, src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    addDeflate(dst, bytes, level)
 
 proc addDeflateRaw*[C: char](
     dst: var (string | seq[byte]), src: openArray[C], level: range[0 .. 9] = 6
 ) {.inline, raises: [].} =
   ## The same for text.
-  addDeflateRaw(dst, src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    addDeflateRaw(dst, bytes, level)
 
 proc addGzip*[C: char](
     dst: var (string | seq[byte]), src: openArray[C], level: range[0 .. 9] = 6
 ) {.inline, raises: [].} =
   ## The same for text.
-  addGzip(dst, src.toOpenArrayByte(0, src.high), level)
+  src.withBytes:
+    addGzip(dst, bytes, level)
 
 proc inflate*[C: char](
     src: openArray[C], limit: int, sizeHint = 0
 ): Inflated {.inline, raises: [].} =
   ## The same for text.
-  inflate(src.toOpenArrayByte(0, src.high), limit, sizeHint)
+  src.withBytes:
+    inflate(bytes, limit, sizeHint)
 
 proc inflateRaw*[C: char](
     src: openArray[C], limit: int, sizeHint = 0
 ): Inflated {.inline, raises: [].} =
   ## The same for text.
-  inflateRaw(src.toOpenArrayByte(0, src.high), limit, sizeHint)
+  src.withBytes:
+    inflateRaw(bytes, limit, sizeHint)
 
 proc gunzip*[C: char](
     src: openArray[C], limit: int, sizeHint = 0
 ): Inflated {.inline, raises: [].} =
   ## The same for text.
-  gunzip(src.toOpenArrayByte(0, src.high), limit, sizeHint)
+  src.withBytes:
+    gunzip(bytes, limit, sizeHint)
 
 proc inflateInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
   ## The same for text. To decode into a `string`, size it first and pass
   ## `text.toOpenArrayByte(0, text.high)` as `dst`. It must not overlap `src`.
-  inflateInto(src.toOpenArrayByte(0, src.high), dst)
+  src.withBytes:
+    inflateInto(bytes, dst)
 
 proc inflateRawInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
   ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
   ## not overlap `src`.
-  inflateRawInto(src.toOpenArrayByte(0, src.high), dst)
+  src.withBytes:
+    inflateRawInto(bytes, dst)
 
 proc gunzipInto*[C: char](
     src: openArray[C], dst: var openArray[byte]
 ): InflateResult {.inline, raises: [].} =
   ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
   ## not overlap `src`.
-  gunzipInto(src.toOpenArrayByte(0, src.high), dst)
+  src.withBytes:
+    gunzipInto(bytes, dst)
 
 proc feed*[C: char](
     s: var Inflater, src: openArray[C], dst: var openArray[byte], final = false
 ): FeedResult {.inline, raises: [].} =
   ## The same for text. A `string` serves as `dst` as with `inflateInto`, and must
   ## not overlap `src`.
-  s.feed(src.toOpenArrayByte(0, src.high), dst, final)
+  src.withBytes:
+    s.feed(bytes, dst, final)
 
 func toString*(r: Inflated): string {.raises: [].} =
   ## Returns a copy of `data` as text, whatever the status. Check `ok` to know

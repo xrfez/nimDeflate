@@ -12,6 +12,8 @@
 ## that begins where the target does for a shared one failed for the slices, and
 ## not copying in a `const` "a slice of the target in a const". Without its test for
 ## empty input and target the check raised an index defect.
+## Under `nim asan` a view on the bytes of an empty `string` stopped at "applying zero
+## offset to null pointer".
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
@@ -108,7 +110,10 @@ proc checkWriters() =
   doAssert written(charSeq) == expected, "seq of char"
   doAssert written(byteArray) == expected, "array of byte"
   let none = written(newSeq[byte]())
+  let empty = newString(0)
   doAssert written("") == none, "empty string"
+  doAssert written(empty) == none, "empty string made at run time"
+  doAssert written(padded.toOpenArray(1, 0)) == none, "empty slice"
   doAssert written([]) == none, "[]"
   doAssert written(@[]) == none, "@[]"
 
@@ -139,7 +144,9 @@ proc checkReaders() =
   ) == expected, "array of byte"
   let nothing = newSeq[byte]()
   let none = read(nothing, nothing, nothing)
+  let empty = newString(0)
   doAssert read("", "", "") == none, "empty string"
+  doAssert read(empty, empty, empty) == none, "empty string made at run time"
   doAssert read([], [], []) == none, "[]"
   doAssert read(@[], @[], @[]) == none, "@[]"
 
