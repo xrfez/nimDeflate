@@ -22,8 +22,9 @@
 ### Writing
 
 - Compare matches eight bytes at a time to speed up compression while preserving the output bytes.
-- JSON, base64, hexadecimal text and smooth images come out a few percent smaller at
+- JSON, base64, hexadecimal text and noisy images come out a few percent smaller at
   levels 4 to 9, most other data a little. The compressed bytes differ from 0.5.0.
+  A file that changes its kind of data midway can come out up to 2 KB larger than before.
 
 ### gzip
 

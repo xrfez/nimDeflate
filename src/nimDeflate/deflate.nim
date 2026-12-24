@@ -299,7 +299,7 @@ proc encodeBlocks[T; D: string | seq[byte]](
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
       w.compress(dst, src, start, tokens, lit, dist)
-      if LazyLimit[level] > 0:
+      if LazyLimit[level] > 0 and stop < src.len:
         # This block's literal widths price the next block's three-byte matches.
         history.reach.learnReach(tokens, lit)
     if stop == src.len:
