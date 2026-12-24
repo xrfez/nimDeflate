@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.3.0"
+version       = "0.4.0"
 author        = "xrfez"
 description   = "Reads and writes zlib and raw Deflate in plain Nim, safe on input that cannot be trusted"
 license       = "MIT"
