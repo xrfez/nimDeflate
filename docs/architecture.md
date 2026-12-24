@@ -49,6 +49,10 @@ call. `used` is the stream offset reached and can lag accepted input while a
 field is incomplete. A bad zlib header leaves `used` at zero. A missing or
 wrong checksum leaves it at the end of the blocks.
 
+When the fast loop hands off a match, the block reader reads its length extras,
+distance symbol and distance extras in one pass. If the input ends mid-match,
+the reader saves the bit buffer and the field to resume.
+
 The raw stream ends at the final block, leaving any suffix available to the
 caller. For zlib, the decoder checks both header bytes together, refuses
 preset dictionaries, and updates the checksum over the output of each call.

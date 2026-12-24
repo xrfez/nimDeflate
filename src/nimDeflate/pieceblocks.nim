@@ -318,15 +318,14 @@ proc readLiteralOrLength(s: var BlockState, src: openArray[byte]): Step =
     result = s.finish(isBadCode)
 
 proc readMatch(s: var BlockState, src: openArray[byte], written: int): Step =
+  # If input ends during the length extras, distance symbol or distance extras,
+  # the next call resumes at that field.
   var bits: int
   result = bsNeedInput
-  case s.phase
-  of bpLengthExtra:
-    if s.rd.readBits(src, s.extra, bits):
-      inc s.pending, bits
-      s.phase = bpDistance
-      result = bsContinue
-  of bpDistance:
+  if s.phase == bpLengthExtra and s.rd.readBits(src, s.extra, bits):
+    inc s.pending, bits
+    s.phase = bpDistance
+  if s.phase == bpDistance:
     let sym =
       if s.fixed:
         FixedDist.readSymbol(s.rd, src)
@@ -336,19 +335,15 @@ proc readMatch(s: var BlockState, src: openArray[byte], written: int): Step =
       s.distance = DistBase[sym].int
       s.extra = DistExtra[sym].int
       s.phase = bpDistanceExtra
-      result = bsContinue
     elif sym != -1:
       result = s.finish(isBadCode)
-  of bpDistanceExtra:
-    if s.rd.readBits(src, s.extra, bits):
-      inc s.distance, bits
-      if s.distance - written > s.historyLen:
-        result = s.finish(isBadDistance)
-      else:
-        s.phase = bpMatch
-        result = bsContinue
-  else:
-    discard
+  if s.phase == bpDistanceExtra and s.rd.readBits(src, s.extra, bits):
+    inc s.distance, bits
+    if s.distance - written > s.historyLen:
+      result = s.finish(isBadDistance)
+    else:
+      s.phase = bpMatch
+      result = bsContinue
 
 proc copyLiteral(s: var BlockState, dst: var openArray[byte], written: var int): Step =
   if written < dst.len:
