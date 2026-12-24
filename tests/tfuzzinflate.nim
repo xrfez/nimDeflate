@@ -15,6 +15,8 @@
 ## `op`): "fixed form reached into the first member: isBadChecksum"
 ## removed `twice.len > 0` (tests/utils/inflateprobe.nim): RangeDefect, "value out of
 ## range: -1"
+## removed `written == 0` (tests/utils/inflateref.nim, `inflateInto`): fuzz build
+## "applying zero offset to null pointer"
 
 import std/[assertions, sequtils]
 import nimDeflate/[inflate, gunzip]
@@ -42,6 +44,14 @@ proc main*() =
   # Few bytes stay in the careful loop; many reach the fast one.
   for tail in [0, 600]:
     checkNoHistory(tail)
+  # Nothing written into an empty destination. An ordinary build does not fault;
+  # the fuzzer's sanitizer reports "applying zero offset to null pointer".
+  probeInflate(
+    @[
+      0x00'u8, 0x00, 0x58, 0x09, 0x03, 0xb4, 0xfa, 0x68, 0x08, 0x00, 0x10, 0x62, 0x00,
+      0x60, 0x00, 0x00, 0x62, 0x00, 0x62, 0x00,
+    ]
+  )
   probeInflate(@[0'u8, 0] & deflateFixed(@[]))
   let data = @[byte('a'), byte('b'), byte('c')]
   let blocks = [deflateStored(data), deflateFixed(data), deflateDynamic(data)]
