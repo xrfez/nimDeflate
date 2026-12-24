@@ -136,11 +136,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t project-dev contrib/devcontainer
+      - run: docker build -t nimdeflate-dev contrib/devcontainer
       # On a copy that belongs to the image's own user, as in an editor.
       - name: Tests inside it
         run: |
-          docker run -d --init --name dev project-dev sleep infinity
+          docker run -d --init --name dev nimdeflate-dev sleep infinity
           docker exec -u 0 dev mkdir /work
           docker cp "$GITHUB_WORKSPACE/." dev:/work
           docker exec -u 0 dev chown -R dev:dev /work

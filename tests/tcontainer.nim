@@ -1,5 +1,7 @@
 ## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
+## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
+## does not do.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
 ## and the README link changed.
 
@@ -9,19 +11,18 @@ proc installed(text: string): seq[string] =
   ## The packages of every `apt-get install` and `apt install` in `text`, with options before or
   ## after `install`, continuation lines included and comments left out.
   for line in text.replace("\r\n", "\n").replace("\\\n", " ").splitLines:
-    if "# container: not needed" in line:
-      continue
-    for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
-      var manager, install = false
-      for word in command.splitWhitespace:
-        if word.startsWith("#"):
-          break
-        elif install and not word.startsWith("-"):
-          result.add word
-        elif word in ["apt", "apt-get"]:
-          manager = true
-        elif manager and word == "install":
-          install = true
+    if "# container: not needed" notin line:
+      for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
+        var manager, install = false
+        for word in command.splitWhitespace:
+          if word.startsWith("#"):
+            break
+          elif install and not word.startsWith("-"):
+            result.add word
+          elif word in ["apt", "apt-get"]:
+            manager = true
+          elif manager and word == "install":
+            install = true
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
