@@ -492,43 +492,37 @@ proc inflateStored(
         o += count
         rd.pos += count
 
-template decodeBlocks*(
-    src: openArray[byte], dst: var typed, limit, start: int
+proc decodeBlocks*(
+    src: openArray[byte], dst: var auto, limit: int, start: static[int] or int
 ): InflateResult =
   ## Decodes one Deflate stream into `dst` starting at `start`. Matches can only
   ## refer to this stream. `written` includes the prefix, and `limit` bounds the
   ## total. Leave spare room for another stream, even in a fixed buffer.
-  # Stays a template: a proc with `start: static[int] or int` (plain and
-  # `{.inline.}`) took 9,238,033 instructions against 9,192,033 on 2000 raw
-  # streams of 128 bytes (-d:release), 0.5004% more, past the 0.5% bound.
-  # zlib x128 was 11,698,033 vs 11,688,033; 2 MB raw 4,512,931 vs 4,512,908;
-  # 2 MB zlib 21,281,522 vs 21,281,517.
-  block:
-    var rd = Reader()
-    var o = start
-    var fin = false
-    var st = isOk
-    while st == isOk and not fin:
-      rd.refill(src)
-      if rd.cnt < 3:
-        st = isTruncated
+  var rd = Reader()
+  var o = start
+  var fin = false
+  var st = isOk
+  while st == isOk and not fin:
+    rd.refill(src)
+    if rd.cnt < 3:
+      st = isTruncated
+    else:
+      fin = (rd.buf and 1) == 1
+      let btype = int((rd.buf shr 1) and 3)
+      rd.drop 3
+      case btype
+      of 0:
+        st = inflateStored(src, rd, dst, limit, o)
+      of 1:
+        st = inflateCodes(src, rd, dst, limit, o, start, FixedLit, FixedDist)
+      of 2:
+        var lit, dist: Huff
+        st = readDynamic(src, rd, lit, dist)
+        if st == isOk:
+          st = inflateCodes(src, rd, dst, limit, o, start, lit, dist)
       else:
-        fin = (rd.buf and 1) == 1
-        let btype = int((rd.buf shr 1) and 3)
-        rd.drop 3
-        case btype
-        of 0:
-          st = inflateStored(src, rd, dst, limit, o)
-        of 1:
-          st = inflateCodes(src, rd, dst, limit, o, start, FixedLit, FixedDist)
-        of 2:
-          var lit, dist: Huff
-          st = readDynamic(src, rd, lit, dist)
-          if st == isOk:
-            st = inflateCodes(src, rd, dst, limit, o, start, lit, dist)
-        else:
-          st = isBadBlockType
-    InflateResult(status: st, written: o, used: rd.pos - (rd.cnt shr 3))
+        st = isBadBlockType
+  result = InflateResult(status: st, written: o, used: rd.pos - (rd.cnt shr 3))
 
 proc decodeRaw(src: openArray[byte], dst: var auto, limit: int): InflateResult =
   result = decodeBlocks(src, dst, limit, 0)
