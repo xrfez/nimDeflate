@@ -4,6 +4,8 @@
 
 ### Reading
 
+- Process Adler-32 in 16-byte blocks to speed up zlib reads and writes.
+
 ### Writing
 
 ### gzip

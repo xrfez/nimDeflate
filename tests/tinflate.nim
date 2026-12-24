@@ -46,9 +46,16 @@
 ## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
 ## "build filled past the mask" or "buildWide filled past the mask", respectively.
 ##
+## The Adler-32 reference check failed with 5553 bytes per batch on an all-255 input,
+## with the batch cap removed, with the starting weight set to 15, with the scalar
+## tail skipped, or with the short-input loop used for every length. Treating a
+## partial block as a full one raised an index defect.
+##
 ## Runs alone: one check measures time
 
 import std/[assertions, sequtils, times]
+from nimDeflate/adler32 import adler32
+from nimDeflate/deflate import deflate
 import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
 from nimDeflate/private/inflatekernel import Reader, getBits
@@ -393,13 +400,39 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
     "an unfilled entry was read"
 
+proc checkAdler32(data: openArray[byte], kind: string) =
+  # The fixture writer applies the RFC 1950 recurrence modulo 65521 after each byte.
+  var expected = 0'u32
+  for value in adlerBytes(data):
+    expected = (expected shl 8) or value.uint32
+  doAssert adler32(data) == expected,
+    "Adler-32 mismatch for " & kind & ", length " & $data.len
+
 proc main*() =
+  block adler_batches:
+    let
+      random = randomBytes(4 * 5552 + 32, 741, 256)
+      highBytes = repeat(0xFF'u8, random.len)
+    for size in 0 .. 200:
+      checkAdler32(random.toOpenArray(1, size), "random")
+      checkAdler32(highBytes.toOpenArray(1, size), "all 255")
+    for offset in 0 ..< 16:
+      # Consecutive offsets cover every alignment of a 16-byte load.
+      for size in [31, 32, 33]:
+        checkAdler32(random.toOpenArray(offset, offset + size - 1), "offset " & $offset)
+    for batch in 1 .. 4:
+      for size in batch * 5552 - 1 .. batch * 5552 + 1:
+        checkAdler32(random.toOpenArray(1, size), "random")
+        checkAdler32(highBytes.toOpenArray(1, size), "all 255")
+    checkAdler32(repeat(0xFF'u8, 1 shl 20), "all 255")
   block adler:
     # Fixed RFC 1950 checksum vectors, including inputs longer than the 5552-byte batch.
     proc check(data: seq[byte], checksum: array[4, byte]) =
       let z = @[0x78'u8, 0x9C] & deflateStored(data) & @checksum
       var dst = newSeq[byte](data.len)
       doAssert inflateInto(z, dst).ok() and dst == data, "fixed Adler-32 vector"
+      let written = deflate(data, 0)
+      doAssert written[written.len - 4 .. ^1] == @checksum, "written Adler-32 vector"
 
     check(bytesOf("Wikipedia"), [0x11'u8, 0xE6, 0x03, 0x98])
     check(@[], [0'u8, 0, 0, 1])
