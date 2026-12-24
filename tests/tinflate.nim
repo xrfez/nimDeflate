@@ -31,9 +31,9 @@
 ## bounded at 5552 bytes, "fixed Adler-32 vector"; without the last `setLen` of the
 ## growing form, "growing zlib differs from fixed". Omitting either fixed stored
 ## bound raised an index defect.
-## A cut checksum that gives `isTruncated` again fails `r.status == isNoAdler`
-## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoAdler)`
-## still saying "the checksum is missing" fails that block's description check.
+## A cut checksum that gives `isTruncated` again fails `r.status == isNoChecksum`
+## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoChecksum)`
+## and `describe(isBadChecksum)` fail to compile with the old status names.
 ##
 ## The first-level tables hold as many entries as the longest code needs. With the lookup
 ## of `decodeSym` masked to 10 bits whatever the set, a stream with one distance code of
@@ -402,7 +402,7 @@ proc main*() =
     check(bytesOf("Wikipedia"), [0x11'u8, 0xE6, 0x03, 0x98])
     check(@[], [0'u8, 0, 0, 1])
     doAssert inflate(@[0x78'u8, 0x9C] & deflateStored([]) & @[0'u8, 0, 0, 2], 0).status ==
-      isBadAdler, "wrong checksum of no bytes"
+      isBadChecksum, "wrong checksum of no bytes"
     check(repeat(0xFF'u8, 1 shl 20), [0x8E'u8, 0x88, 0xEF, 0x11])
     check(repeat(0xFF'u8, 100_000), [0x14'u8, 0x9A, 0x30, 0x2C])
   block round_trips:
@@ -670,7 +670,8 @@ proc main*() =
         let st = status(z.toOpenArray(0, cut - 1), data.len)
         doAssert st == isTruncated, "cut at " & $cut & " of " & $z.len & ": " & $st
   block missing_checksum:
-    doAssert describe(isNoAdler) == "the checksum is missing or incomplete"
+    doAssert describe(isBadChecksum) == "the stream checksum does not match"
+    doAssert describe(isNoChecksum) == "the stream checksum is missing or incomplete"
     for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:
       for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
         let blockEnd = z.len - 4
@@ -678,12 +679,13 @@ proc main*() =
           for size in [data.len, data.len + 1]:
             var g = true
             let (r, b) = decode(z.toOpenArray(0, cut - 1), size, g)
-            doAssert r.status == isNoAdler,
+            doAssert r.status == isNoChecksum,
               "cut checksum gave " & $r.status & " for buffer size " & $size
             doAssert g, "wrote past the buffer"
             doAssert r.used == blockEnd and r.written == data.len
             doAssert b[0 ..< r.written] == data
-            doAssert sameResults(z.toOpenArray(0, cut - 1), size, 0, false) == isNoAdler
+            doAssert sameResults(z.toOpenArray(0, cut - 1), size, 0, false) ==
+              isNoChecksum
           if data.len > 0:
             doAssert status(z.toOpenArray(0, cut - 1), data.len - 1) == isTooLong
   block checksum_length_and_trailing:
@@ -691,7 +693,7 @@ proc main*() =
     for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
       var bad = z
       bad[^1] = bad[^1] xor 1
-      doAssert status(bad, data.len) == isBadAdler, "wrong Adler-32 must be refused"
+      doAssert status(bad, data.len) == isBadChecksum, "wrong Adler-32 must be refused"
       doAssert status(z, data.len - 1) == isTooLong
       doAssert status(z, data.len + 1) == isTooShort
       doAssert status(z & @[0'u8], data.len) == isTrailing

@@ -104,8 +104,8 @@ counts the returned bytes, including partial output on failure.
   Bytes returned before an error can be incomplete or unverified.
 - For raw Deflate, `used` marks the byte boundary after the final block. Following
   bytes are ignored.
-- For zlib, `isNoAdler` means the final block ended with fewer than four bytes
-  of Adler-32. `isBadAdler` means the checksum differs from the output's. Both
+- For zlib, `isNoChecksum` means the final block ended with fewer than four bytes
+  of Adler-32. `isBadChecksum` means the checksum differs from the output's. Both
   statuses leave all decoded bytes unverified and `used` at the byte boundary
   after the final block. This also applies when the output is shorter than the
   fixed buffer. `written` gives its length.

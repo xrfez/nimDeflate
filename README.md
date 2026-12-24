@@ -19,8 +19,8 @@ pure Nim with no external dependencies.
   differs from the buffer's size. The zlib reader also checks the header and Adler-32
   checksum and reports trailing bytes. The raw reader reports where the final block ends
   in `used`.
-- Checksum failures have their own statuses. When the data is complete, `isNoAdler` means
-  the checksum is missing or incomplete, and `isBadAdler` that it is wrong. `isTruncated`
+- Checksum failures have their own statuses. When the data is complete, `isNoChecksum` means
+  the checksum is missing or incomplete, and `isBadChecksum` that it is wrong. `isTruncated`
   means the header or the data ends too soon.
 
 ## Not yet
