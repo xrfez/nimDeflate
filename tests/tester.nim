@@ -211,7 +211,7 @@ proc main() =
       cmp(a.name, b.name)
   )
   for n in names:
-    if not fileExists(dir / n & ".nim"):
+    if n == "tester" or not fileExists(dir / n & ".nim"):
       quit "tester: no test named " & n, 2
   if tests.len == 0:
     quit "tester: no tests to run (check the names and filters)", 2
