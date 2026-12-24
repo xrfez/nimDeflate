@@ -4,7 +4,8 @@
 ## Build from the package root, with W set to a writable scratch directory.
 ##
 ##   nim c --path:src --cc:clang --panics:on --noMain:on -d:noSignalHandler -d:useMalloc -g \
-##     -d:release --passC:"-fsanitize=fuzzer,address,undefined" \
+##     -d:release --passC:"-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined" \
+##     --passC:"-fno-sanitize-coverage=trace-cmp" \
 ##     --passL:"-fsanitize=fuzzer,address,undefined" -o:"$W/fdeflate" tests/fuzz/fdeflate.nim
 ##   mkdir -p "$W/corpus"
 ##   printf '\006\000the cat sat on the mat' > "$W/corpus/text"

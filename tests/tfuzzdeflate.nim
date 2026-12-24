@@ -1,6 +1,5 @@
 ## Runs the libFuzzer probe of the writers over fixed inputs at every level:
-## nothing and one byte, runs, every match length, repeats at near and far
-## distances, and block borders.
+## selected match lengths, 3 and 258 among them.
 ##
 ## Seen to fail: with a match allowed one byte past the end of its block, the probe
 ## failed with "the growing reader gave isTooLong"; with each match distance one
@@ -13,6 +12,7 @@ proc shape(distance, length: int): byte =
   byte(distance * 16 + length)
 
 proc main*() =
+  ## Nothing and one byte, runs, repeats at near and far distances, and block borders.
   let text = "the cat sat on the mat, the cat sat"
   var varied = newSeq[byte](256)
   for i, b in varied.mpairs:
