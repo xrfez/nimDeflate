@@ -2,28 +2,33 @@
 ## undefined behaviour sanitizers (clang), seed them, and run them side by side for
 ## SECONDS each (60 by default). An input that takes 10 seconds is a finding, as a crash is
 ## (`-timeout=10`; libFuzzer looks every 6 seconds, so an endless loop ends within 16).
-## Everything goes into a new folder under the temporary directory. It is removed when
-## neither target finds anything; a finding, a failed build and an interrupted run leave it.
-## SIGTERM to the outer `nim` (`timeout 60 nim fuzz`) leaves the targets running for SECONDS.
+## Everything a run writes, apart from Nim's compile cache, goes into a new folder under the
+## temporary directory. It is removed when neither target finds anything; a finding, a failed
+## build and an interrupted run leave it.
+## `kill -TERM PID` of the outer `nim` leaves the targets running for SECONDS.
 
 import std/[cmdline, os, osproc, strutils, tempfiles]
 
 type Target = object
   name: string
   buildFlags: string ## what this target's build needs beyond the common flags
-  runFlags: string ## its libFuzzer limits beyond the common one
+  memoryLimit: string ## its `-rss_limit_mb`, empty for libFuzzer's own
+  inputFlags: string ## how its inputs are made
   seeds: seq[tuple[name, bytes: string]]
 
 const
   Usage = "usage: nim fuzz [SECONDS], a whole number from 1"
   Sanitizers = "-fsanitize=fuzzer,address,undefined"
-  TimeLimit = "-timeout=10" ## for one input, in seconds; without it 1,200 hold
+  InputSeconds = 10 ## the time one input may take
+  TimeLimit = "-timeout=" & $InputSeconds ## without it 1,200 s hold
+  SlowReport = "-report_slow_units=" & $InputSeconds
   Targets = [
     Target(
       name: "fdeflate",
       # Comparison tracing is off: in the match search it costs most of the speed.
       buildFlags: "--passC:-fno-sanitize-coverage=trace-cmp",
-      runFlags: "-max_len=4096 -len_control=0 -rss_limit_mb=1024",
+      memoryLimit: "-rss_limit_mb=1024",
+      inputFlags: "-max_len=4096 -len_control=0",
       seeds: @{
         "text": "\x06\x00the cat sat on the mat",
         "run": "\x01\x0E\x00",
@@ -32,7 +37,7 @@ const
     ),
     Target(
       name: "finflate",
-      runFlags: "-max_len=16384",
+      inputFlags: "-max_len=16384",
       seeds: @{
         "raw": "\x01\x00\x4B\x04\x00",
         "zlib": "\x01\x00\x78\x9C\x4B\x04\x00\x00\x62\x00\x62",
@@ -46,12 +51,32 @@ const
 proc seconds*(args: openArray[string]): int =
   ## The run time `args` ask for. Raises `ValueError` for anything but nothing or one
   ## whole number from 1 (libFuzzer takes 0 as no limit).
-  if args.len == 0:
-    result = 60
-  elif args.len == 1:
-    result = parseInt(args[0])
-  if result < 1:
+  if args.len > 1:
     raise newException(ValueError, Usage)
+  elif args.len == 0:
+    result = 60
+  else:
+    result = parseInt(args[0])
+    if result < 1:
+      raise newException(ValueError, Usage)
+
+proc limits(target: string): string =
+  ## The libFuzzer limits of `target` that a run and the replay of its finding share.
+  result = TimeLimit
+  for known in Targets:
+    if known.name == target and known.memoryLimit.len > 0:
+      result.add " " & known.memoryLimit
+
+proc runFlags*(target: string): string =
+  ## The libFuzzer limits and input settings of a run of `target`.
+  result = limits(target) & " " & SlowReport
+  for known in Targets:
+    if known.name == target:
+      result.add " " & known.inputFlags
+
+proc replay*(scratch, target, input: string): string =
+  ## The command that runs `target` on `input` again.
+  quoteShell(scratch / target) & " " & limits(target) & " " & quoteShell(input)
 
 proc findings*(folder, target: string): seq[string] =
   ## The inputs `target` saved in `folder`.
@@ -78,10 +103,11 @@ proc start(scratch: string, target: Target, time: int): Process =
   for seed in target.seeds:
     writeFile(corpus / seed.name, seed.bytes)
   let command =
-    quoteShell(scratch / target.name) & " " & TimeLimit & " " & target.runFlags &
-    " -max_total_time=" & $time & " " &
-    quoteShell("-artifact_prefix=" & scratch / "found" / target.name & "-") & " " &
-    quoteShell(corpus) & " > " & quoteShell(scratch / target.name & ".log") & " 2>&1"
+    quoteShell(scratch / target.name) & " " & runFlags(target.name) & " -max_total_time=" &
+    $time & " " & quoteShell(
+      "-artifact_prefix=" & scratch / "found" / target.name & "-"
+    ) & " " & quoteShell(corpus) & " > " & quoteShell(scratch / target.name & ".log") &
+    " 2>&1"
   result = startProcess(command, options = {poEvalCommand, poParentStreams})
 
 proc report*(scratch, target: string, code: int): bool =
@@ -99,8 +125,7 @@ proc report*(scratch, target: string, code: int): bool =
       " failed (exit code ", code, "); the whole output: ", scratch / target & ".log"
     for input in inputs:
       echo "found input: ", input
-      echo "replay it:   ",
-        quoteShell(scratch / target), " ", TimeLimit, " ", quoteShell(input)
+      echo "replay it:   ", replay(scratch, target, input)
 
 proc main() =
   var time = 0
