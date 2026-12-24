@@ -2,6 +2,8 @@
 ## Not on Windows: this check disassembles Linux x86-64 binaries with nm and objdump.
 ## With 16 lanes, the probe's lane-count assertion failed. With bounds and overflow
 ## checks enabled, GCC's x86-64 kernel failed with "no paddd on %xmm".
+## With objdump hidden from PATH, the test failed with "objdump: not found".
+## On other targets it passed silently. The sanitizer flags removed packed additions.
 
 when defined(linux) and defined(amd64):
   import std/[os, osproc, strutils, tempfiles]
@@ -23,7 +25,11 @@ when defined(linux) and defined(amd64):
       "--nimcache:" & binary & "-cache",
       "-o:" & binary,
     ]
-    args.add parseCmdLine(getEnv("NIM_TEST_FLAGS"))
+    # Inspect release code from the selected C compiler. Sanitizer instrumentation
+    # blocks vectorization. The checksum tests exercise the instrumented code.
+    for flag in parseCmdLine(getEnv("NIM_TEST_FLAGS")):
+      if flag.startsWith("--cc:") or flag.startsWith("--cc="):
+        args.add flag
     args.add "--passC:-march=" & target
     args.add source
     discard checkedOutput(args)
@@ -65,4 +71,9 @@ when defined(linux) and defined(amd64):
     checkKernel(dir, source, "x86-64-v3", "vpaddd", "%ymm")
 
   when isMainModule:
-    main()
+    if findExe("nm").len == 0 or findExe("objdump").len == 0:
+      echo "SKIP tvector: nm or objdump is missing from PATH"
+    else:
+      main()
+elif isMainModule:
+  echo "SKIP tvector: disassembly requires Linux on amd64"
