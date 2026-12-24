@@ -16,7 +16,7 @@
   over successive pieces.
 - `src/nimDeflate/gunzip.nim` reads gzip members using `inflate` and `crc32`.
 - `src/nimDeflate/crc32.nim` computes CRC-32 eight bytes at a time using eight
-  tables built at compile time.
+  tables built at compile time and can continue an earlier checksum.
 - `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the wrappers
   for zlib streams and gzip members.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
