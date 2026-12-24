@@ -4,11 +4,13 @@
 ## and when an example does not compile and run.
 ##
 ## Each fenced Nim example compiles and runs in its own empty folder. Mark a snippet
-## that is part of an example as ```nim fragment.
+## that is part of an example as ```nim fragment. Any other second word on a Nim
+## fence fails with the page name.
 ##
 ## Breaking a link, unlinking a page, changing api.md, or making a Nim example
 ## fail to compile or fail an assertion made this test fail. Tilde and spaced
 ## fences also ran, and an example without its own import failed to compile.
+## Changing a fence to ```nim extra made this test fail with the page name.
 
 import std/[algorithm, os, osproc, sets, strutils, tempfiles]
 import ../tools/apidoc
@@ -35,7 +37,13 @@ iterator places(page: string): (Place, string) =
     let info = bare[mark.len .. ^1].splitWhitespace
     if open.len == 0 and mark.len > 0:
       open = mark
-      inside = if info.len == 1 and info[0].toLowerAscii == "nim": example else: code
+      inside =
+        if info.len > 0 and info[0].toLowerAscii == "nim":
+          doAssert info.len == 1 or info[1] == "fragment",
+            "In " & page & ", the only Nim fence modifier is fragment"
+          if info.len == 1: example else: code
+        else:
+          code
       yield (fence, line)
     elif open.len > 0 and mark.startsWith(open) and info.len == 0:
       open = ""
