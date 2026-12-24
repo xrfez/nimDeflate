@@ -104,6 +104,7 @@ func takeSmallest(
     inc leaf
 
 proc treeWidths(nodes: var openArray[Node], count: int): int =
+  ## Leaves each leaf's depth in its `parent` field and returns the largest depth.
   sortLeaves(nodes, count)
   var leaf = 0
   var branch = count
@@ -143,6 +144,8 @@ proc fittedCodes(
   else:
     # Halve the weights, rounding up, until the tree fits. Rounding can
     # create new ties, so each retry sorts again by both weight and symbol.
+    # The weights eventually all reach one. In the worst case equal weights need
+    # 9 bits for 286 symbols or 5 for the header's 19.
     var shift = 0
     while treeWidths(nodes, count) > limit:
       inc shift
@@ -162,6 +165,7 @@ proc buildCodes*(freq: openArray[int], limit: int): seq[Code] =
     var nodes {.noinit.}: array[2 * MaxLitLenSymbols - 1, Node]
     result = fittedCodes(freq, limit, nodes)
   else:
+    # Deflate's alphabets fit in the stack workspace above.
     var nodes = newSeq[Node](2 * freq.len - 1)
     result = fittedCodes(freq, limit, nodes)
 
