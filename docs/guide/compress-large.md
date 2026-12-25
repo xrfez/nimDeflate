@@ -96,9 +96,10 @@ block: # checks of this page: not needed in your program
   doAssert wire == sent and wire[^4 .. ^1] == @[0'u8, 0, 255, 255]
   let got = inflateRaw(wire, limit = 100)
   doAssert got.status == isTruncated and got.toString == "ping" # the stream is still open
-  var tail: array[16, byte]
-  doAssert s.feed([], tail, final = true).state == fsDone
+  var none: array[0, byte]
+  doAssert s.feed([], none, final = true).state == fsNeedOutput # the last bytes wait for room
   doAssertRaises(ValueError): s.send("more", wire)
+  doAssert inflateRaw(wire, limit = 100).ok
 ```
 
 Each flush makes the stream larger, so flush only where somebody waits, never for a file; with
