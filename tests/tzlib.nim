@@ -355,9 +355,25 @@ proc pythonCode(
     python: string, args: openArray[string]
 ): tuple[code: int, output: string] =
   let p = startProcess(python, args = args, options = {poStdErrToStdOut})
-  let output = readAll(p.outputStream)
-  result = (p.waitForExit(), output)
+  # A pipe may hand over only what has arrived so far, so read until nothing comes.
+  while true:
+    let part = p.outputStream.readStr(4096)
+    if part.len == 0:
+      break
+    result.output.add part
+  result.code = p.waitForExit()
   p.close()
+
+proc checkPipedOutput(python: string) =
+  # The program pauses between its two writes. A reader that stops at the first
+  # short read keeps only "first", as Windows pipes do when the output is not
+  # all there yet.
+  const Script =
+    "import sys, time; sys.stdout.write('first\\n'); sys.stdout.flush(); " &
+    "time.sleep(0.5); sys.stdout.write('second\\n')"
+  let ran = pythonCode(python, ["-I", "-c", Script])
+  doAssert ran.output.splitWhitespace() == @["first", "second"],
+    "helper output was cut: " & ran.output
 
 proc run(python: string) =
   let dir = createTempDir("tzlib-", "")
@@ -395,6 +411,7 @@ block zlib:
     except OSError:
       discard # A launcher on PATH may have no interpreter behind it.
   if ready:
+    checkPipedOutput(exe)
     run(exe)
   else:
     doAssert not existsEnv("CI"), "Python 3.8 or newer with zlib is required in CI"
