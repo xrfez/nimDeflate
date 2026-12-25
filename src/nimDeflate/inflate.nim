@@ -272,25 +272,26 @@ proc readDynamic(
   dist.buildWide(true)
   result = isOk
 
-func storedRun(src: openArray[byte], pos, first: int, final: bool): int =
+func storedRun(src: openArray[byte], pos, held, room: int, final: bool): int =
   ## The bytes that a stored block and the stored blocks right after it have in
-  ## `src`. The block's own `first` bytes start at `pos`, and `final` says that it
-  ## is the stream's last. Only bytes that are there count, never a claimed length.
+  ## `src`. The block's own `held` bytes start at `pos`, and `final` says that it
+  ## is the stream's last. Only bytes that are there count, never a claimed length,
+  ## and no further header is read once the count reaches `room`.
   const HeaderLen = 5 # the block's type in a byte of its own, length, complement
-  result = first
-  var at = pos + first
-  var last = final
-  while not last and src.len - at >= HeaderLen:
+  result = held
+  var at = pos + held
+  var done = final # nothing more to count: the last block, or not a stored one
+  while not done and result < room and src.len - at >= HeaderLen:
     let n = src[at + 1].int or (src[at + 2].int shl 8)
     let nn = src[at + 3].int or (src[at + 4].int shl 8)
     if (src[at] and 6) != 0 or n != (nn xor 0xFFFF):
-      last = true # another type of block, or damage: the decoder reports it
+      done = true # another type of block, or damage: the decoder reports it
     else:
-      last = (src[at] and 1) == 1
+      done = (src[at] and 1) == 1
       at += HeaderLen
-      let held = min(n, src.len - at)
-      result += held
-      at += held
+      let part = min(n, src.len - at)
+      result += part
+      at += part
 
 proc inflateStored(
     src: openArray[byte],
@@ -329,7 +330,8 @@ proc inflateStored(
         if count > dst.len - o:
           # Data that did not compress is a long run of these blocks. Room for all of
           # it at once saves moving the output each time its length doubles.
-          dst.grow(o, storedRun(src, rd.pos, min(n, available), final), limit)
+          let run = storedRun(src, rd.pos, min(n, available), room, final)
+          dst.grow(o, run, limit)
       else:
         # a caller's buffer gets the whole block or nothing of it
         if n > room:

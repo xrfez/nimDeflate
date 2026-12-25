@@ -23,12 +23,15 @@
 ## with the input left. `storedRuns` failed for each: a capacity over the output's
 ## size, or an IndexDefect for the cut header. Growing by one block at a time failed there too.
 ## Walking the run for every block failed "walked the run again for each block".
+## Changing the type mask 6 to 4 failed "fixed block after the run: capacity 248 for
+## 200 bytes", and to 2 "dynamic block after the run: capacity 250 for 200 bytes".
+## removed `result < room`: "room 0: counted 100".
 ## A temporary argument of `resized` leaked under `nim asan` (LeakSanitizer:
 ## 22 bytes in 2 objects). A Defect ends the program, so only this test can catch it.
 
 import std/[assertions, sequtils, times]
 import nimDeflate
-from nimDeflate/inflate {.all.} import resized
+from nimDeflate/inflate {.all.} import resized, storedRun
 import utils/deflatewrite
 
 proc growing(src: openArray[byte], limit: int, raw: bool): Inflated {.raises: [].} =
@@ -122,6 +125,20 @@ proc main*() =
       ("bytes after a single block", single.finish() & decoy, int.high, isOk, 100),
       ("limit", whole, 150, isTooLong, 150),
       ("reserved type", run & @[6'u8] & decoy[1 .. ^1], int.high, isBadBlockType, 200),
+      (
+        "fixed block after the run",
+        run & @[3'u8, 48, 0, 207, 255] & bytes[0 ..< 48],
+        int.high,
+        isOk,
+        200,
+      ),
+      (
+        "dynamic block after the run",
+        run & @[5'u8, 50, 0, 205, 255] & bytes[0 ..< 50],
+        int.high,
+        isBadTable,
+        200,
+      ),
       ("bad complement", run & @[1'u8, 50, 0, 0, 0] & decoy, int.high, isBadStored, 200),
       ("cut header", run & @[1'u8, 50, 0, 205], int.high, isTruncated, 200),
       # small claims: the final trim would hide the room kept for a large one
@@ -136,6 +153,15 @@ proc main*() =
     let twice = bytes & bytes
     doAssert inflate(zlibWrap(whole, twice), int.high).data.capacity == 200, "inflate"
     doAssert gunzip(gzip(twice, 0), int.high).data.capacity == 200, "gunzip"
+  block storedRunStopsAtRoom:
+    # Capacities cannot show this: `grow` stops at the limit however long the run is.
+    var w = BitWriter()
+    for i in 1 .. 100:
+      w.putStored([7'u8], i == 100)
+    let stream = w.finish()
+    for (room, counted) in [(0, 1), (1, 1), (2, 2), (99, 99), (int.high, 100)]:
+      let got = storedRun(stream, 5, 1, room, false)
+      doAssert got == counted, "room " & $room & ": counted " & $got
   block tinyStoredBlocks:
     # The run is walked when the output has to grow, not once for each block: that
     # takes seconds of processor time here, and one walk about a millisecond.
