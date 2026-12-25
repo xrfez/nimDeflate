@@ -442,6 +442,8 @@ proc fastHistory() =
     "distance 32768 up to the ring's end"
   let short = historyOf(500, 500)
   doAssert short.fastTakes(3, 500, 258), "the oldest byte of a short history"
+  # 501 is one byte more than the short history holds, and the ring's end refuses it
+  # as well: `back <= h.len + 1` would pass this test.
   doAssert not short.fastTakes(3, 501, 258), "one byte before a short history"
   doAssert not short.fastTakes(3, 800, 258), "a match before all of a short history"
   doAssert not historyOf(500, 0).fastTakes(0, 300, 3), "a match into no history"
@@ -493,8 +495,8 @@ proc afterStored(
     limits = 0 .. 0,
 ) =
   ## Feeds `size` stored bytes, then in a call of its own a block of `lead` literals,
-  ## `match` and more literals. Each of `limits` counts from the end of the stored bytes; 0 .. 0 means
-  ## room for everything.
+  ## `match` and more literals. Each of `limits` counts from the end of the stored bytes;
+  ## 0 .. 0 means room for everything.
   var w: BitWriter
   w.putStored(ringBytes(size), false)
   w.putFixed(
@@ -536,6 +538,8 @@ proc historyMatches() =
   # 758 leaves the ring's end behind, so only the history's length refuses it.
   for dist in [501, 758]:
     afterStored(500, Token(value: 258, dist: dist), isBadDistance, "before the start")
+  # The distance is one byte more than the history holds, and the ring's end refuses it
+  # as well: `back <= h.len + 1` would pass this test.
   afterStored(
     WindowSize - 1,
     Token(value: 258, dist: WindowSize),
