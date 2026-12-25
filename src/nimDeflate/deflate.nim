@@ -42,13 +42,16 @@ const
   # of the time on zeros. zlib's fast levels leave out the inside of any match
   # past 4 to 6 bytes, but that loses the repeats of text and records and makes
   # them larger.
-  # A lower LongRun is faster on runs of up to 192 bytes, but flat drawings grow
-  # at level 3: by 0.2% with 128, 0.8% with 64 and 1.5% with 32.
+  # LongRun is the length a match must pass for that. A lower one saves time on
+  # shorter runs, but a later search can miss a longer match that starts inside
+  # one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by it, at
+  # level 3: with 64 they are 0.8% larger than with 192, and still 15% smaller than
+  # zlib's. With 32 they would be 1.5% larger than with 192.
   FastLevel = 3 ## highest level that indexes only the end of a long run
-  LongRun = 192 ## longest match that is always indexed whole
+  LongRun = 64 ## longest match that is always indexed whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
-  # The last two of those bytes start no whole triple. The others start every
-  # triple of the run when they cover one period.
+  # A triple that starts at one of the last two of those bytes reaches past the
+  # run. The 30 before them start every triple of a run whose period is at most 30.
   MaxPeriod = RunEnd - 2 ## farthest distance of a match that counts as a run
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
@@ -112,7 +115,8 @@ const LengthSymbol = lengthSymbols()
 static:
   doAssert 31 * (BlockTokens + MaxMatch) + 7 <= 8 * StoredSize
 
-# A run's end starts behind the run's first byte, so `indexed` never moves back.
+# The bytes indexed at a run's end start after the run's first byte, so `indexed`
+# never moves back.
 static:
   doAssert LongRun >= RunEnd
 
