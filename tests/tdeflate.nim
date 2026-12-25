@@ -58,8 +58,11 @@
 ## Starting steps up to the end of the source instead of the bound failed "text, level
 ## 1, 97 bytes at a time". The chain gives other tokens with 259 or 507 bytes of
 ## look-ahead in place of 514, which the test itself asserts.
+## Removing `assert bound <= src.len` from `tokenize` raised an IndexDefect where
+## "boundPastTheSource" expects the assertion. A chain of 249 literals failed "the
+## step must begin with 250 literals".
 
-import std/[assertions, importutils, random, sets, strutils]
+import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
@@ -693,6 +696,32 @@ proc checkPieces() =
         for growth in [97, 9973]:
           doAssert blocksInPieces(data, level, 1, growth, 514) == whole,
             name & ", level " & $level & ", " & $growth & " bytes at a time"
+
+  when compileOption("assertions"):
+    block boundPastTheSource:
+      let data = noise(100)
+      var h = initHistory[int32](data.len, 6)
+      var tokens = initTokens(0, data.len)
+      doAssertRaises AssertionDefect:
+        h.tokenize(tokens, data, data.len + 1, 6)
+
+  block chainIsOneStep:
+    # The bound lets a single step start, at the first byte of the target.
+    let data = chainOfMatches(250)
+    let target = data.len - (250 + 258 + 40)
+    var h = initHistory[int32](data.len, 9)
+    var tokens = initTokens(0, data.len)
+    h.tokenize(tokens, data, target, 9)
+    doAssert tokens.stop == target, "a step runs into the target"
+    privateAccess(Tokens)
+    let before = tokens.items.len
+    h.tokenize(tokens, data, target + 1, 9)
+    privateAccess(typeof(tokens.items[0]))
+    let step = tokens.items[before .. ^1]
+    doAssert step.len == 251 and step[0 ..< 250].allIt(it.distance == 0),
+      "the step must begin with 250 literals: " & $step.len & " tokens"
+    doAssert step[250].distance != 0 and tokens.stop == target + 250 + 258,
+      "the step must end in a match of 258"
 
   block chainNeedsTheLookAhead:
     # A longer chain does not fit into the window: its furthest source is 32,634

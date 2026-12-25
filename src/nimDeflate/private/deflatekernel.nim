@@ -73,6 +73,8 @@ const
 
 type
   History*[T] = object
+    ## The match search's memory of the source so far: where each three bytes last
+    ## began. It goes on from block to block. `T` holds a position plus one.
     # Each bucket points to the newest position with that three-byte hash.
     # A ring of back links keeps the chains across blocks. Positions are
     # one-based so zero ends a chain. `indexed` is the next byte to insert.
@@ -92,6 +94,7 @@ type
     lengthExtra, distSymbol: uint8
 
   Tokens* = object
+    ## The tokens of one block and what they add up to, for choosing its form.
     items: seq[Token]
     stop*: int ## first source byte after these tokens
     symbolCounts: array[286, int] ## bytes, the end mark (256) and length classes
@@ -124,6 +127,7 @@ func distanceSymbol(d: int): int {.inline.} =
   result = 2 * extra + ((d - 1) shr extra)
 
 func initHistory*[T](size, level: int): History[T] =
+  ## An empty history for `size` bytes of source, to be searched at `level`, 1 to 9.
   # Short inputs fit without wrapping. Longer ones retain the full window.
   let capacity = nextPowerOfTwo(min(size, Window))
   result = History[T](
@@ -213,16 +217,11 @@ func initTokens*(start, size: int): Tokens =
   result = Tokens(items: newSeqOfCap[Token](room), stop: start)
   result.symbolCounts[256] = 1 # end of block
 
-proc tokenize*[T](
+proc addSteps[T](
     h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
-) =
-  ## Adds tokens for the source from `tokens.stop` on. Ends when the block is full or
-  ## the next step would start at `bound` or later. `bound` is at most `src.len`.
-  ##
-  ## A step is one pass of the outer loop: at most 255 literals and one match, whole
-  ## or not at all. It reads up to 513 bytes from its start. If `src` is only the
-  ## first part of the source, a `bound` that leaves each step 514 bytes gives the
-  ## tokens the whole source would, and one byte that tells the block is not the last.
+) {.noinline.} =
+  # The loop of `tokenize`. With the assertion in the same routine the C compiler keeps
+  # less in registers: 1.5% more instructions on noise.
   var pos = tokens.stop
   while pos < bound and tokens.items.len < BlockTokens:
     var best = h.longest(src, pos, SearchDepth[level])
@@ -247,6 +246,21 @@ proc tokenize*[T](
         h.indexed = pos + best.length - RunEnd
     pos += best.length
   tokens.stop = pos
+
+proc tokenize*[T](
+    h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
+) =
+  ## Adds tokens for the source from `tokens.stop` on. Ends when the block is full or
+  ## the next step would start at `bound` or later. If `src` is the whole source,
+  ## `bound` is `src.len`.
+  ##
+  ## A step is one pass of the outer loop: at most 255 literals and one match, whole
+  ## or not at all. It reads up to 513 bytes from its start. If `src` is only the
+  ## first part of the source, `bound` is at most `src.len - 513`. The tokens are then
+  ## those the whole source gives. `tokens.stop` then stays below `src.len`, so the
+  ## caller knows that more source follows.
+  assert bound <= src.len
+  h.addSteps(tokens, src, bound, level)
 
 func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   ## Bit cost of these tokens under `lit` and `dist`, extra bits included.
@@ -276,6 +290,8 @@ proc store*(
     src: openArray[byte],
     start, stop: int,
 ) =
+  ## Writes `src[start ..< stop]`, at most `StoredSize` bytes, as a stored block. The
+  ## caller has written the bit that says whether the block is the last.
   w.put(dst, 0, 2)
   w.align(dst)
   let length = stop - start
@@ -291,6 +307,8 @@ proc compress*(
     start: int,
     tokens: Tokens,
 ) =
+  ## Writes the block that begins at `start` and has these `tokens` in the cheapest of
+  ## the three forms. The caller has written the bit that says whether it is the last.
   let lit = buildCodes(tokens.symbolCounts, 15)
   let dist = buildCodes(tokens.distances, 15)
   let header = dynamicHeader(lit, dist)
