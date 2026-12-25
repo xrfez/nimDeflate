@@ -7,6 +7,7 @@
   four times as fast, narrow areas of one RGB color up to twice as fast, wide ones more.
 - `gunzip`, `inflate` and `inflateRaw` are faster on data that did not compress,
   with about half the peak memory, not counting the input.
+- Streams of about 128 bytes unpack about 15% faster.
 
 ## 0.6.0 (2026-12-25)
 
