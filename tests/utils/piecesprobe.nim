@@ -1,4 +1,6 @@
 ## Decoding in pieces, cut where the input says, judged by the whole-buffer calls.
+## The output ends at 64 KiB, so the history ring wraps once at most.
+## Stricter than `feed`'s doc comments: "a byte past written", "asked for room with room left".
 
 import std/assertions
 import nimDeflate/[gunzip, inflate, pieces]
@@ -37,7 +39,7 @@ proc newRoom(size: int): seq[byte] =
   result = newSeqUninit[byte](size + 1)
   copyMem(addr result[0], addr untouched[0], result.len)
 
-func sizeOf(b: byte): int =
+func sizeFor(b: byte): int =
   ## 0 to 191 as they are, then steps of 1 KiB up to `MaxRoom`.
   if b < 192:
     b.int
@@ -46,7 +48,7 @@ func sizeOf(b: byte): int =
 
 func sizesOf(head: openArray[byte]): array[4, int] =
   ## Four sizes, not all zero: such a cycle would never move on.
-  result = [sizeOf(head[0]), sizeOf(head[1]), sizeOf(head[2]), sizeOf(head[3])]
+  result = [sizeFor(head[0]), sizeFor(head[1]), sizeFor(head[2]), sizeFor(head[3])]
   if result == [0, 0, 0, 0]:
     result[3] = 1
 
@@ -188,19 +190,18 @@ proc checkPieces(src: openArray[byte], plan: Plan): InflateStatus =
   result = r.status
 
 proc checkWrapped(src: openArray[byte], plan: Plan) =
-  ## Made-up bytes hardly ever carry a right checksum. So a raw stream that decodes is
-  ## read again inside the format's wrapper, twice over for gzip, and whatever followed
-  ## it in `src` follows the last trailer.
-  let plain = inflateRaw(src, plan.limit)
-  if plain.ok:
-    let raw = src[0 ..< plain.used]
-    let rest = src[plain.used ..< src.len]
-    case plan.format
-    of dfRaw:
-      discard
-    of dfZlib:
+  ## Made-up bytes hardly ever carry a right header or checksum. So for zlib and gzip
+  ## `src` is read again as a raw stream inside the format's wrapper, twice over for gzip.
+  ## Where it decodes, the trailer is that of its data and whatever followed the stream
+  ## follows the last trailer. A cut or damaged one is wrapped whole.
+  if plan.format != dfRaw:
+    let plain = inflateRaw(src, plan.limit)
+    let stop = if plain.ok: plain.used else: src.len
+    let raw = src[0 ..< stop]
+    let rest = src[stop ..< src.len]
+    if plan.format == dfZlib:
       discard checkPieces(zlibWrap(raw, plain.data) & rest, plan)
-    of dfGzip:
+    else:
       let member = gzipMember(raw, plain.data)
       discard checkPieces(member & member & rest, plan)
 
@@ -211,7 +212,7 @@ proc probePieces*(input: openArray[byte]): InflateStatus {.discardable.} =
   ## - byte 0: the format in bits 0 and 1 (raw, zlib, gzip, gzip); bit 2 sends `final`
   ##   alone after the last bytes, not with them
   ## - bytes 1 and 2: the limit plus one, little-endian, so 0 is a limit of -1
-  ## - bytes 3 to 6: the sizes of the pieces of input, in turn (`sizeOf`)
+  ## - bytes 3 to 6: the sizes of the pieces of input, in turn (`sizeFor`)
   ## - bytes 7 to 10: the sizes of the output room, a new one for each call
   let plan = planOf(input)
   let stream =

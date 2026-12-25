@@ -16,6 +16,8 @@
 ## `total` one too high: "total is not the sum of written"
 ## a limit one too high: "total is over the limit"
 ## `used` one too high: "used is past the input accepted"
+## In src/nimDeflate/pieceblocks.nim, the history of a full ring one byte short
+## (`WindowSize - 1` in `remember`): "status isBadDistance, the whole-buffer call's is isOk"
 ## `used` counting the bytes of an open gzip header: "used moved before the header was
 ## accepted"
 ## `used` without the header while no block is read: "used is 0 after the header was
@@ -32,6 +34,7 @@
 import std/[assertions, random]
 import nimDeflate/[crc32, deflate, inflate, pieces]
 import utils/piecesprobe
+from utils/deflatewrite import BitWriter, put, putCode, finish
 
 const Rounds = 4000
 
@@ -134,6 +137,30 @@ proc madeUpInput(rng: var Rand): seq[byte] =
     result.add rng.madeUpSize()
   result.add stream
 
+proc farMatches(): seq[byte] =
+  ## A fixed block: 40 literals, zeros up to 32,768 bytes, then four matches of distance
+  ## 32,768, which read the literals again.
+  var w = BitWriter()
+  w.put(1, 1) # the last block
+  w.put(1, 2) # fixed codes
+  for b in 1 .. 40:
+    w.putCode(0x30 + b, 8)
+  w.putCode(0x30, 8) # a zero, which the next matches repeat
+  for _ in 1 .. 126:
+    w.putCode(0xC5, 8) # length 258
+    w.putCode(0, 5) # distance 1
+  for _ in 1 .. 21:
+    w.putCode(8, 7) # length 10
+    w.putCode(0, 5)
+  w.putCode(7, 7) # length 9
+  w.putCode(0, 5)
+  for _ in 1 .. 4:
+    w.putCode(8, 7)
+    w.putCode(29, 5)
+    w.put(8191, 13) # distance 32,768
+  w.putCode(0, 7) # end of block
+  result = w.finish()
+
 proc main*() =
   # No stream, and heads that are cut short.
   for format in 0'u8 .. 7:
@@ -144,6 +171,10 @@ proc main*() =
   probePieces([])
   # Sizes that are all 0 are not taken as they are: the stream would never end.
   probePieces(@[0'u8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0] & deflateRaw([65'u8]))
+  # A byte of input at a time into 64 KiB: the bits of a match of distance 32,768 are
+  # complete in a call that has written nothing yet, so it reads the full history ring.
+  const FarHead = [0'u8, 0xFF, 0xFF, 1, 1, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF]
+  doAssert probePieces(@FarHead & farMatches()) == isOk
 
   var rng = initRand(1229)
   var seen: set[InflateStatus] = {}
