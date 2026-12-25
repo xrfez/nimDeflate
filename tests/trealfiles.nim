@@ -12,6 +12,9 @@
 ##   that reports more than its buffer holds, a defect caught: `readings_that_differ`;
 ## - the reading of what was written, the level in turn: `each_level_is_written`;
 ## - the level in turn after a file that was refused: `refused_files_turn_the_level`;
+## - the size of a file, the size of its content, the exact limit, the bytes a reading that is
+##   too long must have: `too_large_for_the_limit`;
+## - the free memory, the part of it that one file may need: `too_large_for_the_memory`;
 ## - a folder that cannot be opened, a link given or found, a pipe: `folders_not_read`;
 ## - exit code 1 after a failure, or with no byte confirmed: `bad_files`, `nothing_confirmed`.
 
@@ -36,6 +39,7 @@ proc spoil(call: string, status: var InflateStatus, used: var int, data: var ope
   if fault == call & " status": status = isTrailing
   elif fault == call & " used": dec used
   elif fault == call & " bytes": data[0] = data[0] xor 1
+  elif fault == call & " long": status = isTooLong
   elif fault == call & " defect": raise newException(IndexDefect, "a planted defect")
 
 template reader(name: untyped) =
@@ -84,8 +88,11 @@ proc feed*[T: char | byte](
     result = real.feed(other, "no header", none, true)
 """
 
+const MaxSize = 100_000 ## the limit of the program built with `Faulty`
+
 let
   scratch = createTempDir("nimDeflate-trealfiles-", "")
+  memInfo = scratch / "meminfo" ## what that program reads the free memory from
   content = "The same words, and the same words again. ".repeat(100)
 
 proc build(name, flags: string): Process =
@@ -160,7 +167,12 @@ block builds:
   let processes = [
     build("realfiles", ""),
     # Without --skipParentCfg the `src` of nim.cfg would come before this path.
-    build("faulty", "--skipParentCfg --path:" & quoteShell(scratch / "faulty-library")),
+    build(
+      "faulty",
+      "--skipParentCfg -d:realfilesMaxSize=" & $MaxSize & " " &
+        quoteShell("-d:realfilesMemInfo=" & memInfo) & " --path:" &
+        quoteShell(scratch / "faulty-library"),
+    ),
   ]
   for process in processes:
     let code = process.waitForExit
@@ -280,6 +292,58 @@ block readings_that_differ:
   check("feed bytes", "read, dfGzip feed: other bytes")
   check("feed stuck", "read, dfGzip feed: isTruncated (")
   check("gunzip defect", "a.gz: a planted defect")
+
+block too_large_for_the_limit:
+  let
+    zeros = gzip("\0".repeat(MaxSize + 1)).text
+    large = folder(
+      "large",
+      ("content.gz", zeros),
+      ("content.png", png(deflate("\0".repeat(MaxSize + 1)).text)),
+      ("file.gz", "\0".repeat(MaxSize + 1)),
+      ("file.png", "\0".repeat(MaxSize + 1)),
+    )
+    exact = folder("exact", ("a.gz", gzip("\0".repeat(MaxSize)).text))
+  writeFile(memInfo, "MemAvailable: 99999999 kB\n")
+  # The good folder comes last: it is read although four files before it were not.
+  let (output, code) = run("faulty", [large, exact])
+  for reason in [
+    "content.gz: not checked: the content is over 100000 bytes",
+    "content.png: not checked: the content is over 100000 bytes",
+    "file.gz: not checked: the file is over 100000 bytes",
+    "file.png: not checked: the file is over 100000 bytes",
+  ]:
+    doAssert large / reason in output, "no \"" & reason & "\":\n" & output
+  doAssert output.endsWith(
+    ".gz files confirmed: 1, 100000 bytes\nPNG files confirmed: 0, 0 bytes\n" &
+      "not checked, too large: 4, named above\n"
+  ), output
+  doAssert code == 0, "exit code " & $code & " after:\n" & output
+
+  let (nothing, nothingCode) = run("faulty", [large])
+  doAssert "no byte was confirmed" in nothing and nothingCode == 1, nothing
+
+  # A reading that says too long of a content within the limit is refused.
+  let (wrong, wrongCode) = run("faulty", [scratch / "one"], "gunzip long")
+  doAssert "a.gz: refused: isTooLong (" in wrong and wrongCode == 1, wrong
+
+block too_large_for_the_memory:
+  # A twelfth of 120 kB is 10240 bytes.
+  writeFile(
+    memInfo, "MemTotal: 999999 kB\nMemFree: 1 kB\nMemAvailable: 120 kB\nCached: 1 kB\n"
+  )
+  let memory = folder(
+    "memory",
+    ("large.gz", gzip("\0".repeat(10241)).text),
+    ("exact.gz", gzip("\0".repeat(10240)).text),
+  )
+  let (output, code) = run("faulty", [memory])
+  doAssert output ==
+    memory / "large.gz: not checked: the content is over 10240 bytes\n" &
+    ".gz files confirmed: 1, 10240 bytes\nPNG files confirmed: 0, 0 bytes\n" &
+    "not checked, too large: 1, named above\n", output
+  doAssert code == 0, "exit code " & $code & " after:\n" & output
+  removeFile(memInfo)
 
 block each_level_is_written:
   var files: seq[(string, string)] = @[]

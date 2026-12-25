@@ -62,7 +62,8 @@
   names.
 - `tools/realfiles.nim` is `nim realfiles -- FOLDER...`, run by hand before a release: it reads
   the `.gz` and PNG files in the folders with every reading call, writes each content back and
-  reads it again. `tests/trealfiles.nim` checks the program on files it makes itself.
+  reads it again. A file over 1 GiB, or too large for the free memory, is named, not
+  checked. `tests/trealfiles.nim` checks the program on files it makes itself.
 
 ## Layers and import rules
 

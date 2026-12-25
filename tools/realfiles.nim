@@ -8,11 +8,20 @@
 ## written back at one level, 0 to 9 in turn with each file tried. Each file that is refused
 ## or read differently is named with the reason. Ends with exit code 1 if there is one, if a
 ## folder cannot be read, or if no byte was confirmed. Links are not followed.
+##
+## No file and no content may be larger than 1 GiB, or than a twelfth of the memory that Linux
+## says is free at the start when that is less. Other systems are not asked: 12 GiB free are
+## enough there. A file over this limit is named as not checked, and the last lines count such
+## files. They leave the exit code as it is: their size says nothing about the library, and one
+## large file in a folder would otherwise fail every run and hide a real failure.
 
 import std/[cmdline, os, strutils]
 import nimDeflate
 
 type
+  TooLargeError = object of ValueError
+    ## The file is over the limit and says nothing else.
+
   Way = enum ## The calls that read one format.
     growing
     fixed = "Into"
@@ -32,8 +41,27 @@ type
   Totals = object
     gzips, images: Tally ## what was confirmed
     failures: int
+    tooLarge: int ## files not checked
 
-const Limit = 1 shl 30 ## the most output one file may give
+const
+  MaxSize {.intdefine: "realfilesMaxSize".} = 1 shl 30
+    ## the most bytes of a file and of its content; the test makes it small
+  Copies = 12
+    ## Checking a file takes up to about 9 times the larger of its size and its content's, as
+    ## measured on data that does not compress. The rest is a margin.
+  MemInfo {.strdefine: "realfilesMemInfo".} = "/proc/meminfo"
+    ## where Linux says how much memory is free; the test gives a file of its own
+
+proc sizeLimit(): int =
+  ## The most bytes a file or its content may have, so that checking it cannot run out of
+  ## memory. Nim ends the program then, and no `except` can prevent that.
+  var limit = MaxSize.int64
+  if fileExists(MemInfo):
+    for line in lines(MemInfo):
+      if line.startsWith("MemAvailable:"):
+        let free = line.splitWhitespace[1].parseBiggestInt * 1024
+        limit = min(limit, free div Copies)
+  result = limit.int
 
 proc imageData(png: string): string =
   ## The contents of the IDAT chunks joined, which are one zlib stream.
@@ -138,10 +166,16 @@ proc confirmSame[T: char | byte](
     if got.data != want:
       raise newException(ValueError, name & ": other bytes")
 
-proc confirm(stream: string, format: DeflateFormat, level: range[0 .. 9]): int =
+proc confirm(
+    stream: string, format: DeflateFormat, level: range[0 .. 9], limit: int
+): int =
   ## Checks one stream with every reader, and its content with every writer at `level`.
-  ## Returns the size of the content. Raises `ValueError` with the reason at a difference.
-  let whole = read(stream, format, growing, Limit)
+  ## Returns the size of the content. Raises `ValueError` with the reason at a difference,
+  ## and `TooLargeError` when the content has more than `limit` bytes.
+  let whole = read(stream, format, growing, limit)
+  # Any other size with this status is a fault of the library.
+  if whole.status == isTooLong and whole.data.len == limit:
+    raise newException(TooLargeError, "the content is over " & $limit & " bytes")
   whole.confirmWhole(stream.len, "refused")
   confirmSame(stream, format, whole.data, "read")
   if format == dfZlib:
@@ -164,53 +198,61 @@ proc fail(totals: var Totals, path, reason: string) =
   # The lines after the first of a system error repeat the path.
   echo path, ": ", reason.splitLines[0]
 
-proc check(tally: var Tally, path: string, format: DeflateFormat) =
+proc check(tally: var Tally, path: string, format: DeflateFormat, limit: int) =
   ## Checks the file `path`, a PNG file for `dfZlib`, and counts it once it is confirmed.
   let level = tally.tried mod 10
   inc tally.tried
+  if getFileSize(path) > limit:
+    raise newException(TooLargeError, "the file is over " & $limit & " bytes")
   var stream = readFile(path)
   if format == dfZlib:
     stream = imageData(stream)
-  tally.bytes += confirm(stream, format, level)
+  tally.bytes += confirm(stream, format, level, limit)
   inc tally.files
 
-proc checkFile(totals: var Totals, path: string) =
+proc checkFile(totals: var Totals, path: string, limit: int) =
   ## Checks `path` if its name ends in .gz or .png, in either case.
   try:
     case path.splitFile.ext.toLowerAscii
     of ".gz":
-      totals.gzips.check(path, dfGzip)
+      totals.gzips.check(path, dfGzip, limit)
     of ".png":
-      totals.images.check(path, dfZlib)
+      totals.images.check(path, dfZlib, limit)
     else:
       discard
+  except TooLargeError as e:
+    inc totals.tooLarge
+    echo path, ": not checked: ", e.msg
   except CatchableError, Defect:
     # A defect here is a fault of the library, and the file that shows it is to be named.
     totals.fail(path, getCurrentExceptionMsg())
 
-proc checkFolder(totals: var Totals, folder: string) =
+proc checkFolder(totals: var Totals, folder: string, limit: int) =
   try:
     # `walkDirRec` would pass over a folder inside that it cannot open.
     for kind, path in walkDir(folder, checkDir = true, skipSpecial = true):
       case kind
       of pcFile:
-        totals.checkFile(path)
+        totals.checkFile(path, limit)
       of pcDir:
-        totals.checkFolder(path)
+        totals.checkFolder(path, limit)
       of pcLinkToFile, pcLinkToDir:
         discard
   except OSError as e:
     totals.fail(folder, e.msg)
 
 proc main() =
+  let limit = sizeLimit()
   var totals = Totals()
   for folder in commandLineParams():
     if symlinkExists(folder):
       totals.fail(folder, "a link, which is not followed")
     else:
-      totals.checkFolder(folder)
+      totals.checkFolder(folder, limit)
   echo ".gz files confirmed: ", totals.gzips.files, ", ", totals.gzips.bytes, " bytes"
   echo "PNG files confirmed: ", totals.images.files, ", ", totals.images.bytes, " bytes"
+  if totals.tooLarge > 0:
+    echo "not checked, too large: ", totals.tooLarge, ", named above"
   if totals.failures > 0:
     echo "failed: ", totals.failures, ", named above"
   if totals.gzips.bytes + totals.images.bytes == 0:
