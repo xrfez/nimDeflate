@@ -8,7 +8,8 @@ Use the format required by the file, container or protocol that will carry the d
 | Raw Deflate | `deflateRaw` | `addDeflateRaw` | `inflateRaw` or a reader that expects bare Deflate blocks |
 | gzip | `gzip` | `addGzip` | `gunzip` or a `.gz` reader |
 
-Level 0 stores the input without compression, and level 1 spends the least time looking for matches. Level 6 is the default.
+Level 0 stores the input without compression, and level 1 spends the least time looking for
+matches. Level 6 is the default.
 Level 9 searches the most and is usually the slowest setting, with the extra search often yielding smaller output.
 
 The append calls write one complete stream or gzip member at the end of a `string` or `seq[byte]`.
@@ -36,16 +37,18 @@ doAssert second.ok and second.toString == "bye", "second record"
 doAssert empty.ok and empty.toString == "", "empty record"
 ```
 
-`toOpenArray` passes each record without copying it. `toString` copies the decoded bytes into a new `string`, whatever the status, so check `ok` first.
+`toOpenArray` passes each record without copying it. `toString` copies the decoded bytes into a
+new `string`, whatever the status, so check `ok` first.
 
-The limits and `split` come from the original texts and a local variable, which a program that
-opens the file later lacks. Store each offset and decoded size beside the file, or choose a limit
-([decode with a size limit](unknown-size.md)). A limit replaces only the decoded size: decoding
-both records in one call with limit 100 stops after 10 bytes with `isTrailing`, so keep each offset.
+The limits and `split` and `split2` come from the original texts and local variables, which a
+program that opens the file later lacks. Store each offset and decoded size beside the file, or
+choose a limit ([decode with a size limit](unknown-size.md)). A limit replaces only the decoded
+size, never an offset: decoding the whole buffer in one call with limit 100 returns only `hi`,
+with `isTrailing` and `used` 10, so keep each offset.
 
-The append calls avoid a temporary compressed result, though growing `dst` may reallocate its storage.
-The whole `src` has to be in memory. The compressor reads it in place, or copies it first when
-it is `dst` or a slice of `dst`.
+The append calls avoid a temporary compressed result, though growing the buffer may reallocate its
+storage. The whole input has to be in memory. The compressor reads it in place, or copies it first
+when it is the buffer or a slice of the buffer.
 See [output and buffers](../limits.md#output-and-buffers) and [common mistakes](../limits.md#common-mistakes).
 The [buffer guide](into-a-buffer.md) shows a byte sequence with a raw Deflate stream.
 
