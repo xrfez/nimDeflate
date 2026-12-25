@@ -26,6 +26,7 @@ func loadWord(data: openArray[byte], at: static int): uint32 {.inline.} =
     (data[at + 3].uint32 shl 24)
 
 func foldWord(word: uint32, trailing: static int): uint32 {.inline.} =
+  # `trailing` is the number of bytes of the block that follow this word.
   result =
     Tables[trailing + 3][word and 255] xor Tables[trailing + 2][(word shr 8) and 255] xor
     Tables[trailing + 1][(word shr 16) and 255] xor Tables[trailing][word shr 24]
@@ -34,9 +35,10 @@ func slice8(data: openArray[byte], c: uint32): uint32 {.inline.} =
   foldWord(loadWord(data, 4), 0) xor foldWord(loadWord(data, 0) xor c, 4)
 
 func slice16(data: openArray[byte], c: uint32): uint32 {.inline.} =
-  # The incoming remainder is XORed into the first word. Each byte's effect
-  # depends on how many bytes follow it, so the four word CRCs can be combined
-  # by XOR using the tables for their positions.
+  # The incoming remainder is XORed into the first word. CRC is linear over XOR:
+  # the remainder of the block is the XOR of the remainders that each byte would
+  # leave if it were alone, followed by zeros up to the end of the block. Table k
+  # gives that remainder for a byte with k bytes after it.
   result =
     foldWord(loadWord(data, 12), 0) xor foldWord(loadWord(data, 8), 4) xor
     foldWord(loadWord(data, 4), 8) xor foldWord(loadWord(data, 0) xor c, 12)

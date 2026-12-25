@@ -125,7 +125,7 @@ InflateResult = object
   used*: int                 ## bytes of the input consumed (to where the stream ended or failed)
 ```
 
-The status and byte counts for a fixed buffer.
+The status and byte counts for a fixed buffer. When `ok` is false, treat the buffer as partial or unverified, unless the status is `isTrailing`: the buffer then holds a full, verified result. A record that follows the stream starts at `src[used]` when the status is `isOk` for raw Deflate, or `isTrailing` for zlib and gzip.
 
 ### `Inflated`
 
@@ -136,7 +136,7 @@ Inflated = object
   used*: int                 ## input bytes consumed up to the end of the stream or the failure
 ```
 
-The result of `inflate`, `inflateRaw` or `gunzip`.
+The result of `inflate`, `inflateRaw` or `gunzip`. When `ok` is false, treat `data` as partial or unverified, unless the status is `isTrailing`: `data` then holds a verified result. A record that follows the stream starts at `src[used]` when the status is `isOk` for `inflateRaw`, or `isTrailing` for `inflate` and `gunzip`. `gunzip` reads a following gzip member as part of the same result.
 
 ### `describe`
 
@@ -144,7 +144,7 @@ The result of `inflate`, `inflateRaw` or `gunzip`.
 func describe(s: InflateStatus): string
 ```
 
-Returns a short description of the decode status.
+Returns a short English description of `s`, to show a person or write to a log. To choose what the program does, compare the status, not this text.
 
 Raises nothing.
 
@@ -154,7 +154,7 @@ Raises nothing.
 func ok(r: InflateResult): bool
 ```
 
-Returns true when the decoder completed with status `isOk`.
+Returns true when the status is `isOk`: the stream is complete, it filled the buffer exactly, and its zlib or gzip checksum matched. Raw Deflate has no checksum, so damaged input can still give true.
 
 Raises nothing.
 
@@ -164,7 +164,7 @@ Raises nothing.
 func ok(r: Inflated): bool
 ```
 
-Returns true when the decoder completed with status `isOk`.
+Returns true when the status is `isOk`: `data` is the whole output of a complete stream, and its zlib or gzip checksum matched. Raw Deflate has no checksum, so damaged input can still give true.
 
 Raises nothing.
 

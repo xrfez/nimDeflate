@@ -46,12 +46,23 @@ type
     isTooShort ## the stream ends before filling the buffer (fixed buffer only)
     isTrailing ## unexpected bytes follow a verified stream
 
-  InflateResult* = object ## The status and byte counts for a fixed buffer.
+  InflateResult* = object
+    ## The status and byte counts for a fixed buffer.
+    ## When `ok` is false, treat the buffer as partial or unverified, unless the
+    ## status is `isTrailing`: the buffer then holds a full, verified result. A
+    ## record that follows the stream starts at `src[used]` when the status is
+    ## `isOk` for raw Deflate, or `isTrailing` for zlib and gzip.
     status*: InflateStatus ## outcome of the decode
     written*: int ## bytes written, unverified on `isNoChecksum` or `isBadChecksum`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
 
-  Inflated* = object ## The result of `inflate`, `inflateRaw` or `gunzip`.
+  Inflated* = object
+    ## The result of `inflate`, `inflateRaw` or `gunzip`.
+    ## When `ok` is false, treat `data` as partial or unverified, unless the status
+    ## is `isTrailing`: `data` then holds a verified result. A record that follows
+    ## the stream starts at `src[used]` when the status is `isOk` for `inflateRaw`,
+    ## or `isTrailing` for `inflate` and `gunzip`. `gunzip` reads a following gzip
+    ## member as part of the same result.
     status*: InflateStatus ## outcome of the decode
     data*: seq[byte] ## decoded bytes, possibly partial or unverified on failure
     used*: int ## input bytes consumed up to the end of the stream or the failure
@@ -63,7 +74,8 @@ const
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
 
 func describe*(s: InflateStatus): string {.raises: [].} =
-  ## Returns a short description of the decode status.
+  ## Returns a short English description of `s`, to show a person or write to a
+  ## log. To choose what the program does, compare the status, not this text.
   case s
   of isOk: "no problem"
   of isBadHeader: "the stream header is not valid"
@@ -80,11 +92,15 @@ func describe*(s: InflateStatus): string {.raises: [].} =
   of isTrailing: "there are bytes after the end of the data"
 
 func ok*(r: InflateResult): bool {.inline, raises: [].} =
-  ## Returns true when the decoder completed with status `isOk`.
+  ## Returns true when the status is `isOk`: the stream is complete, it filled the
+  ## buffer exactly, and its zlib or gzip checksum matched. Raw Deflate has no
+  ## checksum, so damaged input can still give true.
   r.status == isOk
 
 func ok*(r: Inflated): bool {.inline, raises: [].} =
-  ## Returns true when the decoder completed with status `isOk`.
+  ## Returns true when the status is `isOk`: `data` is the whole output of a
+  ## complete stream, and its zlib or gzip checksum matched. Raw Deflate has no
+  ## checksum, so damaged input can still give true.
   r.status == isOk
 
 func resized(data: seq[byte], written, size: int): seq[byte] {.inline.} =
