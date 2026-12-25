@@ -9,6 +9,7 @@
 | Write gzip or read a file with several gzip members | [Write and read gzip](guide/gzip.md) |
 | Unpack a file or stream that does not fit in memory | [Unpack a large file](guide/large-files.md) |
 | Take a gzip upload from strangers | [Unpack an upload under a cap](guide/uploads.md) |
+| Decode an HTTP body by its `Content-Encoding` | [Decode an HTTP body](guide/http.md) |
 | Look up a function, a type or what it raises | [API reference](api.md) |
 | Interpret a status or check an input constraint | [Limits and errors](limits.md) |
 | Change the library code | [Architecture](architecture.md) |
