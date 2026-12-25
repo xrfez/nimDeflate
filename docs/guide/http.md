@@ -126,4 +126,4 @@ connection. If the connection drops before the length or last chunk says so, do 
 gets is [unverified until the end](large-files.md#output-is-unverified-until-the-end), and `cap`
 does not bound [the compressed bytes](uploads.md#what-the-cap-covers).
 [Limits and errors](../limits.md) explains each status. To compress a response, see
-[Compress bytes or text](compress.md).
+[Compress bytes or text](compress.md), or [in pieces](compress-large.md) as you send it.

@@ -1,7 +1,7 @@
 # nimDeflate
 
-nimDeflate compresses and decompresses zlib, raw Deflate, and gzip streams
-in pure Nim, with no external dependencies.
+nimDeflate compresses and decompresses zlib, raw Deflate, and gzip streams,
+whole or a buffer at a time, in pure Nim, with no external dependencies.
 
 - Decode untrusted input with a size bound you set. Every decode returns a
   status and reports how much input it consumed and output it produced.
@@ -10,7 +10,8 @@ in pure Nim, with no external dependencies.
   and length check for each member.
 - Decode into a buffer you already have or let the library grow a byte
   sequence up to your limit.
-- Unpack a file larger than memory by [decoding it in pieces](docs/guide/large-files.md).
+- [Compress](docs/guide/compress-large.md) or [unpack](docs/guide/large-files.md) a file
+  larger than memory through two small buffers.
 - Give any call a `string` or bytes, and have a result as text with `toString`.
 - ZIP and tar archives require other libraries.
 
