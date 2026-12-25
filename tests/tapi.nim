@@ -1,6 +1,7 @@
 ## The public calls as a program sees them through `import nimDeflate`: every call
 ## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
-## what it gives for the same bytes, at run time and in a `const` (decoding in one from Nim 2.4); `toString`;
+## what it gives for the same bytes, at run time and in a `const` (decoding in one
+## from Nim 2.4); `toString`;
 ## and the list of names the import gives.
 ##
 ## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
