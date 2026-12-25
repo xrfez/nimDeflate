@@ -44,6 +44,10 @@
   `tests/tfuzzpieces.nim` share `tests/utils/piecesprobe.nim`, which feeds a stream with the
   limit and the cuts that the input asks for and compares status, bytes and counts with the
   whole-buffer calls.
+- `tests/fuzz/fdeflater.nim` is the libFuzzer target of compressing in pieces. It and
+  `tests/tfuzzdeflater.nim` share `tests/utils/deflaterprobe.nim`, which feeds a `Deflater`
+  with the data and the cuts that the input asks for and compares the bytes with the
+  whole-buffer calls.
 - `tools/fuzz.nim` is `nim fuzz`: it builds the targets, seeds them and runs them side by side.
 
 ## Layers and import rules

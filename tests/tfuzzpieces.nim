@@ -28,8 +28,8 @@
 ##
 ## `next` reset in `remember` only for `written > WindowSize`: "bytes differ from the
 ## whole-buffer call's"
-## `resumeMatch` refusing a distance of `WindowSize`: "status isBadDistance, the
-## whole-buffer call's is isOk"
+## a call that resumes a match refusing a distance of `WindowSize`: "status isBadDistance,
+## the whole-buffer call's is isOk"
 ## `first < written - 1` in `remember`, which drops a lone byte past the ring's end:
 ## "bytes differ from the whole-buffer call's"
 ##
