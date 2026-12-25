@@ -16,7 +16,7 @@ in pure Nim, with no external dependencies.
 
 ## Install
 
-Requires Nim 2.4.2 or newer.
+Requires Nim 2.2.0 or newer.
 
     nimble install https://github.com/xrfez/nimDeflate
 

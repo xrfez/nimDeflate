@@ -1,6 +1,6 @@
 ## The public calls as a program sees them through `import nimDeflate`: every call
 ## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
-## what it gives for the same bytes, at run time and in a `const`; `toString`;
+## what it gives for the same bytes, at run time and in a `const` (decoding in one from Nim 2.4); `toString`;
 ## and the list of names the import gives.
 ##
 ## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
@@ -17,7 +17,9 @@
 ## Comparing the slice offset with the source length failed "addDeflate, 101 .. 199,
 ## spare 0". Treating separate buffers as shared failed "addGzip copied a separate source".
 ## Under `nim asan` a view on the bytes of an empty `string` stopped at "applying zero
-## offset to null pointer".
+## offset to null pointer". On Nim 2.2.0, with the constants inside `checkConst`, the file
+## stopped at "cannot evaluate at compile time"; without the `when` around the decoding
+## ones, at "cannot 'importc' variable at compile time; c_memcpy".
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
@@ -100,6 +102,17 @@ const
   Zlib = deflate(Text.bytes)
   Raw = deflateRaw(Text.bytes)
   Gz = gzip(Text.bytes)
+  # Here and not in `checkConst`: Nim 2.2 cannot run these templates in a `const` inside a proc.
+  Written = written(Text)
+
+# Decoding in a `const` needs Nim 2.4: the compile-time interpreter of 2.2 has no `copyMem`.
+when (NimMajor, NimMinor) >= (2, 4):
+  const
+    ZlibText = Zlib.chars
+    RawText = Raw.chars
+    GzText = Gz.chars
+    Read = read(ZlibText, RawText, GzText)
+    Decoded = gunzip(GzText, Limit).toString
 
 proc checkWriters() =
   let data = Text.bytes
@@ -156,23 +169,17 @@ proc checkReaders() =
   doAssert read(@[], @[], @[]) == none, "@[]"
 
 proc checkConst() =
-  const
-    ZlibText = Zlib.chars
-    RawText = Raw.chars
-    GzText = Gz.chars
-    Written = written(Text)
-    Read = read(ZlibText, RawText, GzText)
-    Decoded = gunzip(GzText, Limit).toString
   doAssert Written == written(Text.bytes), "writers in a const"
-  # The room reserved at compile time is not the room the program has.
-  let atRunTime = read(Zlib, Raw, Gz)
-  doAssert Read[0][0] == atRunTime[0][0] and Read[1][0] == atRunTime[1][0] and
-    Read[2][0] == atRunTime[2][0], "growing readers in a const"
-  doAssert Read[3] == atRunTime[3] and Read[4] == atRunTime[4] and
-    Read[5] == atRunTime[5], "fixed buffer readers in a const"
-  doAssert Read[6] == atRunTime[6] and Read[7] == atRunTime[7] and
-    Read[8] == atRunTime[8], "feed in a const"
-  doAssert Decoded == Text, "toString in a const"
+  when (NimMajor, NimMinor) >= (2, 4):
+    # The room reserved at compile time is not the room the program has.
+    let atRunTime = read(Zlib, Raw, Gz)
+    doAssert Read[0][0] == atRunTime[0][0] and Read[1][0] == atRunTime[1][0] and
+      Read[2][0] == atRunTime[2][0], "growing readers in a const"
+    doAssert Read[3] == atRunTime[3] and Read[4] == atRunTime[4] and
+      Read[5] == atRunTime[5], "fixed buffer readers in a const"
+    doAssert Read[6] == atRunTime[6] and Read[7] == atRunTime[7] and
+      Read[8] == atRunTime[8], "feed in a const"
+    doAssert Decoded == Text, "toString in a const"
 
 proc checkStringOutput() =
   # What the doc comment of `inflateInto` says about a `string` as `dst`.

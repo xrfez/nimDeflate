@@ -1,5 +1,7 @@
 ## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
+## Of CI's jobs, `linux-floor` uses the oldest Nim nimDeflate.nimble accepts, `linux-devel` uses
+## devel, and every other job the container's Nim.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## Every file is read through `page`, so a checkout with CRLF line ends passes too.
@@ -9,6 +11,9 @@
 ## Seen to fail: without the `docker build` command, "no job of ci.yml runs `docker build` on
 ## contrib/devcontainer"; without the git line, "the Dockerfile does not mark a repository as safe
 ## for git before USER".
+## With another floor in nimDeflate.nimble or in `linux-floor`, "ci.yml job linux-floor uses
+## Nim"; without that job, "ci.yml has no job linux-floor on the oldest Nim"; with devel or the
+## floor in another job, or another Nim in `linux-devel`, "ci.yml job ... uses Nim".
 
 import std/[os, strutils]
 
@@ -33,6 +38,33 @@ proc installed(text: string): seq[string] =
           elif manager and word == "install":
             install = true
 
+proc checkNimVersions(ci, nim, nimble: string) =
+  ## Every job of `ci` uses `nim`, the container's, except the two named for another.
+  var floor = ""
+  for line in nimble.splitLines:
+    if line.startsWith("requires \"nim >= "):
+      floor = line.split(">= ")[1].strip(chars = {'"'})
+  doAssert floor.len > 0, "nimDeflate.nimble has no `requires \"nim >= ...\"`"
+  var job = ""
+  var pinned: seq[string]
+  for line in ci.splitLines:
+    # A job's name is the only key two spaces deep under `jobs`.
+    if line.len > 2 and line.startsWith("  ") and line[2] notin {' ', '#'}:
+      job = line.strip.split(':')[0]
+    let at = line.find("nim-version:")
+    if at >= 0:
+      let version =
+        line[at + "nim-version:".len .. ^1].strip(chars = {' ', '\'', '"', '}'})
+      let wanted =
+        case job
+        of "linux-floor": floor
+        of "linux-devel": "devel"
+        else: nim
+      doAssert version == wanted,
+        "ci.yml job " & job & " uses Nim " & version & ", not " & wanted
+      pinned.add job
+  doAssert "linux-floor" in pinned, "ci.yml has no job linux-floor on the oldest Nim"
+
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
   let folder = root / "contrib" / "devcontainer"
@@ -49,15 +81,7 @@ proc main() =
   doAssert nph.len > 0, "the Dockerfile has no ARG NPH_VERSION"
   doAssert "nph/releases/download/v" & nph & "/" in ci,
     "ci.yml does not use nph " & nph & ", the Dockerfile does"
-  var seen = 0
-  for line in ci.splitLines:
-    let at = line.find("nim-version:")
-    if at >= 0:
-      let version =
-        line[at + "nim-version:".len .. ^1].strip(chars = {' ', '\'', '"', '}'})
-      doAssert version == nim, "ci.yml uses Nim " & version & ", the Dockerfile " & nim
-      inc seen
-  doAssert seen > 0, "ci.yml names no nim-version"
+  checkNimVersions(ci, nim, page(root / "nimDeflate.nimble"))
 
   let there = dockerfile.installed
   for package in ci.installed:

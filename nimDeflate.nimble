@@ -8,4 +8,4 @@ srcDir        = "src"
 
 # Dependencies
 
-requires "nim >= 2.4.2"
+requires "nim >= 2.2.0"

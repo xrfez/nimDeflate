@@ -11,6 +11,9 @@ Choose the decoder for the wrapper your input uses.
 ZIP and tar archives require an archive library. Supported targets are 64-bit
 Linux, Windows and macOS, and 32-bit Linux.
 
+A `const` can compress from Nim 2.2.0, but decoding in one needs Nim 2.4: Nim 2.2 stops with
+`cannot 'importc' variable at compile time; c_memcpy`.
+
 A program compiled for `x86-64-v3` needs a processor that supports that
 target, including AVX2. On older processors it can stop with an illegal
 instruction. The program assumes CPU support at startup. On 64-bit Windows,

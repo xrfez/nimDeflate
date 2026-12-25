@@ -2,10 +2,11 @@
 # check included), the portable build and the docs build. Windows and macOS each run the suite
 # natively, because the library promises both and path names, line endings and system libraries
 # differ there; neither checks the formatting, which one platform is enough for. 32-bit Linux runs
-# the library's tests as a 32-bit program, to check its size arithmetic with a 32-bit int. The
-# sanitizers job runs the suite under them and then the fuzz targets, on Linux. Every
-# job is skipped in a private repository, where the minutes are billed; in a public one they are
-# free.
+# the library's tests as a 32-bit program, to check its size arithmetic with a 32-bit int. Three
+# more Linux jobs run the library's tests on the oldest Nim it promises, on Nim devel (which may
+# fail without failing the run) and built as C++. The sanitizers job runs the suite under them and
+# then the fuzz targets, on Linux. Every job is skipped in a private repository, where the minutes
+# are billed; in a public one they are free.
 name: CI
 
 on:
@@ -138,6 +139,59 @@ jobs:
         run: |
           names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
+
+  # The oldest Nim that nimDeflate.nimble accepts, exactly: the promise to a program that has
+  # not moved on. tests/tcontainer.nim holds the two together.
+  linux-floor:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: '2.2.0' }
+      - name: Fetch dependencies
+        run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
+      - name: Tests on the oldest Nim
+        run: |
+          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
+          nim c -r --hints:off tests/tester.nim $names
+
+  # The Nim to come, to hear of a break before its release. It may fail: the run stays green.
+  linux-devel:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: 'devel' }
+      - name: Fetch dependencies
+        run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
+      - name: Tests on Nim devel
+        run: |
+          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
+          nim c -r --hints:off tests/tester.nim $names
+
+  # For programs built with `nim cpp`: a C++ compiler refuses C that a C compiler lets pass.
+  linux-cpp:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: '2.4.4' }
+      - name: Fetch dependencies
+        run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
+      - name: Tests built as C++
+        run: |
+          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
+          nim c -r --hints:off tests/tester.nim $names --flags:'--backend:cpp'
 
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
   sanitizers:
