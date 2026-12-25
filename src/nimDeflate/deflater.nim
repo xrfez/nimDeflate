@@ -256,6 +256,8 @@ proc flush*(s: var Deflater, dst: var openArray[byte]): FeedResult {.raises: [].
   ## with one every 16 KB, 3% every 4 KB, 12% every 1 KB and 44% every 100 bytes. The
   ## bytes then differ from those of the whole-buffer calls, and depend only on the
   ## input, the level, the format and the places of the flushes.
+  # The open block is empty only before any input and right after a flush, also when its
+  # start lies below zero.
   if not s.ending and s.start < s.filled:
     s.flushing = true
   result = s.feed([], dst)
