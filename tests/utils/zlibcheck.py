@@ -9,6 +9,10 @@ blob with its reply after it: the bytes used (little-endian uint32, zero on
 rejection) and an output blob; for a rejected stream the blob is what zlib gave
 before it stopped. With the flag set, follow each four replies with ten damaged
 streams from each writer (Nim then zlib), sent the same way.
+Then, with the flag set, decode streams with flushes in them (four levels, zlib then
+raw then gzip): a uint32 count of parts, then what the writer gave up to each flush and
+to the end. For each part send what zlib can decode as soon as it has it, and after the
+last one a uint32 that is 1 if the stream ended exactly there.
 """
 
 import random
@@ -87,6 +91,16 @@ def read_blob(src):
     return src.read(size)
 
 
+def check_flushed(src, out):
+    for _ in range(4):
+        for window in (15, -15, 31):
+            decoder = zlib.decompressobj(window)
+            count, = struct.unpack("<I", src.read(4))
+            for _ in range(count):
+                write_blob(out, decoder.decompress(read_blob(src)))
+            out.write(struct.pack("<I", decoder.eof and not decoder.unused_data))
+
+
 def check(src, out, mutate, rng, gzip_rng):
     data = read_blob(src)
     compress(out, data)
@@ -102,6 +116,8 @@ def check(src, out, mutate, rng, gzip_rng):
                 chosen = gzip_rng if window == 31 else rng
                 damage(out, stream, window, chosen)
                 damage(out, encoder.compress(data) + encoder.flush(), window, chosen)
+    if mutate:
+        check_flushed(src, out)
 
 
 # A complete zlib member alone cannot prove the writer stopped there.

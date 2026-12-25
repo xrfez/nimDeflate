@@ -160,16 +160,24 @@ target is therefore copied before the first byte is appended. The encoder compar
 addresses to find out. A `const` has none, so there it always copies.
 
 `Deflater` keeps its state in the caller's value too, but on the heap, reserved by the
-first `feed`: 558,613 bytes, or 196,623 at level 0, however long the input. Its bytes are
-those of `deflateRaw`, `deflate` or `gzip`, because the match search never sees less input
-than it would there. A step of the search starts only when 514 bytes lie ahead or the
-input has ended. Input goes through a buffer of 128 KiB. When that is full, the bytes no
-match and no stored block can need are dropped, in whole windows of 32 KiB, and every
-position in the tables moves back by as much. Positions therefore stay small, and a
-position keeps its place in the ring of back links. A finished block waits in the value
-until the caller has given room for all of it. The header waits there first, and the
-trailer goes with the last block. The headers are cut at compile time from what `deflate`
-and `gzip` write, and the checksum runs over the input as it enters the buffer.
+first `feed` or `flush`: 558,613 bytes, or 196,623 at level 0, however long the input.
+Without a `flush` its bytes are those of `deflateRaw`, `deflate` or `gzip`, because the
+match search never sees less input than it would there. A step of the search starts only
+when 514 bytes lie ahead or the input has ended. Input goes through a buffer of 128 KiB.
+When that is full, the bytes no match and no stored block can need are dropped, in whole
+windows of 32 KiB, and every position in the tables moves back by as much. Positions
+therefore stay small, and a position keeps its place in the ring of back links. A finished
+block waits in the value until the caller has given room for all of it. The header waits
+there first, and the trailer goes with the last block. The headers are cut at compile time
+from what `deflate` and `gzip` write, and the checksum runs over the input as it enters
+the buffer.
+
+`flush` ends the open block at the last byte in the buffer, as the end of the input would,
+but does not mark it as the last. An empty stored block follows, and its padding ends the
+output on a whole byte. The value remembers a flush until both are written, so neither a
+short `dst` nor a `feed` in between can lose or repeat it. The search just before a flush
+sees less input than in the whole-buffer calls, so the bytes differ from there on. The
+tables stay, and later matches reach back over the flush.
 
 The same block writer serves all six encoding calls and `Deflater`. It tracks pending bits
 independently of the destination length and pads the final block to a byte boundary.

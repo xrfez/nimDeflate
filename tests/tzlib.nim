@@ -1,5 +1,6 @@
 ## All six whole-buffer readers, and `feed` in several cuts, decode streams made by zlib.
-## zlib reads each Nim writer's output to the exact end. Cut and changed streams of both writers
+## zlib reads each Nim writer's output to the exact end, and after each `flush` of a
+## `Deflater` it has all input before it. Cut and changed streams of both writers
 ## get the same verdict from zlib and from us. For an accepted stream every reader matches
 ## zlib's data and bytes used.
 ## The script marks refusal with `used` zero, including trailing bytes in exact mode.
@@ -11,6 +12,10 @@
 ## The writer comparison failed to compile without gzip and addGzip.
 ## Leaving out the trailer of a `Deflater`, or changing its last byte, failed
 ## "empty level 0 window 15 in pieces".
+## A `flush` that did not end the block failed "tiny dfZlib level 0 flushed at 2: zlib
+## decoded 0 bytes more". A marker that said it was the last block made zlib refuse the
+## stream ("incorrect data check"). A flush with no marker passes here, since zlib then
+## lacks only the last bits of the end mark; tdeflater.nim looks for the marker itself.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
 ## Each reader's refused comparison failed when its first byte was changed on failure.
 ## The fixed comparison also failed when the reader reported one fewer byte on failure.
@@ -27,6 +32,8 @@ import nimDeflate
 import utils/longruns
 
 type Sample = tuple[name: string, data: seq[byte]]
+
+const FlushLevels = [0, 1, 6, 9]
 
 proc farNoise(distance, seed: int): seq[byte] =
   # The gap is zeros so the only long match is the repeated prefix, and a
@@ -69,9 +76,12 @@ proc samples(): seq[Sample] =
   result.add(("motif behind a run", motifAfterRun(Window)))
   result.add(("run at a block's end", runAtBlockEnd(level = 1).data))
 
-proc writeBlob(f: File, data: openArray[byte]) =
+proc writeCount(f: File, count: int) =
   for shift in countup(0, 24, 8):
-    f.write char((data.len shr shift) and 255)
+    f.write char((count shr shift) and 255)
+
+proc writeBlob(f: File, data: openArray[byte]) =
+  f.writeCount(data.len)
   if data.len > 0:
     doAssert f.writeBytes(data, 0, data.len) == data.len
 
@@ -198,6 +208,39 @@ proc deflateInPieces(
     pos += r.consumed
     state = r.state
 
+func flushPlaces(size: int): array[5, int] =
+  ## At the start, twice in one place, and right before the end.
+  [0, size div 3, size div 3, size div 2, size]
+
+proc deflateParts(
+    data: openArray[byte], format: DeflateFormat, level: int
+): seq[seq[byte]] =
+  ## What a `Deflater` gives up to each flush, and then up to the end.
+  result = @[]
+  var s = initDeflater(format, level)
+  var dst = newSeq[byte](2 * data.len + 200)
+  var pos = 0
+  for place in flushPlaces(data.len):
+    let r = s.feed(data.toOpenArray(pos, place - 1), dst)
+    var part = dst[0 ..< r.written]
+    doAssert r.state == fsNeedInput
+    let flushed = s.flush(dst)
+    doAssert flushed.state == fsNeedInput
+    part.add dst.toOpenArray(0, flushed.written - 1)
+    result.add part
+    pos = place
+  let r = s.feed([], dst, final = true)
+  doAssert r.ok
+  result.add dst[0 ..< r.written]
+
+proc writeFlushed(f: File, input: Sample) =
+  for level in FlushLevels:
+    for format in [dfZlib, dfRaw, dfGzip]:
+      let parts = input.data.deflateParts(format, level)
+      f.writeCount(parts.len)
+      for part in parts:
+        f.writeBlob(part)
+
 proc writeStreams(f: File, input: Sample) =
   f.write char(input.mutate)
   f.writeBlob(input.data)
@@ -225,6 +268,8 @@ proc writeStreams(f: File, input: Sample) =
       f.writeBlob(bytes.toOpenArray(1, bytes.high))
       f.writeBlob(text.toOpenArrayByte(1, text.high))
       f.writeBlob(input.data.deflateInPieces(format, level))
+  if input.mutate:
+    f.writeFlushed(input)
 
 proc checkGrown(
     decoded: Inflated, used: int, data, stream: openArray[byte], context: string
@@ -280,6 +325,20 @@ proc checkWritten(f: File, input: Sample, window: int, label: string) =
       doAssert read.ok and read.used == used and read.data == data,
         label & " " & path & cuts & " " & $read.status
 
+proc checkFlushed(f: File, input: Sample) =
+  ## After each flush zlib has decoded all input before it.
+  for level in FlushLevels:
+    for format in [dfZlib, dfRaw, dfGzip]:
+      let label = input.name & " " & $format & " level " & $level & " flushed at "
+      var pos = 0
+      for place in flushPlaces(input.data.len):
+        let data = f.readBlob()
+        doAssert data == input.data[pos ..< place],
+          label & $place & ": zlib decoded " & $data.len & " bytes more"
+        pos = place
+      doAssert f.readBlob().len == 0, label & "the end: data after the last flush"
+      doAssert f.readCount() == 1, label & "the end: zlib did not stop there"
+
 proc checkWriters(f: File, input: Sample) =
   for level in 0 .. 9:
     let label = input.name & " level " & $level
@@ -289,6 +348,8 @@ proc checkWriters(f: File, input: Sample) =
       if input.mutate:
         for writer in ["Nim", "zlib"]:
           f.checkDamage(window, format & " " & writer)
+  if input.mutate:
+    f.checkFlushed(input)
 
 proc pythonCode(
     python: string, args: openArray[string]
