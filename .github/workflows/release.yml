@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75                           # the hour of waiting, and the steps around it
     defaults: { run: { shell: bash } }
+    env:
+      GH_REPO: ${{ github.repository }}           # in a fork too: gh reads and writes this one
     steps:
       - name: Check out the tag
         env:
