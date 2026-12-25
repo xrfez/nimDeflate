@@ -56,13 +56,12 @@ block: # checks of this page: not needed in your program
 ```
 
 Compressing cannot fail: only reading, writing and the move can raise. But `final` said too
-early, or input skipped after `fsNeedOutput`, gives a valid stream of less than you meant, and no
-reader can tell. So compare `used` at `fsDone` with the bytes you read, as the program does. That
-misses bytes you never read: where you know the length, compare `used` with that.
+early, or input skipped after `fsNeedOutput`, gives a valid stream of less than you meant, so
+compare `used` at `fsDone` with the bytes you read. That misses bytes you never read: where you
+know the length, compare `used` with that.
 
-Each open stream holds about 560 KB, or 200 KB at level 0, however long the input is. Your
-buffers come on top. The bytes are those of `gzip` at the same level, however you cut the input.
-One open stream is one [gzip member](gzip.md); for another, assign a new `initDeflater`.
+Each open stream holds about 560 KB; the [API](../api.md#nimdeflatedeflater) has level 0, the
+bytes written and the cost of flushes. One stream is one [gzip member](gzip.md).
 
 ## A connection whose other side waits
 
@@ -77,6 +76,8 @@ proc send(s: var Deflater, message: string, wire: var seq[byte]) =
   var at = 0 # message[at .. ^1] is still to be compressed
   while at < message.len:
     let r = s.feed(message.toOpenArray(at, message.high), output)
+    if r.state == fsDone:
+      raise newException(ValueError, "the stream has ended")
     at += r.consumed
     wire.add output.toOpenArray(0, r.written - 1)
   var state = fsNeedOutput
@@ -93,12 +94,12 @@ block: # checks of this page: not needed in your program
   let sent = wire
   s.send("", wire)
   doAssert wire == sent and wire[^4 .. ^1] == @[0'u8, 0, 255, 255]
-  doAssert inflateRaw(wire, limit = 100).toString == "ping"
+  let got = inflateRaw(wire, limit = 100)
+  doAssert got.status == isTruncated and got.toString == "ping" # the stream is still open
+  var tail: array[16, byte]
+  doAssert s.feed([], tail, final = true).state == fsDone
+  doAssertRaises(ValueError): s.send("more", wire)
 ```
 
-Each flush makes the stream larger: 1.3 MB of source text at level 6 grew by 0.4% with one
-every 16 KB, 3% every 4 KB, 12% every 1 KB and 44% every 100 bytes. So flush where somebody
-waits, not after every write, and never for a file. The stream still ends with `final`.
-
-A flush ends in `00 00 FF FF`, which some protocols, such as WebSocket, cut off. With nothing new
-it writes nothing, so look at `written`, added up over its calls, before you cut.
+Each flush makes the stream larger, so flush only where somebody waits, never for a file; with
+nothing new it writes nothing. The stream still ends with `final`.
