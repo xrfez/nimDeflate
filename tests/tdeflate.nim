@@ -55,12 +55,16 @@
 ## Doing so for wide positions only failed "wide positions changed: run at a block's
 ## end"; a wide window one byte short failed the same check for "motif behind a run".
 ## A LongRun of 16 failed to compile.
+## Starting steps up to the end of the source instead of the bound failed "text, level
+## 1, 97 bytes at a time". The chain gives other tokens with 259 or 507 bytes of
+## look-ahead in place of 514, which the test itself asserts.
 
 import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
-from nimDeflate/deflate {.all.} import
-  LenBase, LongRun, initHistory, longest, needsWidePositions, encodeBlocks, tokenize
+from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
+from nimDeflate/private/deflatekernel {.all.} import
+  BlockTokens, LenBase, LongRun, Tokens, initHistory, initTokens, longest, tokenize
 import utils/longruns
 
 proc noise(n: int): seq[byte] =
@@ -497,7 +501,7 @@ proc checkLazyDepth() =
   ]:
     let (data, start) = lazyChain(length, rank)
     var h = initHistory[int32](data.len, level)
-    let tokens = h.tokenize(data, start, level)
+    let tokens = h.tokenBlock(data, start, level)
     privateAccess(typeof(tokens))
     privateAccess(typeof(tokens.items[0]))
     doAssert (tokens.items[0].symbol == uint16('a')) == waits, message
@@ -553,7 +557,7 @@ proc lastMatch(data: seq[byte], level: int): (int, int) =
   var h = initHistory[int32](data.len, level)
   var start = 0
   while start < data.len:
-    let tokens = h.tokenize(data, start, level)
+    let tokens = h.tokenBlock(data, start, level)
     privateAccess(typeof(tokens))
     let last = tokens.items[^1]
     privateAccess(typeof(last))
@@ -585,7 +589,7 @@ proc checkLongMatches() =
         let data = run & run[^(back + 1) .. ^1]
         for level in 1 .. 9:
           var h = initHistory[int32](data.len, level)
-          discard h.tokenize(data.toOpenArray(0, run.high), 0, level)
+          discard h.tokenBlock(data.toOpenArray(0, run.high), 0, level)
           let found = h.longest(data, run.len, 1000)
           privateAccess(typeof(found))
           let leftOut = level <= 3 and not whole and back > 32
@@ -623,7 +627,7 @@ proc checkRunOverBlockEnd() =
   for level in 1 .. 9:
     let (data, stop) = runAtBlockEnd(level)
     var h = initHistory[int32](data.len, level)
-    let first = h.tokenize(data, 0, level)
+    let first = h.tokenBlock(data, 0, level)
     privateAccess(typeof(first))
     let next = h.longest(data, first.stop, 1)
     privateAccess(typeof(next))
@@ -633,6 +637,76 @@ proc checkRunOverBlockEnd() =
     doAssert lastMatch(data, level) == (MotifSize, 1001 + MotifSize),
       "motif in the next block, level " & $level
     discard check(data, level)
+
+proc chainOfMatches(literals: int): seq[byte] =
+  ## Ends with a step of `literals` literals and a match of 258 bytes: from each
+  ## position to the next the longest match grows, by one byte until the last.
+  ## The shorter a match, the nearer its source, so that the first one, of three
+  ## bytes, is in reach at level 4 and up.
+  let target = noise(literals + 258 + 40)
+  for i in countdown(literals, 0):
+    let length =
+      if i == literals:
+        258
+      else:
+        i + 3
+    result.add target.toOpenArray(i, i + length - 1)
+    result.add target[i + length] xor 255
+  result.add target
+
+proc blocksInPieces(data: seq[byte], level, first, growth, ahead: int): seq[Tokens] =
+  ## The tokens of each block, when `first` bytes are visible in the first call and
+  ## `growth` more in each later one. No step starts with fewer than `ahead` bytes
+  ## visible, until all are.
+  var h = initHistory[int32](data.len, level)
+  var tokens = initTokens(0, data.len)
+  var visible = min(first, data.len)
+  var ended = false
+  while not ended:
+    let bound =
+      if visible == data.len:
+        data.len
+      else:
+        visible - ahead + 1
+    h.tokenize(tokens, data.toOpenArray(0, visible - 1), bound, level)
+    ended = tokens.stop == data.len
+    privateAccess(Tokens)
+    if ended or tokens.items.len >= BlockTokens:
+      result.add tokens
+      tokens = initTokens(tokens.stop, data.len - tokens.stop)
+    else:
+      doAssert visible < data.len, "the block neither ended nor filled up"
+      visible = min(visible + growth, data.len)
+
+proc checkPieces() =
+  block sameTokensInPieces:
+    let inputs = [
+      ("text", pages(90_000)),
+      ("noise", noise(40_000)),
+      ("mixed", pages(20_000) & noise(20_000) & newSeq[byte](20_000)),
+      ("run at a block's end", runAtBlockEnd(level = 1).data),
+      ("motif behind a run", motifAfterRun(Window)),
+    ]
+    for (name, data) in inputs:
+      for level in 1 .. 9:
+        let whole = blocksInPieces(data, level, data.len, 0, 0)
+        for growth in [97, 9973]:
+          doAssert blocksInPieces(data, level, 1, growth, 514) == whole,
+            name & ", level " & $level & ", " & $growth & " bytes at a time"
+
+  block chainNeedsTheLookAhead:
+    # A longer chain does not fit into the window: its furthest source is 32,634
+    # bytes back. Its last search ends 250 + 258 bytes from the start of the step.
+    let data = chainOfMatches(250)
+    for level in 4 .. 9:
+      let whole = blocksInPieces(data, level, data.len, 0, 0)
+      doAssert blocksInPieces(data, level, 1, 1, 514) == whole,
+        "chain with 514 bytes ahead, level " & $level
+    let whole = blocksInPieces(data, 9, data.len, 0, 0)
+    doAssert blocksInPieces(data, 9, 1, 1, 508) == whole, "chain with 508 bytes ahead"
+    for ahead in [259, 507]:
+      doAssert blocksInPieces(data, 9, 1, 1, ahead) != whole,
+        "chain with " & $ahead & " bytes ahead gave the same tokens"
 
 proc checkWideRuns() =
   for (name, data) in [
@@ -654,6 +728,7 @@ proc main*() =
   checkMatches()
   checkLongMatches()
   checkRunOverBlockEnd()
+  checkPieces()
   checkWideRuns()
 
 when isMainModule:

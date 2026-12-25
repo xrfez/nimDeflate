@@ -24,8 +24,10 @@
 - `src/nimDeflate/crc32.nim` computes CRC-32 in 16-byte blocks using 16 KiB
   of tables built at compile time. It reuses those tables for shorter inputs
   and can continue an earlier checksum.
-- `src/nimDeflate/deflate.nim` writes raw Deflate blocks and adds the wrappers
-  for zlib streams and gzip members.
+- `src/nimDeflate/deflate.nim` compresses a whole buffer block by block and adds the
+  wrappers for zlib streams and gzip members.
+- `src/nimDeflate/private/deflatekernel.nim` provides the match search, the tokens of a
+  block and the block writer used by `deflate`.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
 - `tests/utils/deflatewrite.nim` writes fixtures. `tests/utils/inflateref.nim` is the
   byte-at-a-time reference used to compare status, counts, and destination bytes.
@@ -93,11 +95,12 @@ Both loops look a code up in a first-level table indexed with as many bits as th
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.
 
-`gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32` and
-`crc32`. `textforms` imports `deflate`, `inflate`, `gunzip` and `pieces`. The library
-otherwise depends only on the Nim standard library. The public facade imports `inflate`,
-`gunzip`, `deflate`, `pieces`, `textforms` and, for `FeedState`, `pieceblocks`, and keeps
-the checksum and Huffman helpers internal.
+`gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`,
+`crc32` and `private/deflatekernel`. That kernel also imports `huffman`. `textforms`
+imports `deflate`, `inflate`, `gunzip` and `pieces`. The library otherwise depends only
+on the Nim standard library. The public facade imports `inflate`, `gunzip`, `deflate`,
+`pieces`, `textforms` and, for `FeedState`, `pieceblocks`, and keeps the checksum and
+Huffman helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
 cost of storing the bytes (including alignment), using fixed Huffman codes, and
