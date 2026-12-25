@@ -28,6 +28,7 @@
 ## With `flush`, in src/nimDeflate/deflater.nim:
 ## Setting `flushing` with nothing new failed "flush at 0: flushed twice", and setting it
 ## once the stream was ending "a flush after `final`".
+## Flushing only for `s.start >= 0` failed "flush at 200000: the reader has 0 bytes".
 ## Leaving out `shift < s.filled` in `slide` raised an IndexDefect at 131072.
 ## Not ending the block for a flush in `findBlockEnd`, at level 0 or above it, failed "the
 ## reader has 0 bytes".
@@ -594,6 +595,10 @@ proc checkFlushPlaces() =
       let size = 4 * Window
       discard mixed(size + 50_000).flushedAt([size], dfRaw, level)
       discard mixed(2 * size + 9).flushedAt([size, 2 * size], dfRaw, level)
+
+  block aBlockWithoutItsStart:
+    # At 200,000 the buffer has already dropped the first byte of the open block.
+    discard newSeq[byte](300_000).flushedAt([200_000], dfRaw, 1)
 
   block matchesReachBack:
     let once = noise(1000)
