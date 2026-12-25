@@ -13,6 +13,18 @@ const
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
 
+proc stopAtLevel(level: int) {.noinline, noreturn.} =
+  raise newException(RangeDefect, "level is " & $level & ", not 0 to 9")
+
+proc checkLevel*(level: range[0 .. 9]) {.inline.} =
+  ## Stops the program with a `RangeDefect` when `level` is not 0 to 9. Every call that
+  ## compresses asks here before it writes anything. The range type alone does not do it:
+  ## without range checks, as with `-d:danger`, an `int` of any value becomes a `level`.
+  # As an `int`, so that no compiler can take the answer from the type.
+  let value = int(level)
+  if value < 0 or value > 9:
+    stopAtLevel(value)
+
 proc encodeBlocks[T; D: string | seq[byte]](
     dst: var D, src: openArray[byte], level: range[0 .. 9]
 ) =
@@ -55,7 +67,7 @@ func sharesStorage(src: openArray[byte], dst: string | seq[byte]): bool {.inline
       let offset = cast[uint](addr src[0]) - cast[uint](addr dst[0])
       result = offset < uint(dst.len)
 
-proc appendRaw(
+proc appendBlocks(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
   if needsWidePositions(src.len):
@@ -63,12 +75,19 @@ proc appendRaw(
   else:
     encodeBlocks[int32, typeof(dst)](dst, src, level)
 
+proc appendRaw(
+    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
+) =
+  checkLevel(level)
+  appendBlocks(dst, src, level)
+
 proc appendZlib(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
+  checkLevel(level)
   dst.addByte 0x78
   dst.addByte byte(Flags[level])
-  appendRaw(dst, src, level)
+  appendBlocks(dst, src, level)
   let checksum = adler32(src)
   for shift in countdown(24, 0, 8):
     dst.addByte byte((checksum shr shift) and 255)
@@ -77,9 +96,10 @@ proc appendGzip(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
   const Header = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+  checkLevel(level)
   for b in Header:
     dst.addByte b
-  appendRaw(dst, src, level)
+  appendBlocks(dst, src, level)
   # ISIZE stores the input length modulo 2^32.
   for value in [crc32(src), uint32(src.len)]:
     for shift in countup(0, 24, 8):
@@ -124,7 +144,8 @@ proc deflate*(
   ## more of the 32 KiB history for matches. More search usually, not always,
   ## gives smaller output. Beyond the six zlib wrapper bytes, worst-case
   ## growth is five bytes per 16,383 input bytes (65,535 at level 0),
-  ## rounding up to at least one block.
+  ## rounding up to at least one block. A `level` that is not 0 to 9 stops the program
+  ## with a `RangeDefect` in every build, before anything is written.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
   appendZlib(result, src, level)
 

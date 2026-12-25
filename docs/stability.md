@@ -16,7 +16,8 @@ These are promised:
 - The enum values and their `$`. No value is added to `InflateStatus`, `FeedState` or
   `DeflateFormat` before 2.0, so a `case` over one needs no `else`.
 - What each [status](limits.md#what-a-status-means) means.
-- No call raises an exception, whatever the stream holds.
+- No call raises an exception, whatever the stream holds. A compression level that is not
+  0 to 9 is a mistake in the program: it stops with a `RangeDefect`, in every build.
 - No decode gives more bytes than your limit or your buffer allows.
 - The systems listed under [Systems and Nim versions](limits.md#systems-and-nim-versions), and
   use at compile time as described there.
