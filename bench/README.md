@@ -67,13 +67,17 @@ out almost empty. With 4 KiB there is none. A line under the table counts the mi
 `--ir` adds the instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
 
 The table leaves out the two inputs that fit in one buffer of 64 KiB.
-Made a stream of its own each, the 20,000 records of 128 bytes took 1.21× at level 1 and
-1.39× at level 6 with 64 KiB buffers, so compress small inputs with the whole-buffer calls.
+Made a stream of its own each, the 20,000 records of 128 bytes took about 1.4 times as long
+with 64 KiB buffers as with `deflate`, at both levels, and 2.25 times the instructions at
+level 1 (2.24 at level 6), so compress small inputs with the whole-buffer calls. Here
+`deflate` allocates and returns its stream for each record, while the run in pieces reuses
+its output buffer. These are the middle two of four runs, each the fastest of ten rounds, on
+the machine below at a load average of 67 to 88: 1.39 at level 1 and 1.41 at level 6.
 
 Measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 cores, 32 threads) under Linux,
 with Nim 2.4.4, while other programs kept the machine busy: the load average was 88 at the
-start and 108 at the end, and 74 to 88 for the small records. Read the times as rough. The
-instruction counts do not depend on the load.
+start and 108 at the end. Read the times as rough. The instruction counts do not depend on
+the load.
 
 | Input | Row | Pieces ms | Whole ms | Time x | Target | Ir x |
 | --- | --- | ---: | ---: | ---: | --- | ---: |
