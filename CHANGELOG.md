@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Nim 2.2.0 or newer is enough, down from 2.4.2. Decoding in a `const` still needs Nim 2.4.
+
 ## 0.6.0 (2026-12-25)
 
 Unpacks files larger than memory, accepts text wherever it takes bytes, and
