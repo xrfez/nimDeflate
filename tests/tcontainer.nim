@@ -2,8 +2,10 @@
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
 ## Of CI's jobs, `linux-floor` uses the oldest Nim nimDeflate.nimble accepts, `linux-devel` uses
 ## devel, and every other job the container's Nim; so does release.yml. All but `linux-devel` get it
-## from .github/actions/nim, whose default version is the Dockerfile's. Wherever README.md says
-## `Requires Nim`, that floor is the next word.
+## from .github/actions/nim, whose version, release, addresses and checksums are the Dockerfile's,
+## also those only one of the two uses. That a checksum is the one of the file at either place,
+## only the download itself proves. Wherever README.md says `Requires Nim`, that floor is the next
+## word.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## Every file is read through `page`, so a checkout with CRLF line ends passes too.
@@ -24,8 +26,12 @@
 ## linux-floor on the oldest Nim"; another Nim in `linux-devel`, "does not use devel".
 ## In action.yml: another default version, "action.yml has Nim"; the floor of nimDeflate.nimble not
 ## listed, "does not list Nim", or without its checksum, "has no checksum of Nim".
+## In action.yml or the Dockerfile: one digit changed in the release or a checksum, "action.yml has
+## `...`, the Dockerfile `...`"; a digit too many or too few, "has no SHA-256"; an ARG gone, "the
+## Dockerfile has no ARG"; one address changed, "action.yml gets Nim from"; one of the two gone from
+## the Dockerfile, "does not name two places".
 
-import std/[os, strutils]
+import std/[algorithm, os, strutils]
 
 proc page(path: string): string =
   ## The file with LF line ends, whatever the checkout made of them.
@@ -85,20 +91,60 @@ proc setting(text, start: string): string =
       result = entry[start.len .. ^1].strip(chars = {' ', '\'', '"'})
       break
 
+proc addresses(text: string): seq[string] =
+  ## The quoted addresses `text` gets an archive of Nim from, sorted.
+  result = @[]
+  for part in text.split('"'):
+    if part.startsWith("https://") and "/nim-${NIM_VERSION}" in part:
+      result.add part
+  result.sort
+
 proc settingsOf(action, version: string): string =
   ## The lines action.yml has for `version`: a branch of its `case`, up to `;;`.
   let parts = action.split("\n          " & version & ")\n")
   doAssert parts.len == 2, ".github/actions/nim/action.yml does not list Nim " & version
   result = parts[1].split(";;")[0]
 
+proc checkChecksums(name, text: string) =
+  ## Each `NIM_SHA256_...` that `text` sets is 64 hexadecimal digits.
+  for line in text.splitLines:
+    let entry = line.strip
+    if entry.startsWith("NIM_SHA256_") or entry.startsWith("ARG NIM_SHA256_"):
+      let sum = entry.substr(entry.find('=') + 1)
+      doAssert sum.len == 64 and sum.allCharsInSet(HexDigits),
+        name & " has no SHA-256 in `" & entry & "`"
+
 proc checkSources(action, dockerfile, floor: string) =
-  ## The action's default is the Dockerfile's Nim, and it knows the floor too.
+  ## The action gets the Dockerfile's Nim from the same two places, and knows the floor too.
+  checkChecksums("action.yml", action)
+  checkChecksums("the Dockerfile", dockerfile)
   let
     nim = dockerfile.setting("ARG NIM_VERSION=")
     default = action.setting("default: ")
   doAssert default == nim, "action.yml has Nim " & default & ", the Dockerfile " & nim
+  let settings = action.settingsOf(nim)
+  for name in [
+    "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64",
+    "NIM_SHA256_WINDOWS_X64",
+  ]:
+    let
+      here = dockerfile.setting("ARG " & name & "=")
+      used = settings.setting(name & "=")
+    doAssert here.len > 0, "the Dockerfile has no ARG " & name
+    doAssert used == here,
+      name & ": action.yml has `" & used & "`, the Dockerfile `" & here & "`"
   doAssert action.settingsOf(floor).setting("NIM_SHA256_LINUX_X64=").len > 0,
     "action.yml has no checksum of Nim " & floor & " for Linux"
+  # Windows takes its archive from the same two places, under a name of its own at each.
+  var expected = dockerfile.addresses
+  doAssert expected.len == 2, "the Dockerfile does not name two places for Nim"
+  for i in 0 .. 1:
+    let ending = if "/nightlies/" in expected[i]: "-windows_x64.zip" else: "_x64.zip"
+    expected.add expected[i].replace("-${a}.tar.xz", ending)
+  expected.sort
+  doAssert action.addresses == expected,
+    "action.yml gets Nim from " & $action.addresses & ", the Dockerfile's are " &
+      $expected
 
 proc jobs(workflow: string): seq[tuple[name, body: string]] =
   ## The jobs of a workflow, without its comments.
