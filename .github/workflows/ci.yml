@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.2' }
+        with: { nim-version: '2.4.4' }
       # Safe here: CI has no bind-mounted sibling repositories.
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
@@ -39,8 +39,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: nimcache-linux
-          key: nimcache-linux-2.4.2-${{ github.sha }}
-          restore-keys: nimcache-linux-2.4.2-
+          key: nimcache-linux-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-linux-2.4.4-
       - run: nim depsCheck
       - name: nph, the formatter tformat checks with (keep in step with the nim-dev image)
         run: |
@@ -64,7 +64,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.2' }
+        with: { nim-version: '2.4.4' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       # For tests/tester.nim, which reads XDG_CACHE_HOME here too and keeps the tests' compile
@@ -72,8 +72,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: nimcache-win
-          key: nimcache-windows-2.4.2-${{ github.sha }}
-          restore-keys: nimcache-windows-2.4.2-
+          key: nimcache-windows-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-windows-2.4.4-
       # No display on the runner; timing tests apart, after the others (a loaded runner skews them).
       - name: Tests
         env: { XDG_CACHE_HOME: nimcache-win }
@@ -92,14 +92,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.2' }
+        with: { nim-version: '2.4.4' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-mac
-          key: nimcache-macos-2.4.2-${{ github.sha }}
-          restore-keys: nimcache-macos-2.4.2-
+          key: nimcache-macos-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-macos-2.4.4-
       # As on Windows: no display, and timing tests apart, after the others.
       - name: Tests
         env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-mac' }
@@ -121,14 +121,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.2' }
+        with: { nim-version: '2.4.4' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-linux32
-          key: nimcache-linux32-2.4.2-${{ github.sha }}
-          restore-keys: nimcache-linux32-2.4.2-
+          key: nimcache-linux32-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-linux32-2.4.4-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
       # tdeps, tformat, tfuzztool and ttester check the tools, not the library: the other jobs run
@@ -149,14 +149,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.2' }
+        with: { nim-version: '2.4.4' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-sanitizers
-          key: nimcache-sanitizers-2.4.2-${{ github.sha }}
-          restore-keys: nimcache-sanitizers-2.4.2-
+          key: nimcache-sanitizers-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-sanitizers-2.4.4-
       - name: clang with its sanitizers and libFuzzer
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev
       - name: nph, which tformat needs (keep in step with the nim-dev image)
