@@ -1,4 +1,5 @@
-## Compressing a buffer at a time against `deflateRaw`, whose bytes it must give.
+## Compressing a buffer at a time against `deflateRaw`, `deflate` and `gzip`, whose bytes
+## it must give.
 ##
 ## Changes to src/nimDeflate/deflater.nim that were seen to fail:
 ## A `LookAhead` of 506 or 258 failed "chain, level 9". Nothing else here notices 506:
@@ -11,15 +12,21 @@
 ## block without `ending` failed "one byte, level 1".
 ## Going on after `done` failed "nothing, level 0: excess output".
 ## Copying to an empty `dst` raised an IndexDefect.
-## Leaving out `outcome` failed "$ of a paused result holds isOk". Without the check of
-## `format` nothing was raised.
+## Passing `status` on from a pause (src/nimDeflate/pieces.nim, `initFeedResult`) failed
+## "$ of a paused result holds isOk".
 ## Too little room in `finished`, or tables at level 0, changed the bytes held.
+## Starting the Adler-32 at 0, or leaving out `addHeader`, failed "nothing, 0 bytes, dfZlib,
+## level 0: output bytes differ", leaving out `addTrailer` "output length differs". A
+## checksum over all of `src` and not what was taken failed "text, 131073 bytes, dfZlib" and
+## "dfGzip". Capping gzip's length at 2^32 - 1 failed "length modulo 2^32". A `BufferSize` of
+## three windows did not compile.
 ## In src/nimDeflate/private/deflatekernel.nim, `rebase`: without the comparison
 ## "entry 64196 became -1340"; leaving out `previous` raised an IndexDefect; leaving
 ## out `indexed` failed "text, 131073 bytes, level 1".
 ##
 ## `slide` keeps the start of an open block that may still go out stored. Without that
-## condition everything here passes: no input is known that needs it.
+## line everything here passes, as it must: no block of more than 32,768 bytes is ever
+## stored. The line holds `start >= 0` for `store` without leaning on that proof.
 
 import std/[assertions, importutils, random, sequtils, strutils]
 import nimDeflate
@@ -32,13 +39,24 @@ const
   Levels = 0 .. 9
   Untouched = 0xA5'u8
 
-proc expected(data: seq[byte], level: int): Inflated =
+proc packed(data: openArray[byte], format: DeflateFormat, level = 6): seq[byte] =
+  ## The stream of the whole-buffer call.
+  case format
+  of dfRaw:
+    result = deflateRaw(data, level)
+  of dfZlib:
+    result = deflate(data, level)
+  of dfGzip:
+    result = gzip(data, level)
+
+proc expected(data: seq[byte], format: DeflateFormat, level: int): Inflated =
   ## What a finished stream reports, in the form `checkSchedule` compares with.
-  Inflated(status: isOk, data: deflateRaw(data, level), used: data.len)
+  Inflated(status: isOk, data: data.packed(format, level), used: data.len)
 
 proc check(
     data: seq[byte],
     want: Inflated,
+    format: DeflateFormat,
     level: int,
     cuts: Cuts,
     name: string,
@@ -50,10 +68,10 @@ proc check(
   ): FeedResult =
     s.feed(src, dst, final)
 
-  var s = initDeflater(dfRaw, level)
+  var s = initDeflater(format, level)
   var dst = newSeq[byte](max(cuts.firstOut, cuts.outChunk) + 1)
   let label =
-    name & ", " & $data.len & " bytes, level " & $level & ", " & $cuts &
+    name & ", " & $data.len & " bytes, " & $format & ", level " & $level & ", " & $cuts &
     (if late: ", late final" else: "") & (if dropsFinal: ", final said once" else: "")
   s.checkSchedule(
     resume,
@@ -90,28 +108,34 @@ proc checkSmallCuts() =
       ("zeros", newSeq[byte](30)),
     ]:
       for level in [0, 1, 6]:
-        let want = expected(data, level)
-        for i in 0 .. data.len:
-          for o in 0 .. want.data.len:
-            # The flag late or in time, repeated or not: one of the four a cut.
-            let way = i + o
-            let cuts = Cuts(
-              firstIn: i,
-              firstOut: o,
-              inChunk: max(1, data.len),
-              outChunk: want.data.len + 1,
-            )
-            data.check(want, level, cuts, name, (way and 1) != 0, (way and 2) != 0)
+        for format in DeflateFormat:
+          let want = expected(data, format, level)
+          for i in 0 .. data.len:
+            for o in 0 .. want.data.len:
+              # The flag late or in time, repeated or not: one of the four a cut.
+              let way = i + o
+              let cuts = Cuts(
+                firstIn: i,
+                firstOut: o,
+                inChunk: max(1, data.len),
+                outChunk: want.data.len + 1,
+              )
+              data.check(
+                want, format, level, cuts, name, (way and 1) != 0, (way and 2) != 0
+              )
 
   block oneByteBuffers:
     for level in Levels:
       for n in [0, 1, 2, 3, 4, 7, 257, 258, 259, 512, 513, 514, 515]:
         let data = pages(n)
-        let want = expected(data, level)
-        for late in [false, true]:
-          for dropsFinal in [false, true]:
-            let cuts = Cuts(firstIn: 0, firstOut: 0, inChunk: 1, outChunk: 1)
-            data.check(want, level, cuts, "one byte at a time", late, dropsFinal)
+        for format in DeflateFormat:
+          let want = expected(data, format, level)
+          for late in [false, true]:
+            for dropsFinal in [false, true]:
+              let cuts = Cuts(firstIn: 0, firstOut: 0, inChunk: 1, outChunk: 1)
+              data.check(
+                want, format, level, cuts, "one byte at a time", late, dropsFinal
+              )
 
 proc checkLengths() =
   ## The places where the buffer fills up, a stored block ends or matches change.
@@ -123,12 +147,13 @@ proc checkLengths() =
       ("text", pages(n)), ("noise", noise(n)), ("zeros", newSeq[byte](n))
     ]:
       for level in [0, 1, 6]:
-        let want = expected(data, level)
-        let odd = Cuts(firstIn: 1, firstOut: 0, inChunk: 9973, outChunk: 1009)
-        data.check(want, level, odd, name, late = true, dropsFinal = true)
-        let lastByte =
-          Cuts(firstIn: n - 1, firstOut: 65536, inChunk: 1, outChunk: 65536)
-        data.check(want, level, lastByte, name)
+        for format in DeflateFormat:
+          let want = expected(data, format, level)
+          let odd = Cuts(firstIn: 1, firstOut: 0, inChunk: 9973, outChunk: 1009)
+          data.check(want, format, level, odd, name, late = true, dropsFinal = true)
+          let lastByte =
+            Cuts(firstIn: n - 1, firstOut: 65536, inChunk: 1, outChunk: 65536)
+          data.check(want, format, level, lastByte, name)
 
 proc checkBlockEnds() =
   # Noise makes about one token a byte, so the first block ends at, just before or
@@ -137,20 +162,32 @@ proc checkBlockEnds() =
     let data = noise(n)
     for level in [1, 6]:
       let cuts = Cuts(firstIn: 16300, firstOut: 999, inChunk: 1, outChunk: 999)
-      data.check(expected(data, level), level, cuts, "a full block", late = true)
+      for format in DeflateFormat:
+        data.check(
+          expected(data, format, level),
+          format,
+          level,
+          cuts,
+          "a full block",
+          late = true,
+        )
 
 proc checkLookAhead() =
   # The last step of this input reads 508 bytes from its start.
   let data = chainOfMatches(250)
   let cuts = Cuts(firstIn: 1, firstOut: 70_000, inChunk: 1, outChunk: 70_000)
   for level in 4 .. 9:
-    data.check(expected(data, level), level, cuts, "chain", late = true)
+    for format in DeflateFormat:
+      data.check(
+        expected(data, format, level), format, level, cuts, "chain", late = true
+      )
 
 proc checkLevels() =
   let data = mixed(300_000)
   for level in Levels:
     let cuts = Cuts(firstIn: 0, firstOut: 100, inChunk: 40_009, outChunk: 5003)
-    data.check(expected(data, level), level, cuts, "mixed")
+    for format in DeflateFormat:
+      data.check(expected(data, format, level), format, level, cuts, "mixed")
 
 proc feedAtRandom(
     s: var Deflater, rng: var Rand, data: openArray[byte], maxIn, maxOut: int
@@ -184,11 +221,13 @@ proc checkRandomCuts() =
   var rng = initRand(20261225)
   for (maxIn, maxOut) in [(300, 300), (5000, 40), (70_000, 70_000), (400_000, 5000)]:
     for level in [0, 1, 4, 6]:
-      let data = mixed(rng.rand(100_000 .. 250_000))
-      var s = initDeflater(dfRaw, level)
-      let got = s.feedAtRandom(rng, data, maxIn, maxOut)
-      doAssert got == deflateRaw(data, level),
-        "random cuts, level " & $level & ", " & $maxIn & " in, " & $maxOut & " out"
+      for format in DeflateFormat:
+        let data = mixed(rng.rand(100_000 .. 250_000))
+        var s = initDeflater(format, level)
+        let got = s.feedAtRandom(rng, data, maxIn, maxOut)
+        doAssert got == data.packed(format, level),
+          "random cuts, " & $format & ", level " & $level & ", " & $maxIn & " in, " &
+            $maxOut & " out"
 
 proc checkEnd() =
   let data = noise(200_000)
@@ -261,10 +300,24 @@ proc checkValue() =
     doAssert r.state == fsNeedInput and r.status == isTruncated and not r.ok
     doAssert "isOk" notin $r, "$ of a paused result holds isOk"
 
-  block otherFormats:
-    for format in [dfZlib, dfGzip]:
-      doAssertRaises AssertionDefect:
-        discard initDeflater(format)
+  block headerAtOnce:
+    # A reader learns the format before the first block is complete.
+    for (format, size) in [(dfRaw, 0), (dfZlib, 2), (dfGzip, 10)]:
+      var s = initDeflater(format, 9)
+      var dst: array[64, byte]
+      let r = s.feed([], dst)
+      doAssert r.state == fsNeedInput and r.used == 0 and r.written == size and
+        dst[0 ..< size] == packed([], format, 9)[0 ..< size], "header, " & $format
+
+  block lengthPast4GiB:
+    # As if 4 GiB had gone before: gzip stores the length modulo 2^32.
+    var s = initDeflater(dfGzip)
+    privateAccess(Deflater)
+    s.used = 1'i64 shl 32
+    var dst: array[64, byte]
+    let r = s.feed([1'u8, 2, 3], dst, final = true)
+    doAssert r.ok and r.used == (1'i64 shl 32) + 3
+    doAssert dst[0 ..< r.written] == gzip([1'u8, 2, 3]), "length modulo 2^32"
 
   block aCopyGoesItsOwnWay:
     let data = mixed(150_000)
@@ -309,42 +362,46 @@ proc checkRebase() =
   doAssert h.indexed == before.indexed - 2 * Window, "the next byte to index"
 
 proc checkMemory() =
-  let data = noise(150_000) & newSeq[byte](150_000)
-  for level in Levels:
-    let want = if level == 0: 196_623 else: 558_613
-    var s = initDeflater(dfRaw, level)
-    var dst = newSeq[byte](400_000)
-    doAssert s.heldBytes == 0, "memory before the first `feed`"
-    for final in [false, true]:
-      discard s.feed(data, dst, final)
-      doAssert s.heldBytes == want, "level " & $level & " holds " & $s.heldBytes
+  # At level 0 the last block is a full one and takes the trailer with it.
+  let data = noise(150_000) & newSeq[byte](4 * 65535 - 150_000)
+  for format in DeflateFormat:
+    for level in Levels:
+      let want = if level == 0: 196_623 else: 558_613
+      var s = initDeflater(format, level)
+      var dst = newSeq[byte](400_000)
+      doAssert s.heldBytes == 0, "memory before the first `feed`"
+      for final in [false, true]:
+        discard s.feed(data, dst, final)
+        doAssert s.heldBytes == want,
+          $format & ", level " & $level & " holds " & $s.heldBytes
   doAssert sizeof(Deflater) < 3000
 
 proc checkRoundTrip() =
   let data = mixed(400_000)
   for level in Levels:
-    var packer = initDeflater(dfRaw, level)
-    var unpacker = initInflater(dfRaw, data.len)
-    var packed, output: array[4096, byte]
-    var back: seq[byte]
-    var pos = 0
-    var state = fsNeedInput
-    while state != fsDone:
-      let r = packer.feed(data.toOpenArray(pos, data.high), packed, final = true)
-      pos += r.consumed
-      state = r.state
-      var taken = 0
-      var room = true
-      while room:
-        let u = unpacker.feed(
-          packed.toOpenArray(taken, r.written - 1), output, final = state == fsDone
-        )
-        taken += u.consumed
-        back.add output.toOpenArray(0, u.written - 1)
-        room = u.state == fsNeedOutput
-        if u.state == fsDone:
-          doAssert u.ok and state == fsDone and taken == r.written, "round trip"
-    doAssert back == data, "round trip, level " & $level
+    for format in DeflateFormat:
+      var packer = initDeflater(format, level)
+      var unpacker = initInflater(format, data.len)
+      var packed, output: array[4096, byte]
+      var back: seq[byte]
+      var pos = 0
+      var state = fsNeedInput
+      while state != fsDone:
+        let r = packer.feed(data.toOpenArray(pos, data.high), packed, final = true)
+        pos += r.consumed
+        state = r.state
+        var taken = 0
+        var room = true
+        while room:
+          let u = unpacker.feed(
+            packed.toOpenArray(taken, r.written - 1), output, final = state == fsDone
+          )
+          taken += u.consumed
+          back.add output.toOpenArray(0, u.written - 1)
+          room = u.state == fsNeedOutput
+          if u.state == fsDone:
+            doAssert u.ok and state == fsDone and taken == r.written, "round trip"
+      doAssert back == data, "round trip, " & $format & ", level " & $level
 
 proc main() =
   checkSmallCuts()

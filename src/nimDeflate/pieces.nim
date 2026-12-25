@@ -66,6 +66,20 @@ func ok*(r: FeedResult): bool {.inline, raises: [].} =
   ## `status` is `isOk`.
   r.state == fsDone and r.status == isOk
 
+func initFeedResult*(
+    state: FeedState, status: InflateStatus, consumed, written: int, used, total: int64
+): FeedResult {.inline, raises: [].} =
+  ## The result of one call, decoding or compressing. `status` counts only at `fsDone`.
+  # `$` prints `outcome`; its enum default is `isOk`, which a pause is not.
+  FeedResult(
+    state: state,
+    outcome: if state == fsDone: status else: isTruncated,
+    consumed: consumed,
+    written: written,
+    used: used,
+    total: total,
+  )
+
 proc initInflater*(format: DeflateFormat, limit: int64): Inflater {.raises: [].} =
   ## Starts a stream with the given output byte limit. Negative limits count as zero.
   ## The limit for gzip covers all members.
@@ -283,20 +297,6 @@ proc feed*(
       if not s.feedGzipEnd(src, pos, final):
         break
     of ipDone:
-      return FeedResult(
-        state: fsDone,
-        outcome: s.status,
-        consumed: pos,
-        written: written,
-        used: s.used,
-        total: s.total,
-      )
-  # `$` prints `outcome`; its enum default is `isOk`, which a pause is not.
-  result = FeedResult(
-    state: stop,
-    outcome: isTruncated,
-    consumed: pos,
-    written: written,
-    used: s.used,
-    total: s.total,
-  )
+      stop = fsDone
+      break
+  result = initFeedResult(stop, s.status, pos, written, s.used, s.total)
