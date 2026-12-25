@@ -89,6 +89,15 @@ task fuzz,
   "Fuzz the targets in tests/fuzz side by side (clang; SECONDS each, 60 by default)":
   selfExec "r --hints:off --warnings:off tools/fuzz.nim" & namesAfter("fuzz")
 
+task realfiles,
+  "Before a release: read the .gz and PNG files in folders (nim realfiles -- /usr)":
+  # Nim takes the first word after a task for the project and looks for this file beside it, so
+  # a folder elsewhere needs the "--": `nim realfiles -- /usr`.
+  var folders = namesAfter("realfiles")
+  folders.removePrefix(" --")
+  selfExec "r -d:release --hints:off --warnings:off tools/realfiles.nim" & folders
+  quit 0 # with "--" for the project, Nim would go on to read a program from the terminal
+
 task fmt, "Format every Nim file with nph (only when no one is editing them)":
   exec "nph src tests tools"
 
