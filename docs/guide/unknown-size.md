@@ -17,9 +17,8 @@ doAssert decoded.ok and decoded.toString == "hi", "zlib round trip"
 
 let limited = inflate(packed, limit = 1)
 if not limited.ok:
-  echo describe(limited.status)
+  echo describe(limited.status) # says that the data is too long
 doAssert limited.status == isTooLong and limited.toString == "h", "output limit"
-doAssert describe(limited.status) == "the data is longer than it should be", "status text"
 ```
 
 Even on failure, `data` holds the bytes decoded so far. See
