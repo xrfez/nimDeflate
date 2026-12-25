@@ -43,12 +43,21 @@
 ## Dropping the level check shortened it at level 8. Changing the depth by
 ## one candidate in either direction failed the bounds at levels 6 and 7.
 ## Ending the shorter search at level 6 let level 7 reach candidate 65.
+## Indexing whole runs at level 3 failed "33 bytes before the end of 193, period 1,
+## level 3". Leaving bytes out at level 4 too, in matches of 192 bytes or at period
+## 31 failed the same check, as did a period limit of 29. Indexing one byte less at
+## the end of a run failed "32 bytes before the end of 193, period 1, level 1", and
+## one more failed for 33 bytes. Without the period limit "period 31, level 1" failed.
+## Not writing the back links failed "chain across runs, level 1". A window one
+## byte short failed "motif 32768 back, level 1"; one too long raised an index
+## defect. Indexing nothing of a run failed "the run goes on in the next block".
 
 import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import
-  initHistory, longest, needsWidePositions, encodeBlocks, tokenize
+  LenBase, initHistory, longest, needsWidePositions, encodeBlocks, tokenize
 from nimDeflate/huffman import buildCodes
+import utils/longruns
 
 proc noise(n: int): seq[byte] =
   var state = 12345'u32
@@ -534,6 +543,86 @@ proc checkMatches() =
     let expired = prefix & @[0'u8] & suffix
     discard check(expired, 6)
 
+proc lastMatch(data: seq[byte], level: int): (int, int) =
+  ## Length and distance of the match that ends `data`, (1, 0) for a literal.
+  result = (1, 0)
+  var h = initHistory[int32](data.len, level)
+  var start = 0
+  while start < data.len:
+    let tokens = h.tokenize(data, start, level)
+    privateAccess(typeof(tokens))
+    let last = tokens.items[^1]
+    privateAccess(typeof(last))
+    result =
+      if last.distance == 0:
+        (1, 0)
+      else:
+        (LenBase[last.symbol.int - 257] + last.lengthExtra.int, last.distance.int)
+    start = tokens.stop
+
+proc checkLongMatches() =
+  block onlyTheEndOfARunIsIndexed:
+    # A pattern of `period` bytes goes on for `length` more, one match. Then come
+    # the last bytes of that run again, with the byte that followed it. All of
+    # them match only where the run was indexed that far back.
+    for (length, period) in [(192, 1), (193, 1), (258, 1), (193, 30), (193, 31)]:
+      var run = noise(period)
+      for i in 0 ..< length:
+        run.add run[i]
+      run.add 1'u8
+      for back in [32, 33]:
+        let data = run & run[^(back + 1) .. ^1]
+        for level in 1 .. 9:
+          var h = initHistory[int32](data.len, level)
+          discard h.tokenize(data.toOpenArray(0, run.high), 0, level)
+          let found = h.longest(data, run.len, 1000)
+          privateAccess(typeof(found))
+          let leftOut = level <= 3 and length > 192 and period <= 30 and back > 32
+          doAssert (found.length == back + 1) == not leftOut,
+            $back & " bytes before the end of " & $length & ", period " & $period &
+              ", level " & $level & ": " & $found.length
+
+  block repeatedRecordsAreIndexed:
+    # The record comes back twice, then a piece of its middle: the search must find
+    # the second copy, so the inside of a match far back is not left out.
+    let record = noise(250)
+    let data = record & @[1'u8] & record & @[2'u8] & record[100 ..< 120]
+    for level in 1 .. 9:
+      doAssert lastMatch(data, level) == (20, 151), "record, level " & $level
+
+  block matchesBehindRuns:
+    for level in 1 .. 9:
+      for distance in [Window - 1, Window, Window + 1]:
+        let data = motifAfterRun(distance)
+        let want =
+          if distance <= Window:
+            (MotifSize, distance)
+          else:
+            (1, 0)
+        doAssert lastMatch(data, level) == want,
+          "motif " & $distance & " back, level " & $level
+        discard check(data, level)
+
+      let chain = chainAcrossRuns()
+      doAssert lastMatch(chain, level) == (MotifSize, 3 * 7000 + MotifSize + 4 + 3),
+        "chain across runs, level " & $level
+      discard check(chain, level)
+
+  block runOverBlockEnd:
+    for level in 1 .. 9:
+      let (data, stop) = runAtBlockEnd(level)
+      var h = initHistory[int32](data.len, level)
+      let first = h.tokenize(data, 0, level)
+      privateAccess(typeof(first))
+      let next = h.longest(data, first.stop, 1)
+      privateAccess(typeof(next))
+      doAssert first.stop == stop, "the run must end the block, level " & $level
+      doAssert (next.length, next.distance) == (258, 1),
+        "the run goes on in the next block, level " & $level
+      doAssert lastMatch(data, level) == (MotifSize, 1001 + MotifSize),
+        "motif in the next block, level " & $level
+      discard check(data, level)
+
 proc main*() =
   checkLazyDepth()
   checkHuffmanCodes()
@@ -543,6 +632,7 @@ proc main*() =
   checkBlocks()
   checkGzip()
   checkMatches()
+  checkLongMatches()
 
 when isMainModule:
   main()

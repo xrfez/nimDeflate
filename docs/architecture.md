@@ -159,6 +159,12 @@ every kind of data. Levels 1 through 3 make no lazy search and take three-byte
 matches at any distance, as zlib does. Limiting them there makes small and noisy
 images larger.
 
+At levels 1 through 3, a match longer than 192 bytes that copies from at most 30
+bytes back is a run of a short pattern. Only its last 32 bytes go into the tables,
+which makes long runs much faster to compress. They hold every three-byte
+sequence of the run. zlib's levels 1 through 3 leave out the inside of any match
+longer than 4 to 6 bytes. Doing so here makes repeated records and text larger.
+
 At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
 to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte
 before that length. Levels 8 and 9 search to full depth for smaller output.

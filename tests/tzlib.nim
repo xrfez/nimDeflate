@@ -17,6 +17,7 @@
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
 import nimDeflate
+import utils/longruns
 
 type Sample = tuple[name: string, data: seq[byte]]
 
@@ -58,6 +59,8 @@ proc samples(): seq[Sample] =
   result.add(("far 30000", farNoise(30000, 30000)))
   result.add(("far 32768", farNoise(32768, 32768)))
   result.add(("far 32769", farNoise(32769, 32769)))
+  result.add(("motif behind a run", motifAfterRun(Window)))
+  result.add(("run at a block's end", runAtBlockEnd(level = 1).data))
 
 proc writeBlob(f: File, data: openArray[byte]) =
   for shift in countup(0, 24, 8):
