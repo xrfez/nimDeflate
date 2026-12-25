@@ -77,7 +77,7 @@ Raises nothing.
 Deflater = object
 ```
 
-Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value writes raw Deflate at level 0.
+Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` or `flush` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value writes raw Deflate at level 0.
 
 ### `initDeflater`
 
@@ -85,7 +85,7 @@ Compresses one stream a buffer at a time, for input or output that does not fit 
 proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = 6): Deflater
 ```
 
-Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` does. For another stream assign a new value.
+Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` or `flush` does. For another stream assign a new value.
 
 Raises nothing.
 
@@ -98,7 +98,23 @@ proc feed(s: var Deflater; src: openArray[byte]; dst: var openArray[byte];
 
 Takes input from `src` and writes compressed bytes to the start of `dst`, as far as both allow. `src` and `dst` must not overlap. Advance by `consumed` and take `written` bytes on every return. On `fsNeedInput` all of `src` was taken: offer more, or say `final` with the last input or with none. On `fsNeedOutput` offer fresh room and the unconsumed suffix. On `fsDone` the stream is complete with its checksum, `ok` is true, `used` counts the input in it and `total` the bytes written.
 
-Once `final` came and all of that call's input was taken the stream is ending: later input is not taken. After `fsDone` every call gives `fsDone` and takes and writes nothing. The header comes at once, then a block at a time, the first after 17 KB to 4.3 MB of input. The bytes are those of `deflateRaw`, `deflate` or `gzip` for the same input and level, however it is cut. No input makes it fail.
+Once `final` came and all of that call's input was taken the stream is ending: later input is not taken. After `fsDone` every call gives `fsDone` and takes and writes nothing. The header comes at once, then a block at a time, the first after 17 KB to 4.3 MB of input; `flush` gets it out sooner. Without a `flush` the bytes are those of `deflateRaw`, `deflate` or `gzip` for the same input and level, however it is cut. No input makes it fail.
+
+While a `flush` still needs room, `feed` first writes the rest of that flush and takes input only then.
+
+Raises nothing.
+
+### `flush`
+
+```nim fragment
+proc flush(s: var Deflater; dst: var openArray[byte]): FeedResult
+```
+
+Writes all input taken so far in a form the reader can decode at once. Meant for a connection whose other side waits for it: `feed` alone may hold megabytes back. Ends the open block and adds an empty stored one, so that the output ends in `00 00 FF FF`, like zlib's `Z_SYNC_FLUSH`. Later matches still reach back over it.
+
+Take `written` bytes from the start of `dst` on every return. On `fsNeedOutput` call again with fresh room, which goes on with the same flush. On `fsNeedInput` it is through. With no input since the last flush, or since the start, it writes nothing but a header that is not out yet. Once the stream is ending it adds no flush and does what `feed` does then: it writes the rest, up to `fsDone`.
+
+Each flush makes the stream larger. On 1.3 MB of source text at level 6 it was 0.4% with one every 16 KB, 3% every 4 KB, 12% every 1 KB and 44% every 100 bytes. The bytes then differ from those of the whole-buffer calls, and depend only on the input, the level, the format and the places of the flushes.
 
 Raises nothing.
 

@@ -151,10 +151,12 @@ proc moveBack[T](table: var openArray[T], shift: T) =
 proc rebase*[T](h: var History[T], shift: int) =
   ## Follows a source that lost its first `shift` bytes: every position moves back by as
   ## much, and those dropped are forgotten. `shift` must be a multiple of `Window`, or a
-  ## position's place in the ring of back links would change, and at most `h.indexed`.
+  ## position's place in the ring of back links would change.
   h.heads.moveBack(T(shift))
   h.previous.moveBack(T(shift))
-  h.indexed -= shift
+  # A search with less than three bytes ahead indexes nothing, so after many short
+  # blocks the dropped bytes may not be indexed yet. No match can reach them any more.
+  h.indexed = max(0, h.indexed - shift)
 
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
   let key =
@@ -275,12 +277,12 @@ proc tokenize*[T](
     h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
 ) =
   ## Adds tokens for the source from `tokens.stop` on. Ends when the block is full or
-  ## the next step would start at `bound` or later. If `src` is the whole source,
-  ## `bound` is `src.len`.
+  ## the next step would start at `bound` or later. If no match may reach past the end
+  ## of `src`, because the source or the block ends there, `bound` is `src.len`.
   ##
   ## A step is one pass of the outer loop: at most 255 literals and one match, whole
-  ## or not at all. It reads up to 513 bytes from its start. If `src` is only the
-  ## first part of the source, `bound` is at most `src.len - 513`. The tokens are then
+  ## or not at all. It reads up to 513 bytes from its start. If more source is to
+  ## follow in this block, `bound` is at most `src.len - 513`. The tokens are then
   ## those the whole source gives. `tokens.stop` then stays below `src.len`, so the
   ## caller knows that more source follows.
   assert bound <= src.len

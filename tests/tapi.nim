@@ -84,14 +84,17 @@ template fed(format: DeflateFormat, src: untyped): untyped =
     (first, second, dst)
 
 template sentAs(format: DeflateFormat, src: untyped): untyped =
-  ## One call of a `Deflater` without `final` and one with it, at different levels.
+  ## One call of a `Deflater` without `final`, then a flush, and one with it, at
+  ## different levels.
   block:
     var head, all: array[64, byte]
     var open = initDeflater(format, 0)
     var ended = initDeflater(format)
     let first = open.feed(src, head)
     let second = ended.feed(src, all, final = true)
-    (first, second, head, all)
+    var rest: array[64, byte]
+    let flushed = open.flush(rest)
+    (first, second, head, all, flushed, rest)
 
 template sent(src: untyped): untyped =
   (sentAs(dfRaw, src), sentAs(dfZlib, src), sentAs(dfGzip, src))
@@ -195,6 +198,7 @@ proc checkDeflater() =
   ]:
     doAssert r[0].state == fsNeedInput and r[0].consumed == Text.len, "without `final`"
     doAssert r[1].ok and r[3][0 ..< r[1].written] == whole, "with `final`"
+    doAssert r[4].state == fsNeedInput and r[5][r[4].written - 1] == 255, "`flush`"
   let text = Text
   let padded = "<" & Text & ">"
   doAssert sent(text) == expected, "Deflater, string"
@@ -376,8 +380,8 @@ proc checkNames() =
   const Public = [
     "DeflateFormat", "Deflater", "FeedResult", "FeedState", "InflateResult",
     "InflateStatus", "Inflated", "Inflater", "addDeflate", "addDeflateRaw", "addGzip",
-    "deflate", "deflateRaw", "describe", "feed", "gunzip", "gunzipInto", "gzip",
-    "inflate", "inflateInto", "inflateRaw", "inflateRawInto", "initDeflater",
+    "deflate", "deflateRaw", "describe", "feed", "flush", "gunzip", "gunzipInto",
+    "gzip", "inflate", "inflateInto", "inflateRaw", "inflateRawInto", "initDeflater",
     "initInflater", "ok", "status", "toString",
   ]
   doAssert names.deduplicate(isSorted = true) == @Public, "public names: " & $names
@@ -386,6 +390,7 @@ proc checkNames() =
     doAssert declared(InflateResult) and declared(InflateStatus) and declared(Inflated)
     doAssert declared(Inflater) and declared(describe) and declared(initInflater)
     doAssert declared(Deflater) and declared(initDeflater)
+    doAssert compiles((var s: Deflater; var dst: array[1, byte]; s.flush(dst)))
     doAssert declared(ok) and declared(status) and declared(toString)
   # Two modules export an `ok`, so the name alone does not show that both are there.
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
