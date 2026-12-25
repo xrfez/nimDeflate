@@ -26,6 +26,13 @@
 ## `isOk` without `final`: "isOk before final"
 ## a byte taken behind a raw stream: "isOk after input past the stream's end"
 ##
+## `next` reset in `remember` only for `written > WindowSize`: "bytes differ from the
+## whole-buffer call's"
+## `resumeMatch` refusing a distance of `WindowSize`: "status isBadDistance, the
+## whole-buffer call's is isOk"
+## `first < written - 1` in `remember`, which drops a lone byte past the ring's end:
+## "bytes differ from the whole-buffer call's"
+##
 ## In tests/utils/piecesprobe.nim: without `result[3] = 1` in `sizesOf` the test hangs,
 ## without `max` in `initRun` "total is over the limit", and without `n > 0` in `headerEnd`
 ## `nim asan` reports "applying zero offset to null pointer". With `damage` changing no byte:
@@ -34,7 +41,7 @@
 import std/[assertions, random]
 import nimDeflate/[crc32, deflate, inflate, pieces]
 import utils/piecesprobe
-from utils/deflatewrite import BitWriter, put, putCode, finish
+from utils/deflatewrite import BitWriter, Token, put, putCode, putFixed, finish
 
 const Rounds = 4000
 
@@ -161,6 +168,28 @@ proc farMatches(): seq[byte] =
   w.putCode(0, 7) # end of block
   result = w.finish()
 
+proc farBack(at, distance: int): seq[byte] =
+  ## A fixed block of 33,000 bytes of zeros with 40 literals at offset `at`, then one
+  ## match of 40 bytes, `distance` back.
+  var tokens: seq[Token] = @[]
+  proc zeros(n: int) =
+    tokens.add Token(value: 0)
+    var left = n - 1
+    while left >= 3: # the shortest match
+      tokens.add Token(value: min(left, 258), dist: 1)
+      left -= min(left, 258)
+    for _ in 1 .. left:
+      tokens.add Token(value: 0)
+
+  zeros(at)
+  for b in 1 .. 40:
+    tokens.add Token(value: b)
+  zeros(33_000 - at - 40)
+  tokens.add Token(value: 40, dist: distance)
+  var w = BitWriter()
+  w.putFixed(tokens, true)
+  result = w.finish()
+
 proc main*() =
   # No stream, and heads that are cut short.
   for format in 0'u8 .. 7:
@@ -175,6 +204,17 @@ proc main*() =
   # complete in a call that has written nothing yet, so it reads the full history ring.
   const FarHead = [0'u8, 0xFF, 0xFF, 1, 1, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF]
   doAssert probePieces(@FarHead & farMatches()) == isOk
+  # Rooms of 32,768 bytes and then 5: the calls end inside the matches of distance 32,768.
+  const SplitHead = [0'u8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 223, 5, 5, 5]
+  doAssert probePieces(@SplitHead & farMatches()) == isOk
+  # Rooms of 100 bytes, then exactly 32,768, then more: the second call fills the ring
+  # while its write position is at 100.
+  const RingHead = [0'u8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 100, 223, 0xFF, 0xFF]
+  doAssert probePieces(@RingHead & farBack(13_000, 20_000)) == isOk
+  # Rooms of 1, 1,024 and 31,744 bytes: the third call ends one byte past the ring's end,
+  # and the match reads that byte.
+  const PastHead = [0'u8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1, 192, 222, 0xFF]
+  doAssert probePieces(@PastHead & farBack(32_768, 232)) == isOk
 
   var rng = initRand(1229)
   var seen: set[InflateStatus] = {}
