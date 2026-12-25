@@ -7,14 +7,15 @@
 ## Seen to fail, each with one check taken out of the program:
 ## - a PNG file's signature, its missing IDAT, the kind of a chunk, the end of a cut file:
 ##   `bad_files` or `good_files`;
-## - the status, the bytes used or the content of a reading, the raw stream inside a zlib
-##   one, a `feed` that stands still (the program never ended), a defect caught:
-##   `readings_that_differ`;
+## - the status, the bytes used, the count of bytes written or the content of a reading, the
+##   raw stream inside a zlib one, a `feed` that stands still (the program never ended), one
+##   that reports more than its buffer holds, a defect caught: `readings_that_differ`;
 ## - the reading of what was written, the level in turn: `each_level_is_written`;
+## - the level in turn after a file that was refused: `refused_files_turn_the_level`;
 ## - a folder that cannot be opened, a link given or found, a pipe: `folders_not_read`;
 ## - exit code 1 after a failure, or with no byte confirmed: `bad_files`, `nothing_confirmed`.
 
-import std/[assertions, os, osproc, strtabs, strutils, tempfiles]
+import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import nimDeflate
 import nimDeflate/crc32
 when not defined(windows):
@@ -46,6 +47,7 @@ template intoReader(name: untyped) =
   proc name*[T: char | byte](src: openArray[T], dst: var openArray[byte]): InflateResult =
     result = real.name(src, dst)
     spoil(astToStr(name), result.status, result.used, dst)
+    if fault == astToStr(name) & " written": inc result.written
 
 template writer(name: untyped) =
   proc name*(src: openArray[byte], level: range[0 .. 9]): seq[byte] =
@@ -72,6 +74,8 @@ proc feed*[T: char | byte](
     dst[0] = dst[0] xor 1
   elif fault == "feed used":
     dec result.used
+  elif fault == "feed written" and result.written == dst.len and result.total == dst.len:
+    inc result.written # once: at the first buffer that is full
   elif fault == "feed stuck":
     result = FeedResult(state: fsNeedInput)
   elif fault == "feed status" and result.state == fsDone:
@@ -259,12 +263,20 @@ block readings_that_differ:
       "inflateRawInto": "dfRaw Into",
     }:
       check(call & " " & kind, "read, " & form & ": " & reason)
+  let tooMany = $(content.len + 1) & " of " & $content.len & " bytes written"
+  for (call, form) in {
+    "gunzipInto": "dfGzip Into",
+    "inflateInto": "dfZlib Into",
+    "inflateRawInto": "dfRaw Into",
+  }:
+    check(call & " written", "read, " & form & ": " & tooMany)
   for call in ["gunzip", "inflate"]:
     check(call & " status", "refused: " & Trailing)
     check(call & " used", "refused: isOk (")
     check(call & " bytes", "other bytes")
   check("feed status", "read, dfGzip feed: isBadHeader (")
   check("feed used", "read, dfGzip feed: isOk (")
+  check("feed written", "read, dfGzip feed: " & tooMany)
   check("feed bytes", "read, dfGzip feed: other bytes")
   check("feed stuck", "read, dfGzip feed: isTruncated (")
   check("gunzip defect", "a.gz: a planted defect")
@@ -280,5 +292,16 @@ block each_level_is_written:
       let reason = ".gz: written at level " & $level & ", " & format
       doAssert reason in output, "no \"" & reason & "\":\n" & output
       doAssert code == 1, output
+
+block refused_files_turn_the_level:
+  # The folders are read in the order given, so the good file comes after `level` refused ones.
+  for (file, good, call) in [("a.gz", goodGz, "gzip"), ("b.png", goodPng, "deflate")]:
+    let refused = folder("refused " & call, (file, "text"))
+    let last = folder("last " & call, (file, good))
+    for level in 1 .. 9:
+      let fault = call & " " & $level
+      let (output, _) = run("faulty", newSeqWith(level, refused) & last, fault)
+      let reason = last / file & ": written at level " & $level
+      doAssert reason in output, "no \"" & reason & "\":\n" & output
 
 removeDir(scratch)

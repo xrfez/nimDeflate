@@ -4,10 +4,10 @@
 ## this one.
 ##
 ## The checksum in a file says whether the first reading gave its writer's bytes. Every other
-## reading must give the same, and so must the content written back at one level, 0 to 9 in
-## turn. Each file that is refused or read differently is named with the reason. Ends with
-## exit code 1 if there is one, if a folder cannot be read, or if no byte was confirmed.
-## Links are not followed.
+## reading must give the same and report that many bytes written, and so must the content
+## written back at one level, 0 to 9 in turn with each file tried. Each file that is refused
+## or read differently is named with the reason. Ends with exit code 1 if there is one, if a
+## folder cannot be read, or if no byte was confirmed. Links are not followed.
 
 import std/[cmdline, os, strutils]
 import nimDeflate
@@ -18,8 +18,15 @@ type
     fixed = "Into"
     fed = "feed"
 
+  Reading = object
+    status: InflateStatus
+    data: seq[byte]
+    used: int
+    written: int ## the count the call reported, or the size of `data` if it reports none
+
   Tally = object
-    files: int
+    tried: int
+    files: int ## those confirmed
     bytes: int64
 
   Totals = object
@@ -49,9 +56,9 @@ proc imageData(png: string): string =
 
 proc feedAll[T: char | byte](
     src: openArray[T], format: DeflateFormat, limit: int
-): Inflated =
+): Reading =
   ## Reads `src` with `feed` in small buffers of odd sizes.
-  result = Inflated(status: isTruncated)
+  result = Reading(status: isTruncated)
   var
     inflater = initInflater(format, limit)
     buffer: array[1021, byte]
@@ -66,7 +73,9 @@ proc feedAll[T: char | byte](
       buffer.toOpenArray(0, room - 1),
       final = next == src.len,
     )
-    result.data.add buffer.toOpenArray(0, r.written - 1)
+    # A wrong count may lie outside the buffer. It is added up as reported.
+    result.data.add buffer.toOpenArray(0, clamp(r.written, 0, room) - 1)
+    result.written += r.written
     result.status = r.status
     result.used = r.used.int
     pos += r.consumed
@@ -77,11 +86,11 @@ proc feedAll[T: char | byte](
 
 proc read[T: char | byte](
     src: openArray[T], format: DeflateFormat, way: Way, size: int
-): Inflated =
+): Reading =
   ## Reads `src`. `size` is the output's exact size for `fixed`, and its limit otherwise.
   case way
   of growing:
-    result =
+    let r =
       case format
       of dfRaw:
         inflateRaw(src, size)
@@ -89,8 +98,9 @@ proc read[T: char | byte](
         inflate(src, size)
       of dfGzip:
         gunzip(src, size)
+    result = Reading(status: r.status, data: r.data, used: r.used, written: r.data.len)
   of fixed:
-    result = Inflated(data: newSeq[byte](size))
+    result = Reading(data: newSeq[byte](size))
     let r =
       case format
       of dfRaw:
@@ -101,12 +111,13 @@ proc read[T: char | byte](
         gunzipInto(src, result.data)
     result.status = r.status
     result.used = r.used
+    result.written = r.written
   of fed:
     result = feedAll(src, format, size)
 
-proc confirmWhole(got: Inflated, size: int, label: string) =
+proc confirmWhole(got: Reading, size: int, label: string) =
   ## Raises `ValueError` unless `got` is a verified reading of all `size` bytes of input.
-  if not got.ok or got.used != size:
+  if got.status != isOk or got.used != size:
     let reason = $got.status & " (" & got.status.describe & "), "
     raise newException(
       ValueError, label & ": " & reason & $got.used & " of " & $size & " bytes used"
@@ -120,6 +131,10 @@ proc confirmSame[T: char | byte](
     let name = label & ", " & $format & " " & $way
     let got = read(src, format, way, want.len)
     got.confirmWhole(src.len, name)
+    if got.written != want.len:
+      raise newException(
+        ValueError, name & ": " & $got.written & " of " & $want.len & " bytes written"
+      )
     if got.data != want:
       raise newException(ValueError, name & ": other bytes")
 
@@ -149,18 +164,24 @@ proc fail(totals: var Totals, path, reason: string) =
   # The lines after the first of a system error repeat the path.
   echo path, ": ", reason.splitLines[0]
 
+proc check(tally: var Tally, path: string, format: DeflateFormat) =
+  ## Checks the file `path`, a PNG file for `dfZlib`, and counts it once it is confirmed.
+  let level = tally.tried mod 10
+  inc tally.tried
+  var stream = readFile(path)
+  if format == dfZlib:
+    stream = imageData(stream)
+  tally.bytes += confirm(stream, format, level)
+  inc tally.files
+
 proc checkFile(totals: var Totals, path: string) =
   ## Checks `path` if its name ends in .gz or .png, in either case.
-  proc count(tally: var Tally, stream: string, format: DeflateFormat) =
-    tally.bytes += confirm(stream, format, tally.files mod 10)
-    inc tally.files
-
   try:
     case path.splitFile.ext.toLowerAscii
     of ".gz":
-      totals.gzips.count(readFile(path), dfGzip)
+      totals.gzips.check(path, dfGzip)
     of ".png":
-      totals.images.count(imageData(readFile(path)), dfZlib)
+      totals.images.check(path, dfZlib)
     else:
       discard
   except CatchableError, Defect:
