@@ -112,8 +112,9 @@ A table is not cleared before it is built. `build` and `buildWide` set the entri
 lookup can reach, and no lookup may read another one: it holds what an earlier block left
 there, or nothing that was ever written. The sanitizer run (`nim asan`, which defines
 `nimDeflateSanitize`) shows a lookup that does. In that build alone `build` first fills the
-table with wrong entries, each a valid code, so such a read decodes something else and a
-test fails, in every block and in both decoders.
+table with wrong entries, each a valid code, so such a read gives a wrong result nearly
+always (symbol 0 in one bit is right by chance in a few small codes) and a test fails, in
+every block and in both decoders.
 
 `gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`, `crc32`
 and `private/deflatekernel`. That kernel also imports `huffman`. `deflater` imports the

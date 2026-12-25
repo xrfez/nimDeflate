@@ -36,7 +36,6 @@
 ## the mask". With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
 ## against the `isOk` of the reference. That comparison in `sameResults` guards the refill
 ## bounds too: `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed alike.
-##
 ## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
 ## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
 ## Thirteen faults, each planted alone. An ordinary run fails `reusedTables` for six: `build`
@@ -315,8 +314,7 @@ proc chainStream(
   ## A raw dynamic block with literal and length codes of up to `longest` bits and the
   ## distance codes `distLens`, using each code it has. Matches use the distances there
   ## are only when there is a length code; with a longest code of 1 bit the stream has
-  ## one literal and the end. Hands back the longest code made for each set, 0 when
-  ## that set has no code, so a filled-out table is not hidden by the decoder's mask.
+  ## one literal and the end. Hands back the longest code made for each set, 0 for none.
   const symbols =
     [97, 256, 257, 98, 270, 99, 265, 100, 284, 101, 0, 258, 102, 255, 285, 103]
   let lens = chainLens(symbols, longest, 286)
@@ -348,6 +346,8 @@ proc chainStream(
 proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
+  ## The longest codes are the generator's, not the decoder's masks: a table filled out
+  ## to 10 bits would otherwise poison nothing and still pass.
   proc checkUnfilled(h: var Huff, isDist: bool) =
     const sanitized = defined(nimDeflateSanitize) # `build` starts from wrong entries
     for j in h.mask.int + 1 ..< h.fast.len:
