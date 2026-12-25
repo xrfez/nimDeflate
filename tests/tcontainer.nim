@@ -1,18 +1,19 @@
 ## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
 ## Of CI's jobs, `linux-floor` uses the oldest Nim nimDeflate.nimble accepts, `linux-devel` uses
-## devel, and every other job the container's Nim. README.md's `Requires Nim` line names that floor.
+## devel, and every other job the container's Nim. Wherever README.md says `Requires Nim`, it
+## names that floor.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## Every file is read through `page`, so a checkout with CRLF line ends passes too.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
-## the README link changed, another floor in the README's `Requires Nim` line, no command of ci.yml
-## that runs `docker build` on the folder, and no `safe.directory` for git before USER (a
+## the README link changed, another floor or none after `Requires Nim` in the README, no command
+## of ci.yml that runs `docker build` on the folder, and no `safe.directory` for git before USER (a
 ## repository on a Windows drive).
 ## Seen to fail: without the `docker build` command, "no job of ci.yml runs `docker build` on
 ## contrib/devcontainer"; without the git line, "the Dockerfile does not mark a repository as safe
-## for git before USER". With README.md saying `Requires Nim 2.4.4` (the floor is 2.2.0), without
-## the README check, "README.md says Requires Nim 2.4.4" failed.
+## for git before USER". With README.md saying `Requires Nim 2.4.4` (the floor is 2.2.0),
+## "README.md says Requires Nim 2.4.4"; without the README check, the test passes such a README.
 ## With another floor in nimDeflate.nimble or in `linux-floor`, "ci.yml job linux-floor uses
 ## Nim"; without that job, "ci.yml has no job linux-floor on the oldest Nim"; with devel or the
 ## floor in another job, or another Nim in `linux-devel`, "ci.yml job ... uses Nim".
@@ -31,15 +32,15 @@ proc nimbleFloor(nimble: string): string =
   doAssert result.len > 0, "nimDeflate.nimble has no `requires \"nim >= ...\"`"
 
 proc checkReadmeFloor(readme, floor: string) =
-  ## README.md says the same oldest Nim as the nimble file.
-  var said = ""
-  for line in readme.splitLines:
-    if line.startsWith("Requires Nim "):
-      said = line.split(' ')[2]
-  doAssert said.len > 0, "README.md has no `Requires Nim ...` line"
-  doAssert said == floor,
-    "README.md says Requires Nim " & said & ", the floor of nimDeflate.nimble is " &
-      floor
+  ## Wherever README.md says `Requires Nim <version>`, lines broken or not, the version is the
+  ## floor of the nimble file.
+  let parts = readme.splitWhitespace.join(" ").split("Requires Nim ")
+  doAssert parts.len > 1, "README.md does not say `Requires Nim ...`"
+  for after in parts[1 .. ^1]:
+    let said = after.split(' ')[0].strip(leading = false, chars = {'.', ','})
+    doAssert said == floor,
+      "README.md says Requires Nim " & said & ", the floor of nimDeflate.nimble is " &
+        floor
 
 proc installed(text: string): seq[string] =
   ## The packages of every `apt-get install` and `apt install` in `text`, with options before or
