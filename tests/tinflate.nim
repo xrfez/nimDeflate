@@ -49,16 +49,24 @@
 ## `sameResults`, `roundTrip` or "distance mask is not its longest code" for ten; the read
 ## in pieces fails tpieces, tpieceblocks and tpiecegzip.
 ##
+## With the define taken out of task asan (config.nims), `nim asan` stops at compile time.
+##
 ## Runs alone: one check measures time
 
 import nimDeflate
-import std/[assertions, sequtils, times]
+import std/[assertions, compilesettings, sequtils, strutils, times]
 from nimDeflate/deflate import deflate
 import nimDeflate/hufftables
 import nimDeflate/inflate {.all.}
 from nimDeflate/private/inflatekernel import Reader, getBits
 import utils/[bytefixtures, deflatewrite, inflateprobe]
 from utils/inflateref import nil
+
+static:
+  # without the define, `nim asan` passes and misses a read of an unset table entry
+  doAssert defined(nimDeflateSanitize) or
+    "-fsanitize=address" notin querySetting(commandLine),
+    "put -d:nimDeflateSanitize back into the flags of task asan (config.nims)"
 
 const Guard = 64
 
@@ -230,7 +238,8 @@ proc filled(size, seed: int, guard: int): seq[byte] =
 proc sameResults(z: openArray[byte], size, seed: int, raw: bool): InflateStatus =
   ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
   ## bytes behind them, otherwise exactly `size`), the same pattern in each:
-  ## everything must come out equal. A copy of the input of exactly its length shows reads past it.
+  ## everything must come out equal. The input is copied to
+  ## exactly its length: `nim asan` then sees a read past it.
   var zs = newSeq[byte](z.len)
   for i in 0 ..< z.len:
     zs[i] = z[i]
