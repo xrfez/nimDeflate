@@ -40,11 +40,13 @@ const
   # of the time on zeros. zlib's fast levels leave out the inside of any match
   # past 4 to 6 bytes, but that loses the repeats of text and records and makes
   # them larger.
-  # LongRun is the length a match must pass for that. A lower one saves time on
-  # shorter runs, but a later search can miss a longer match that starts inside
-  # one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by it, at
-  # level 3: with 64 they are 0.8% larger than with 192, and still 15% smaller than
-  # zlib's. With 32 they would be 1.5% larger than with 192.
+  # LongRun is the length a match must pass to count as a run. A lower one saves
+  # time on shorter runs, but a later search can miss a longer match that starts
+  # inside one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by
+  # it, at level 3: with 64 they are 0.8% larger than with 192, and still 15%
+  # smaller than zlib's. With 32 they would be 1.5% larger than with 192. Outside
+  # that list, 16-bit gray rows with spans of 200 to 500 bytes are about 4.5% larger
+  # than with 192 at level 3, and still 16% or more smaller than zlib's.
   FastLevel = 3 ## highest level that indexes only the end of a long run
   LongRun = 64 ## longest match that is always indexed whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
