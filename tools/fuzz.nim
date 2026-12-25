@@ -57,7 +57,8 @@ const
       buildFlags: "--passC:-fno-sanitize-coverage=trace-cmp", # as for fdeflate
       memoryLimit: "-rss_limit_mb=1024",
       inputFlags: "-max_len=512 -len_control=0",
-      # The first 10 bytes of each are its format, level and cuts, the rest its parts.
+      # The first 10 bytes of each are its format, level and cuts, then come 8 for the
+      # flushes when it has any, then its parts.
       seeds: @{
         "text":
           "\x00\x06\x05\x01\x00\x03\x01\x00\x04\x02" & "\x54the cat sat on the mat",
@@ -76,6 +77,22 @@ const
         "many matches": "\x09\x05\xFF\xD0\x07\xC1\xC0\xFF\x10\x00" & "\xFF\x07\xFF\x03",
         # a full block at level 0, waiting for the byte that says it is not the last
         "waits": "\x04\x00\x01\x01\x01\x01\x40\x40\x40\x40" & "\xEA",
+        # one before any input, two in a row, one before `final`
+        "flushes":
+          "\x34\x06\x05\x01\x00\x03\x01\x00\x04\x02" & "\x00\x05\x00\x03\x01\x00\x02\x07" &
+          "\x54the cat sat on the mat",
+        # one every few bytes, ended by `feed`, and `flush` for the rest of the stream
+        "flushes by feed":
+          "\xD1\x04\xFF\x03\xC0\x01\x05\x01\x00\xC0" & "\x02\x01\x03\x02\x01\x00\x03\x02" &
+          "\xB7\x05\x9D\x8B",
+        # zeros with one at 200,704 bytes, in a block whose start was dropped
+        "flush far on":
+          "\x10\x01\xFF\xFF\xFF\xFF\x09\x09\x09\x09" & "\xF0\xFF\xFF\xFF\x00\x01\x02\x03" &
+          "\xFD\x00\xFD\x00",
+        # noise with one where the buffer is full, at level 0
+        "flush at the slide":
+          "\x12\x00\xFF\xC8\x01\xFF\xFF\x01\xC0\xFF" & "\xDF\x01\xDF\x00\xFF\x02\xC0\x05" &
+          "\xFE\xFE\xFE",
       },
     ),
     Target(

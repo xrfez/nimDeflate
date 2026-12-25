@@ -1,7 +1,9 @@
-## libFuzzer target for compressing in pieces: `initDeflater` and `feed` for raw Deflate,
-## zlib and gzip. The first 10 bytes give the format, the level, how `final` comes and the
-## sizes of the pieces of input and of the output room (`probeDeflater` in
-## tests/utils/deflaterprobe.nim lists them). The rest stands for the data (`expand`).
+## libFuzzer target for compressing in pieces: `initDeflater`, `feed` and `flush` for raw
+## Deflate, zlib and gzip. The first 10 bytes give the format, the level, how `final` comes
+## and the sizes of the pieces of input and of the output room. One bit in them asks for
+## flushes; 8 bytes more then say where they come and what room each call of `flush` gets
+## (`probeDeflater` in tests/utils/deflaterprobe.nim lists all). The rest stands for the
+## data (`expand`).
 ##
 ## `nim fuzz [SECONDS]`, run from the package root, builds this target, seeds it and runs
 ## it (tools/fuzz.nim holds the flags, the seeds and the limits). A finding fails the run.
