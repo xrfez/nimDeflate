@@ -9,6 +9,8 @@
 ## Without Python 3.8 or newer with zlib, skip locally and fail if CI is set.
 ## The gzip comparisons failed to compile without gunzip and gunzipInto.
 ## The writer comparison failed to compile without gzip and addGzip.
+## Leaving out the trailer of a `Deflater`, or changing its last byte, failed
+## "empty level 0 window 15 in pieces".
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
 ## Each reader's refused comparison failed when its first byte was changed on failure.
 ## The fixed comparison also failed when the reader reported one fewer byte on failure.
@@ -175,6 +177,27 @@ proc checkReaders(f: File, input: Sample) =
 func mutate(input: Sample): bool =
   input.name in ["tiny", "text", "zeros", "runs", "period 3"]
 
+proc deflateInPieces(
+    data: openArray[byte], format: DeflateFormat, level: int
+): seq[byte] =
+  ## What a `Deflater` writes for `data`, given and taken a buffer at a time.
+  result = @[]
+  var s = initDeflater(format, level)
+  var dst: array[4096, byte]
+  var pos = 0
+  var state = fsNeedInput
+  while state != fsDone:
+    let stop = min(pos + 10_000, data.len)
+    # A slice of an empty source would compute an address from nil.
+    let r =
+      if pos < stop:
+        s.feed(data.toOpenArray(pos, stop - 1), dst, final = stop == data.len)
+      else:
+        s.feed([], dst, final = true)
+    result.add dst.toOpenArray(0, r.written - 1)
+    pos += r.consumed
+    state = r.state
+
 proc writeStreams(f: File, input: Sample) =
   f.write char(input.mutate)
   f.writeBlob(input.data)
@@ -182,12 +205,15 @@ proc writeStreams(f: File, input: Sample) =
     for window in [15, -15, 31]:
       var bytes = @[42'u8]
       var text = "*"
+      var format = dfGzip
       case window
       of -15:
+        format = dfRaw
         f.writeBlob(deflateRaw(input.data, level))
         bytes.addDeflateRaw(input.data, level)
         text.addDeflateRaw(input.data, level)
       of 15:
+        format = dfZlib
         f.writeBlob(deflate(input.data, level))
         bytes.addDeflate(input.data, level)
         text.addDeflate(input.data, level)
@@ -198,6 +224,7 @@ proc writeStreams(f: File, input: Sample) =
       doAssert bytes[0] == 42 and text[0] == '*'
       f.writeBlob(bytes.toOpenArray(1, bytes.high))
       f.writeBlob(text.toOpenArrayByte(1, text.high))
+      f.writeBlob(input.data.deflateInPieces(format, level))
 
 proc checkGrown(
     decoded: Inflated, used: int, data, stream: openArray[byte], context: string
@@ -244,7 +271,7 @@ proc checkDamage(f: File, window: int, label: string) =
         context & " fixed " & $fixed.status & " prefix " & $n & " input " & $stream
 
 proc checkWritten(f: File, input: Sample, window: int, label: string) =
-  for path in ["return", "append bytes", "append string"]:
+  for path in ["return", "append bytes", "append string", "in pieces"]:
     let stream = f.readBlob()
     let used = f.readCount()
     let data = f.readBlob()

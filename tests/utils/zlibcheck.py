@@ -1,14 +1,14 @@
-"""Nim sends a damage flag, an input blob and 90 streams per sample. A blob
+"""Nim sends a damage flag, an input blob and 120 streams per sample. A blob
 is a little-endian uint32 length followed by that many bytes.
 
 Return 750 streams (levels 0..9, five strategies, window bits 9..15,
 wrapped then raw, then one gzip stream with window 31). Then decode the Nim
-streams in order (levels 0..9, zlib then raw then gzip, return value then byte
-and string appends). Each stream goes back as a blob with its reply after it: the
-bytes used (little-endian uint32, zero on rejection) and an output
-blob; for a rejected stream the blob is what zlib gave before it stopped.
-With the flag set, follow each triple of replies with ten damaged streams from
-each writer (Nim then zlib), sent the same way.
+streams in order (levels 0..9, zlib then raw then gzip, return value, then byte
+and string appends, then the one written in pieces). Each stream goes back as a
+blob with its reply after it: the bytes used (little-endian uint32, zero on
+rejection) and an output blob; for a rejected stream the blob is what zlib gave
+before it stopped. With the flag set, follow each four replies with ten damaged
+streams from each writer (Nim then zlib), sent the same way.
 """
 
 import random
@@ -94,8 +94,8 @@ def check(src, out, mutate, rng, gzip_rng):
         for window in (15, -15, 31):
             stream = read_blob(src)
             reply(out, stream, window)
-            reply(out, read_blob(src), window)
-            reply(out, read_blob(src), window)
+            for _ in range(3):
+                reply(out, read_blob(src), window)
             if mutate:
                 encoder = zlib.compressobj(level, wbits=window)
                 # Its own generator keeps gzip from moving the other formats' damage.
