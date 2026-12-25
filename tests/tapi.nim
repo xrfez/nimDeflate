@@ -2,7 +2,7 @@
 ## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
 ## what it gives for the same bytes, at run time and in a `const` (decoding and a
 ## `Deflater` in one from Nim 2.4); one loop over `feed` for both directions; `toString`;
-## and the list of names the import gives.
+## the checksums, whole and going on; and the list of names the import gives.
 ##
 ## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
 ## Passing no `level`, `sizeHint` or `final` on from a text form failed the
@@ -23,6 +23,10 @@
 ## offset to null pointer". On Nim 2.2.0, with the constants inside `checkConst`, the file
 ## stopped at "cannot evaluate at compile time"; without the `when` around the decoding
 ## ones, at "cannot 'importc' variable at compile time; c_memcpy".
+## Without the export of the byte form or of the text form of `crc32`, its call was a "type
+## mismatch". Passing no `previous` on from a text form failed "crc32 going on, text" and
+## "adler32 going on, text"; starting anew in a byte form whatever `previous` is failed
+## "crc32 going on, bytes" and "adler32 going on, bytes".
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
@@ -123,6 +127,10 @@ const
   Gz = gzip(Text.bytes)
   # Here and not in `checkConst`: Nim 2.2 cannot run these templates in a `const` inside a proc.
   Written = written(Text)
+  Digits = "123456789"
+  DigitSums =
+    (crc32(Digits), adler32(Digits), crc32(Digits.bytes), adler32(Digits.bytes))
+  DigitsOn = (crc32("6789", crc32("12345")), adler32("6789", adler32("12345")))
 
 # Decoding or a `Deflater` in a `const` needs Nim 2.4: the compile-time interpreter of 2.2
 # has no `copyMem`.
@@ -350,6 +358,62 @@ proc checkProcValue() =
     gzip
   doAssert pack(Text.bytes, 6) == gzip(Text), "gzip as a value"
 
+template sums(src: untyped): untyped =
+  ## Both checksums from the start, and going on from those of "x".
+  (crc32(src), adler32(src), crc32(src, crc32("x")), adler32(src, adler32("x")))
+
+proc checkChecksums() =
+  const Known = (0xCBF43926'u32, 0x091E01DE'u32)
+  let text = Digits
+  let padded = "<" & Digits & ">"
+  let data = Digits.bytes
+  doAssert (crc32(data), adler32(data)) == Known, "checksums of bytes"
+  let expected = sums(data)
+  doAssert expected[2] == crc32("x" & Digits), "crc32 going on, bytes"
+  doAssert expected[3] == adler32("x" & Digits), "adler32 going on, bytes"
+  doAssert (crc32(text), adler32(text)) == Known, "checksums of a string"
+  doAssert crc32(text, crc32("x")) == expected[2], "crc32 going on, text"
+  doAssert adler32(text, adler32("x")) == expected[3], "adler32 going on, text"
+  doAssert sums(padded.toOpenArray(1, Digits.len)) == expected, "slice of a string"
+  doAssert sums(toArray[Digits.len, char](Digits)) == expected, "array of char"
+  doAssert sums(@Digits) == expected, "seq of char"
+  doAssert sums(toArray[Digits.len, byte](data)) == expected, "array of byte"
+  let none = (0'u32, 1'u32, crc32("x"), adler32("x"))
+  doAssert sums("") == none, "checksums of an empty string"
+  doAssert sums(newString(0)) == none, "an empty string made at run time"
+  doAssert sums(newSeq[byte]()) == none, "checksums of no bytes"
+  doAssert sums(padded.toOpenArray(1, 0)) == none, "checksums of an empty slice"
+  doAssert sums([]) == none, "checksums of []"
+  doAssert sums(@[]) == none, "checksums of @[]"
+  doAssert DigitSums == (Known[0], Known[1], Known[0], Known[1]), "checksums in a const"
+  doAssert DigitsOn == Known, "going on in a const"
+  # The empty IEND chunk, whose checksum every PNG file ends with.
+  doAssert crc32("", crc32("IEND")) == 0xAE426082'u32, "a PNG chunk without data"
+
+proc checkChecksumCuts() =
+  ## The checksum of the whole from two pieces, either of which can be empty, and from
+  ## pieces of every size. 600 bytes reach each loop of both checksums.
+  var random = initRand(2)
+  let data = newSeqWith(600, byte(random.rand(255)))
+  let text = data.chars
+  let expected = (crc32(data), adler32(data))
+  for cut in 0 .. data.len:
+    let head = data[0 ..< cut]
+    let tail = data[cut .. ^1]
+    doAssert (crc32(tail, crc32(head)), adler32(tail, adler32(head))) == expected,
+      "bytes cut at " & $cut
+    doAssert (
+      crc32(tail.chars, crc32(head.chars)), adler32(tail.chars, adler32(head.chars))
+    ) == expected, "text cut at " & $cut
+  for size in 1 .. data.len:
+    var crc = 0'u32
+    var adler = 1'u32
+    for first in countup(0, data.high, size):
+      let last = min(first + size, data.len) - 1
+      crc = crc32(text.toOpenArray(first, last), crc)
+      adler = adler32(data.toOpenArray(first, last), adler)
+    doAssert (crc, adler) == expected, "pieces of " & $size
+
 proc checkToString() =
   let packed = gzip(Text)
   doAssert gunzip(packed, Limit).toString == Text, "good stream"
@@ -380,9 +444,9 @@ proc checkNames() =
   const Public = [
     "DeflateFormat", "Deflater", "FeedResult", "FeedState", "InflateResult",
     "InflateStatus", "Inflated", "Inflater", "addDeflate", "addDeflateRaw", "addGzip",
-    "deflate", "deflateRaw", "describe", "feed", "flush", "gunzip", "gunzipInto",
-    "gzip", "inflate", "inflateInto", "inflateRaw", "inflateRawInto", "initDeflater",
-    "initInflater", "ok", "status", "toString",
+    "adler32", "crc32", "deflate", "deflateRaw", "describe", "feed", "flush", "gunzip",
+    "gunzipInto", "gzip", "inflate", "inflateInto", "inflateRaw", "inflateRawInto",
+    "initDeflater", "initInflater", "ok", "status", "toString",
   ]
   doAssert names.deduplicate(isSorted = true) == @Public, "public names: " & $names
   static:
@@ -392,6 +456,7 @@ proc checkNames() =
     doAssert declared(Deflater) and declared(initDeflater)
     doAssert compiles((var s: Deflater; var dst: array[1, byte]; s.flush(dst)))
     doAssert declared(ok) and declared(status) and declared(toString)
+    doAssert not declared(crc32Update) and not declared(adler32Update)
   # Two modules export an `ok`, so the name alone does not show that both are there.
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
   doAssert not ok(Inflated(status: isTruncated))
@@ -407,5 +472,7 @@ checkStringOutput()
 checkOneStorage()
 checkOneStorageInConst()
 checkProcValue()
+checkChecksums()
+checkChecksumCuts()
 checkToString()
 checkNames()

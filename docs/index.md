@@ -11,6 +11,7 @@
 | Unpack a file or stream that does not fit in memory | [Unpack a large file](guide/large-files.md) |
 | Take a gzip upload from strangers | [Unpack an upload under a cap](guide/uploads.md) |
 | Decode an HTTP body by its `Content-Encoding` | [Decode an HTTP body](guide/http.md) |
+| Compute the CRC-32 of a PNG chunk or zip entry, or an Adler-32 | [`crc32`](api.md#crc32) and [`adler32`](api.md#adler32) |
 | Move a program from zippy or qippy | [Move from zippy or qippy](guide/from-zippy.md) |
 | Look up a function, a type or what it raises | [API reference](api.md) |
 | Interpret a status or check an input constraint | [Limits and errors](limits.md) |

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `crc32` and `adler32` compute the checksums of PNG, zip and zlib, of bytes or text, in one
+  call or going on from the checksum of the bytes before. They work in a `const`.
+
 ## 0.7.0 (2026-12-25)
 
 Compresses files larger than memory, runs on Nim 2.2, and unpacks and compresses

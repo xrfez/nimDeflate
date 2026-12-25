@@ -5,7 +5,7 @@
 # A plain `openArray[char]` overload makes `deflate(@[])` and `feed([], ...)` ambiguous.
 # A `string` parameter would exclude slices and arrays of `char`.
 
-import ./deflate, ./deflater, ./inflate, ./gunzip, ./pieces
+import ./adler32, ./crc32, ./deflate, ./deflater, ./inflate, ./gunzip, ./pieces
 
 template withBytes(src, call: untyped): untyped =
   ## `call`, in which `bytes` stands for the bytes of `src`. An empty `string` has no
@@ -124,6 +124,20 @@ proc feed*[C: char](
   ## `toOpenArrayByte`, as with `inflateInto`, and must not overlap `src`.
   src.withBytes:
     s.feed(bytes, dst, final)
+
+func crc32*[C: char](
+    data: openArray[C], previous = 0'u32
+): uint32 {.inline, raises: [].} =
+  ## `crc32` for text. Reads its bytes in place.
+  data.withBytes:
+    crc32(bytes, previous)
+
+func adler32*[C: char](
+    data: openArray[C], previous = 1'u32
+): uint32 {.inline, raises: [].} =
+  ## `adler32` for text. Reads its bytes in place.
+  data.withBytes:
+    adler32(bytes, previous)
 
 func toString*(r: Inflated): string {.raises: [].} =
   ## Returns a copy of `data` as text, whatever the status. Check `ok` to know

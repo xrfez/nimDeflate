@@ -44,8 +44,8 @@ let packed = gzip(toOpenArray(cast[ptr UncheckedArray[byte]](p), 0, len - 1))
   members give only the first, as success, and two different ones are refused. As of qippy
   0.2.5, two or three equal members give only the first, as success; two different ones, or an
   empty first member, are refused. A limit sized for one member can now give `isTooLong`.
-- **There is no public checksum call.** zippy has `zippy/crc` and `zippy/adler32`. A program
-  that writes PNG or ZIP chunks keeps theirs or takes a checksum package.
+- **The checksums come with `import nimDeflate`.** `crc32` and `adler32` replace `zippy/crc` and
+  `zippy/adler32`. Pass the checksum of the bytes before as the second argument to go on.
 
 ## While you import both
 

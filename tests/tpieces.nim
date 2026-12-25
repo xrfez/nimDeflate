@@ -197,10 +197,10 @@ proc checksumOutput() =
 
 proc checksumCuts() =
   let data = repeat(0xFF'u8, 2 * 5552 + 17)
-  let single: proc(data: openArray[byte]): uint32 {.nimcall.} = adler32
+  let expected = adler32(data)
   for cut in [0, 1, 15, 16, 17, 5551, 5552, 5553, data.len - 15, data.len - 1, data.len]:
-    let previous = single(data.toOpenArray(0, cut - 1))
-    doAssert adler32Update(data.toOpenArray(cut, data.high), previous) == single(data),
+    let previous = adler32(data.toOpenArray(0, cut - 1))
+    doAssert adler32Update(data.toOpenArray(cut, data.high), previous) == expected,
       "incremental Adler-32 differs at cut " & $cut
 
 proc blockFailures() =

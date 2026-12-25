@@ -99,10 +99,20 @@ func checksum(
   else:
     result = batchedChecksum(data, previous)
 
-func adler32*(data: openArray[byte]): uint32 =
-  ## The Adler-32 checksum of `data` (RFC 1950).
+func adler32Whole(data: openArray[byte]): uint32 =
   checksum(data, 1, false)
 
 func adler32Update*(data: openArray[byte], previous: uint32): uint32 =
   ## Extends the checksum of the preceding bytes with `data`. Start at 1.
   checksum(data, previous, true)
+
+func adler32*(data: openArray[byte], previous = 1'u32): uint32 {.inline, raises: [].} =
+  ## Returns the Adler-32 that ends a zlib stream (RFC 1950), 1 for empty input. To go on
+  ## after earlier bytes, pass their checksum as `previous`: `adler32(b, adler32(a))` is
+  ## the checksum of `a` followed by `b`. `deflate` writes it and `inflate` checks it.
+  # From the start a short input needs no reduction. The C compiler drops this test
+  # where `previous` is left out.
+  if previous == 1:
+    adler32Whole(data)
+  else:
+    adler32Update(data, previous)
