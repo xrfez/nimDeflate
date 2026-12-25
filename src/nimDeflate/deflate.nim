@@ -43,6 +43,8 @@ const
   # Indexing the rest took most of the time on zeros. zlib's fast levels leave
   # out the inside of any match past 4 to 6 bytes, but that loses the repeats
   # of text and records and makes them larger.
+  # A lower LongRun is faster on runs of up to 192 bytes, but flat drawings grow
+  # at level 3: by 0.2% with 128, 0.8% with 64 and 1.5% with 32.
   FastLevel = 3 ## highest level that indexes only the end of a long run
   LongRun = 192 ## longest match that is always indexed whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
