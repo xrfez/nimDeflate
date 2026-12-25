@@ -4,8 +4,9 @@
 # changelog has no section for it or an empty one, when the newest CI run of the tagged commit has
 # not ended green (it waits up to an hour for a run still going), or when the tag has moved to
 # another commit by then.
-# Only `gh` and the shell do the work: the token here can write to the repository, so no
-# third-party action gets near it. The job is skipped in a private repository, as in ci.yml.
+# Only `gh`, the shell and this repository's own .github/actions/nim (shell too) do the work: the
+# token here can write to the repository, so no third-party action gets near it. The job is skipped
+# in a private repository, as in ci.yml.
 name: Release
 
 on:
@@ -41,15 +42,7 @@ jobs:
               "the tag was moved, or a branch has the same name."
             exit 1
           fi
-      # The version is the container's (tests/tcontainer.nim); another one needs its own checksum.
-      - name: Install Nim
-        run: |
-          cd "$RUNNER_TEMP"
-          archive=nim-2.4.4-linux_x64.tar.xz
-          curl -fsSLO "https://nim-lang.org/download/$archive"
-          echo "8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2  $archive" | sha256sum --check --strict -
-          tar -xJf "$archive"
-          echo "$RUNNER_TEMP/nim-2.4.4/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/nim                # of the tagged commit, checked out above
       - name: Take the notes from the changelog
         run: |
           nim c --hints:off --warnings:off -o:"$RUNNER_TEMP/changelog" tools/changelog.nim
