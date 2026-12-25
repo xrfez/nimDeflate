@@ -63,6 +63,7 @@ proc initDeflater*(
   ## Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the
   ## first `feed` does. For another stream assign a new value.
   result = Deflater(format: format, level: level)
+  # Adler-32 starts at 1, CRC-32 at 0.
   if format == dfZlib:
     result.checksum = 1
 

@@ -309,14 +309,17 @@ proc checkValue() =
         dst[0 ..< size] == packed([], format, 9)[0 ..< size], "header, " & $format
 
   block lengthPast4GiB:
-    # As if 4 GiB had gone before: gzip stores the length modulo 2^32.
+    # As if 2 bytes less than 4 GiB had gone before, so that this input passes the
+    # mark. Gzip stores the length modulo 2^32, in the last four bytes.
     var s = initDeflater(dfGzip)
     privateAccess(Deflater)
-    s.used = 1'i64 shl 32
+    s.used = (1'i64 shl 32) - 2
     var dst: array[64, byte]
-    let r = s.feed([1'u8, 2, 3], dst, final = true)
+    let data = [1'u8, 2, 3, 4, 5]
+    let r = s.feed(data, dst, final = true)
     doAssert r.ok and r.used == (1'i64 shl 32) + 3
-    doAssert dst[0 ..< r.written] == gzip([1'u8, 2, 3]), "length modulo 2^32"
+    let want = gzip(data)[0 .. ^5] & @[3'u8, 0, 0, 0]
+    doAssert dst[0 ..< r.written] == want, "length modulo 2^32"
 
   block aCopyGoesItsOwnWay:
     let data = mixed(150_000)

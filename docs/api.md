@@ -147,7 +147,7 @@ InflateStatus = enum
   isTrailing                 ## unexpected bytes follow a verified stream
 ```
 
-The outcome of decoding one stream.
+The outcome of one stream. Compressing ends in `isOk` only.
 
 ### `InflateResult`
 
@@ -482,7 +482,7 @@ proc feed[C: char](s: var Deflater; src: openArray[C]; dst: var openArray[byte];
                    final = false): FeedResult
 ```
 
-`feed` for text. Reads its bytes in place. `dst` must not overlap `src`.
+`feed` for text. Reads its bytes in place. A `string` serves as `dst` through `toOpenArrayByte`, as with `inflateInto`, and must not overlap `src`.
 
 Raises nothing.
 

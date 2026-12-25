@@ -120,7 +120,8 @@ proc feed*[C: char](
 proc feed*[C: char](
     s: var Deflater, src: openArray[C], dst: var openArray[byte], final = false
 ): FeedResult {.inline, raises: [].} =
-  ## `feed` for text. Reads its bytes in place. `dst` must not overlap `src`.
+  ## `feed` for text. Reads its bytes in place. A `string` serves as `dst` through
+  ## `toOpenArrayByte`, as with `inflateInto`, and must not overlap `src`.
   src.withBytes:
     s.feed(bytes, dst, final)
 
