@@ -26,8 +26,10 @@
   and can continue an earlier checksum.
 - `src/nimDeflate/deflate.nim` compresses a whole buffer block by block and adds the
   wrappers for zlib streams and gzip members.
+- `src/nimDeflate/deflater.nim` compresses raw Deflate streams a buffer at a time.
+  `import nimDeflate` does not export it.
 - `src/nimDeflate/private/deflatekernel.nim` provides the match search, the tokens of a
-  block and the block writer used by `deflate`.
+  block and the block writer used by `deflate` and `deflater`.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
 - `tests/utils/deflatewrite.nim` writes fixtures. `tests/utils/inflateref.nim` is the
   byte-at-a-time reference used to compare status, counts, and destination bytes.
@@ -96,7 +98,8 @@ code of its set has, at most 10. Only those entries are filled, and longer codes
 decoded bit by bit in the checked loop.
 
 `gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`,
-`crc32` and `private/deflatekernel`. That kernel also imports `huffman`. `textforms`
+`crc32` and `private/deflatekernel`. That kernel also imports `huffman`. `deflater`
+imports the kernel, `huffman` and, for the format and the result, `pieces`. `textforms`
 imports `deflate`, `inflate`, `gunzip` and `pieces`. The library otherwise depends only
 on the Nim standard library. The public facade imports `inflate`, `gunzip`, `deflate`,
 `pieces`, `textforms` and, for `FeedState`, `pieceblocks`, and keeps the checksum and
@@ -141,7 +144,17 @@ Growing the target of an append call can move it. A source that begins inside th
 target is therefore copied before the first byte is appended. The encoder compares
 addresses to find out. A `const` has none, so there it always copies.
 
-The same block writer serves all six encoding calls. It tracks pending bits
+`Deflater` keeps its state in the caller's value too, but on the heap, reserved by the
+first `feed`: 558,613 bytes, or 196,623 at level 0, however long the input. Its bytes
+are those of `deflateRaw`, because the match search never sees less input than it would
+there. A step of the search starts only when 514 bytes lie ahead or the input has ended.
+Input goes through a buffer of 128 KiB. When that is full, the bytes no match and no
+stored block can need are dropped, in whole windows of 32 KiB, and every position in the
+tables moves back by as much. Positions therefore stay small, and a position keeps its
+place in the ring of back links. A finished block waits in the value until the caller
+has given room for all of it.
+
+The same block writer serves all six encoding calls and `Deflater`. It tracks pending bits
 independently of the destination length and pads the final block to a byte boundary.
 
 The zlib encoder writes a two-byte header and a four-byte Adler-32 checksum.

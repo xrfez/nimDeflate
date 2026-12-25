@@ -1,4 +1,4 @@
-## Input and output partitions shared by the block and stream decoder tests.
+## Input and output partitions shared by the tests of the decoders and the compressor.
 
 import std/[assertions, random]
 import nimDeflate/[inflate, pieceblocks]
@@ -23,12 +23,17 @@ proc checkSchedule*(
     late = false,
     needsFinal = false,
     allowsTrailingLookahead = false,
+    dropsFinal = false,
 ) =
+  ## Feeds `raw` as `cuts` says and compares with `want`: its `data` is the output, its
+  ## `used` the input a finished stream has taken. With `dropsFinal` the calls after the
+  ## one that took the last input leave `final` out.
   var
     inPos, outPos = 0
     inEnd = min(raw.len, cuts.firstIn)
     room = cuts.firstOut
     final = inEnd == raw.len and not late
+    ended = false
   for _ in 0 .. raw.len + want.data.len + 3:
     dst[room] = 0xA5
     let r =
@@ -42,6 +47,8 @@ proc checkSchedule*(
     doAssert r.written in 0 .. room, name & ": output count exceeds buffer"
     doAssert dst[room] == 0xA5, name & ": wrote beyond room"
     inPos += r.consumed
+    ended = ended or (final and inPos == raw.len)
+    final = final and not (dropsFinal and ended)
     doAssert r.used in 0'i64 .. inPos.int64, name & ": used exceeds accepted input"
     doAssert outPos + r.written <= want.data.len, name & ": excess output"
     if r.written > 0:
@@ -58,7 +65,7 @@ proc checkSchedule*(
       if r.status == isOk or (r.status == isTrailing and not allowsTrailingLookahead):
         doAssert inPos == want.used, name & ": accepted input past stream end"
       if needsFinal and r.status == isOk:
-        doAssert final, name & ": reported isOk before final"
+        doAssert ended, name & ": reported isOk before final"
       let again = resume(s, [0xFF'u8], dst, true)
       doAssert feedState(again) == fsDone, name & ": reopened a finished stream"
       doAssert again.status == r.status and again.used == r.used and
@@ -66,7 +73,7 @@ proc checkSchedule*(
         name & ": advanced after completion"
       return
     of fsNeedInput:
-      doAssert not final, name & ": asked for input after final"
+      doAssert not (final or ended), name & ": asked for input after final"
       doAssert inPos == inEnd, name & ": asked for input with bytes left"
       inEnd = min(inEnd + cuts.inChunk, raw.len)
       final = inEnd == raw.len and (not late or (inPos == inEnd))

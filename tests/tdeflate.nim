@@ -58,33 +58,17 @@
 ## Starting steps up to the end of the source instead of the bound failed "text, level
 ## 1, 97 bytes at a time". The chain gives other tokens with 259 or 507 bytes of
 ## look-ahead in place of 514, which the test itself asserts.
+## Removing `assert bound <= src.len` from `tokenize` raised an IndexDefect where
+## "boundPastTheSource" expects the assertion. A chain of 249 literals failed "the
+## step must begin with 250 literals".
 
-import std/[assertions, importutils, random, sets, strutils]
+import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
 from nimDeflate/private/deflatekernel {.all.} import
   BlockTokens, LenBase, LongRun, Tokens, initHistory, initTokens, longest, tokenize
-import utils/longruns
-
-proc noise(n: int): seq[byte] =
-  var state = 12345'u32
-  result = newSeq[byte](n)
-  for b in result.mitems:
-    state = state * 1664525'u32 + 1013904223'u32
-    b = byte(state shr 24)
-
-proc pages(n: int): seq[byte] =
-  result = newSeqOfCap[byte](n)
-  var row = 0
-  while result.len < n:
-    let line =
-      "BT /F1 10 Tf 36 " & $(750 - row mod 60 * 12) & " Td (Row " & $row & "  " &
-      $(row * 37) & ".00) Tj ET\n"
-    for c in line:
-      result.add c.byte
-    inc row
-  result.setLen(n)
+import utils/[bytefixtures, longruns]
 
 const HeaderCounts = [
   0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 9, 1, 1, 9, 1, 9, 1, 1, 5, 9, 1,
@@ -638,22 +622,6 @@ proc checkRunOverBlockEnd() =
       "motif in the next block, level " & $level
     discard check(data, level)
 
-proc chainOfMatches(literals: int): seq[byte] =
-  ## Ends with a step of `literals` literals and a match of 258 bytes: from each
-  ## position to the next the longest match grows, by one byte until the last.
-  ## The shorter a match, the nearer its source, so that the first one, of three
-  ## bytes, is in reach at level 4 and up.
-  let target = noise(literals + 258 + 40)
-  for i in countdown(literals, 0):
-    let length =
-      if i == literals:
-        258
-      else:
-        i + 3
-    result.add target.toOpenArray(i, i + length - 1)
-    result.add target[i + length] xor 255
-  result.add target
-
 proc blocksInPieces(data: seq[byte], level, first, growth, ahead: int): seq[Tokens] =
   ## The tokens of each block, when `first` bytes are visible in the first call and
   ## `growth` more in each later one. No step starts with fewer than `ahead` bytes
@@ -693,6 +661,32 @@ proc checkPieces() =
         for growth in [97, 9973]:
           doAssert blocksInPieces(data, level, 1, growth, 514) == whole,
             name & ", level " & $level & ", " & $growth & " bytes at a time"
+
+  when compileOption("assertions"):
+    block boundPastTheSource:
+      let data = noise(100)
+      var h = initHistory[int32](data.len, 6)
+      var tokens = initTokens(0, data.len)
+      doAssertRaises AssertionDefect:
+        h.tokenize(tokens, data, data.len + 1, 6)
+
+  block chainIsOneStep:
+    # The bound lets a single step start, at the first byte of the target.
+    let data = chainOfMatches(250)
+    let target = data.len - (250 + 258 + 40)
+    var h = initHistory[int32](data.len, 9)
+    var tokens = initTokens(0, data.len)
+    h.tokenize(tokens, data, target, 9)
+    doAssert tokens.stop == target, "a step runs into the target"
+    privateAccess(Tokens)
+    let before = tokens.items.len
+    h.tokenize(tokens, data, target + 1, 9)
+    privateAccess(typeof(tokens.items[0]))
+    let step = tokens.items[before .. ^1]
+    doAssert step.len == 251 and step[0 ..< 250].allIt(it.distance == 0),
+      "the step must begin with 250 literals: " & $step.len & " tokens"
+    doAssert step[250].distance != 0 and tokens.stop == target + 250 + 258,
+      "the step must end in a match of 258"
 
   block chainNeedsTheLookAhead:
     # A longer chain does not fit into the window: its furthest source is 32,634
