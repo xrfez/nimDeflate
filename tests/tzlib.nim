@@ -367,7 +367,7 @@ proc pythonCode(
 proc checkPipedOutput(python: string) =
   # The program pauses between its two writes. A reader that stops at the first
   # short read keeps only "first", as Windows pipes do when the output is not
-  # all there yet.
+  # all there yet. On POSIX `readAll` passes too: only Windows shows the fault.
   const Script =
     "import sys, time; sys.stdout.write('first\\n'); sys.stdout.flush(); " &
     "time.sleep(0.5); sys.stdout.write('second\\n')"

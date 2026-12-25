@@ -238,7 +238,8 @@ proc filled(size, seed: int, guard: int): seq[byte] =
 proc sameResults(z: openArray[byte], size, seed: int, raw: bool): InflateStatus =
   ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
   ## bytes behind them, otherwise exactly `size`), the same pattern in each:
-  ## everything must come out equal. A copy of the input of exactly its length shows reads past it.
+  ## everything must come out equal. The input is copied to
+  ## exactly its length: `nim asan` then sees a read past it.
   var zs = newSeq[byte](z.len)
   for i in 0 ..< z.len:
     zs[i] = z[i]
