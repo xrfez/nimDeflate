@@ -32,6 +32,7 @@ RUN apt-get update -qq \
 # else is unpacked: a failure at nim-lang.org goes on to GitHub, one there ends the build.
 # A download slower than 100 kB/s for 30 s is given up, so three tries at a place that stalls take
 # about two minutes.
+# Compared again right before `tar`: no slip above can let another file through.
 RUN arch=$(dpkg --print-architecture) \
  && case "$arch" in \
       amd64) a=linux_x64 sum=$NIM_SHA256_LINUX_X64 ;; \
@@ -52,7 +53,9 @@ RUN arch=$(dpkg --print-architecture) \
     } \
  && { get "https://nim-lang.org/download/nim-${NIM_VERSION}-${a}.tar.xz" \
       || get "https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-${a}.tar.xz"; } \
- && mkdir -p /opt/nim && tar -xJf "$f" -C /opt/nim --no-same-owner --strip-components=1 && rm "$f"
+ && mkdir -p /opt/nim \
+ && echo "$sum  $f" | sha256sum --check --strict - \
+ && tar -xJf "$f" -C /opt/nim --no-same-owner --strip-components=1 && rm "$f"
 ENV PATH=/opt/nim/bin:$PATH
 
 # nph, the formatter: `nim fmt`, and the test that checks the formatting. On x86-64 only: the archive
