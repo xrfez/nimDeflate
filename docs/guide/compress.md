@@ -8,16 +8,15 @@ Use the format required by the file, container or protocol that will carry the d
 | Raw Deflate | `deflateRaw` | `addDeflateRaw` | `inflateRaw` or a reader that expects bare Deflate blocks |
 | gzip | `gzip` | `addGzip` | `gunzip` or a `.gz` reader |
 
-Level 0 stores the input without compression, and level 1 spends the least time looking for matches.
-Level 6 is the default.
+Level 0 stores the input without compression, and level 1 spends the least time looking for matches. Level 6 is the default.
 Level 9 searches the most and is usually the slowest setting, with the extra search often yielding smaller output.
 
 The append calls write one complete stream or gzip member at the end of a `string` or `seq[byte]`.
 For independent zlib or raw Deflate streams, record their offsets so the reader can pass each stream separately.
 For gzip, see [how gzip members are read](gzip.md).
 
-This example packs two text records as separate zlib streams in a string buffer for a file.
-Both are given and read back as text.
+This example packs three text records, one of them empty, as separate zlib streams in a string
+buffer for a file. All are given and read back as text.
 
 ```nim
 import nimDeflate
@@ -26,19 +25,23 @@ var packed = ""
 addDeflate(packed, "hi")
 let split = packed.len
 addDeflate(packed, "bye", level = 1)
+let split2 = packed.len
+addDeflate(packed, "")
 
 let first = inflate(packed.toOpenArray(0, split - 1), limit = 2)
-let second = inflate(packed.toOpenArray(split, packed.high), limit = 3)
+let second = inflate(packed.toOpenArray(split, split2 - 1), limit = 3)
+let empty = inflate(packed.toOpenArray(split2, packed.high), limit = 0)
 doAssert first.ok and first.toString == "hi", "first record"
 doAssert second.ok and second.toString == "bye", "second record"
+doAssert empty.ok and empty.toString == "", "empty record"
 ```
 
-`toOpenArray` passes each record without copying it. `toString` copies the decoded bytes into a
-new `string`, whatever the status, so check `ok` first.
+`toOpenArray` passes each record without copying it. `toString` copies the decoded bytes into a new `string`, whatever the status, so check `ok` first.
 
 The limits and `split` come from the original texts and a local variable, which a program that
-opens the file later lacks. Store those sizes beside the records, or choose a limit
-([decode with a size limit](unknown-size.md)).
+opens the file later lacks. Store each offset and decoded size beside the file, or choose a limit
+([decode with a size limit](unknown-size.md)). A limit replaces only the decoded size: decoding
+both records in one call with limit 100 stops after 10 bytes with `isTrailing`, so keep each offset.
 
 The append calls avoid a temporary compressed result, though growing `dst` may reallocate its storage.
 The whole `src` has to be in memory. The compressor reads it in place, or copies it first when
