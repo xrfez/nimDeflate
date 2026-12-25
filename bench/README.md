@@ -53,6 +53,47 @@ instructions can contribute many counted iterations per machine instruction.
 Tried on Linux x86-64 with Nim 2.4.2, Python 3.11.2, zlib 1.2.13,
 zippy 0.10.20 and Valgrind 3.19.0.
 
+## Compressing in pieces
+
+A second table compares `initDeflater` and `feed` with `deflate` at levels 1 and 6, both
+writing zlib streams. `pieces-1` and `pieces-6` pass the input and take the output 64 KiB
+at a time, the rows marked `4K` 4 KiB at a time. The input lies in memory and the output
+buffer is reused, so no file is read or written. Before the timing, each stream must
+decode to its original and have the bytes of `deflate`.
+
+The three ways take turns in each round, and `Time x` divides the time in pieces by that
+of the whole-buffer call. The target is 1.1× with 64 KiB, or 1.5× for zeros, which come
+out almost empty. With 4 KiB there is none. A line under the table counts the misses.
+`--ir` adds the instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
+
+The table leaves out the two inputs that fit in one buffer of 64 KiB.
+Made a stream of its own each, the 20,000 records of 128 bytes took 1.21× at level 1 and
+1.39× at level 6 with 64 KiB buffers, so compress small inputs with the whole-buffer calls.
+
+Measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 cores, 32 threads) under Linux,
+with Nim 2.4.4, while other programs kept the machine busy: the load average was 88 at the
+start and 108 at the end, and 74 to 88 for the small records. Read the times as rough. The
+instruction counts do not depend on the load.
+
+| Input | Row | Pieces ms | Whole ms | Time x | Target | Ir x |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| text | pieces-1 | 30.431 | 31.977 | 0.952 | met | 1.025 |
+| text | pieces-1 4K | 31.590 | 31.977 | 0.988 | none | 1.018 |
+| text | pieces-6 | 182.906 | 185.965 | 0.984 | met | 1.007 |
+| text | pieces-6 4K | 184.312 | 185.965 | 0.991 | none | 1.005 |
+| floats | pieces-1 | 188.786 | 191.982 | 0.983 | met | 1.013 |
+| floats | pieces-1 4K | 190.581 | 191.982 | 0.993 | none | 1.008 |
+| floats | pieces-6 | 208.849 | 203.369 | 1.027 | met | 1.012 |
+| floats | pieces-6 4K | 214.881 | 203.369 | 1.057 | none | 1.007 |
+| noise | pieces-1 | 43.009 | 41.165 | 1.045 | met | 1.011 |
+| noise | pieces-1 4K | 43.368 | 41.165 | 1.053 | none | 1.005 |
+| noise | pieces-6 | 42.447 | 40.069 | 1.059 | met | 1.011 |
+| noise | pieces-6 4K | 39.305 | 40.069 | 0.981 | none | 1.005 |
+| zeros | pieces-1 | 4.665 | 3.938 | 1.185 | met | 1.356 |
+| zeros | pieces-1 4K | 5.367 | 3.938 | 1.363 | none | 1.291 |
+| zeros | pieces-6 | 22.878 | 22.712 | 1.007 | met | 1.072 |
+| zeros | pieces-6 4K | 20.377 | 22.712 | 0.897 | none | 1.059 |
+
 ## Compression sizes by input kind
 
 Run `nim bench -- --sizes` with Python 3.8 or newer to compare compression
