@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-25)
 
 Unpacks files larger than memory, accepts text wherever it takes bytes, and
 fixes a memory fault when a buffer is appended to itself. Compressed bytes
