@@ -17,8 +17,8 @@ These are promised:
   `DeflateFormat` before 2.0, so a `case` over one needs no `else`.
 - What each [status](limits.md#what-a-status-means) means.
 - Support for Nim 2.2.0 and newer.
-- The systems listed under [Supported streams](limits.md#supported-streams).
-- Use at compile time, as described [there](limits.md#supported-streams).
+- The systems listed under [Systems and Nim versions](limits.md#systems-and-nim-versions).
+- Use at compile time, as described [there](limits.md#systems-and-nim-versions).
 
 These are not promised, and may change in any release:
 
