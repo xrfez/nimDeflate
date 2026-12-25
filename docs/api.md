@@ -125,7 +125,7 @@ InflateResult = object
   used*: int                 ## bytes of the input consumed (to where the stream ended or failed)
 ```
 
-The status and byte counts for a fixed buffer. When `ok` is false, treat the buffer as partial or unverified, unless the status is `isTrailing` or `isTooShort`: the first `written` bytes then hold the whole output, verified by its checksum. A record that follows the stream starts at `src[used]` when the status is `isOk` for raw Deflate, or `isTrailing` for zlib and gzip. `gunzipInto` reads a following gzip member into the result, and zeros up to the end are padding.
+The status and byte counts for a fixed buffer. When `ok` is false, treat the buffer as partial or unverified, with two exceptions: on `isTrailing`, and on `isTooShort` for zlib and gzip, the first `written` bytes are the whole output, verified by its checksum. Raw Deflate has no checksum: a damaged stream can give `isTooShort`, or `isOk`, with wrong bytes. A record that follows the stream starts at `src[used]` on `isTrailing` and `isTooShort`, and for raw Deflate also on `isOk`. `gunzipInto` reads a following gzip member into the result, and zeros up to the end are padding.
 
 ### `Inflated`
 
