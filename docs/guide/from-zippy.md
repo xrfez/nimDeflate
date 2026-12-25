@@ -35,9 +35,9 @@ let packed = gzip(toOpenArray(cast[ptr UncheckedArray[byte]](p), 0, len - 1))
   bytes](../limits.md#what-a-status-means).
 - **Decoding returns a result, not the bytes.** Take `data` for bytes or `toString` for text.
   Compressing returns `seq[byte]`.
-- **Levels are 0 to 9.** `NoCompression`, `BestSpeed` and `BestCompression` are 0, 1 and 9.
-  There is no -1 (leave `level` out) and no -2 (Huffman only). Check a
-  [level from your settings](../limits.md#common-mistakes) before the call.
+- **Levels are 0 to 9.** zippy's `NoCompression`, `BestSpeed` and `BestCompression` are not
+  defined here: write 0, 1 and 9. There is no -1 (leave `level` out) and no -2 (Huffman
+  only). Check a [level from your settings](../limits.md#common-mistakes) before the call.
 - **The compressed bytes differ.** A test that compares them with stored output of zippy or
   qippy breaks; [compare what they decode to](../stability.md#a-test-that-holds).
 - **`gunzip` returns every member of a [gzip file](gzip.md).** As of zippy 0.10.20, two equal
