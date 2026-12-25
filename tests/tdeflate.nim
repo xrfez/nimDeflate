@@ -43,10 +43,11 @@
 ## Dropping the level check shortened it at level 8. Changing the depth by
 ## one candidate in either direction failed the bounds at levels 6 and 7.
 ## Ending the shorter search at level 6 let level 7 reach candidate 65.
-## Indexing whole runs at level 3 failed "33 bytes before the end of 193, period 1,
-## level 3". Leaving bytes out at level 4 too, in matches of 192 bytes or at period
-## 31 failed the same check, as did a period limit of 29. Indexing one byte less at
-## the end of a run failed "32 bytes before the end of 193, period 1, level 1", and
+## Indexing whole runs at level 3 failed "33 bytes before the end of 65, period 1,
+## level 3". Leaving bytes out at level 4 too, in matches of 64 bytes or at period
+## 31 failed the same check, as did a period limit of 29. A LongRun of 192 failed
+## "33 bytes before the end of 100, period 1, level 1". Indexing one byte less at
+## the end of a run failed "32 bytes before the end of 65, period 1, level 1", and
 ## one more failed for 33 bytes. Without the period limit "period 31, level 1" failed.
 ## Not writing the back links failed "chain across runs, level 1". A window one
 ## byte short failed "motif 32768 back, level 1"; one too long raised an index
@@ -58,7 +59,7 @@
 import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import
-  LenBase, initHistory, longest, needsWidePositions, encodeBlocks, tokenize
+  LenBase, LongRun, initHistory, longest, needsWidePositions, encodeBlocks, tokenize
 from nimDeflate/huffman import buildCodes
 import utils/longruns
 
@@ -568,7 +569,14 @@ proc checkLongMatches() =
     # A pattern of `period` bytes goes on for `length` more, one match. Then come
     # the last bytes of that run again, with the byte that followed it. All of
     # them match only where the run was indexed that far back.
-    for (length, period) in [(192, 1), (193, 1), (258, 1), (193, 30), (193, 31)]:
+    for (length, period, whole) in [
+      (LongRun, 1, true),
+      (LongRun + 1, 1, false),
+      (100, 1, false),
+      (258, 1, false),
+      (LongRun + 1, 30, false),
+      (LongRun + 1, 31, true),
+    ]:
       var run = noise(period)
       for i in 0 ..< length:
         run.add run[i]
@@ -580,7 +588,7 @@ proc checkLongMatches() =
           discard h.tokenize(data.toOpenArray(0, run.high), 0, level)
           let found = h.longest(data, run.len, 1000)
           privateAccess(typeof(found))
-          let leftOut = level <= 3 and length > 192 and period <= 30 and back > 32
+          let leftOut = level <= 3 and not whole and back > 32
           doAssert (found.length == back + 1) == not leftOut,
             $back & " bytes before the end of " & $length & ", period " & $period &
               ", level " & $level & ": " & $found.length
