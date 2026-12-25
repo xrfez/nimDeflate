@@ -1,7 +1,9 @@
-# A tag `v<version>` makes a DRAFT GitHub release with that version's section of CHANGELOG.md; a
-# person reads it and publishes it. The run fails, saying why, when the tag is not the version of
-# nimDeflate.nimble, when the changelog has no section for it or an empty one, or when the newest
-# CI run of the tagged commit has not ended green. It waits up to an hour for a run still going.
+# A tag `v<version>` makes a DRAFT GitHub release with that version's section of CHANGELOG.md.
+# A person reads the draft, its links too, before publishing it.
+# The run fails, saying why, when the tag is not the version of nimDeflate.nimble, when the
+# changelog has no section for it or an empty one, when the newest CI run of the tagged commit has
+# not ended green (it waits up to an hour for a run still going), or when the tag has moved to
+# another commit by then.
 # Only `gh` and the shell do the work: the token here can write to the repository, so no
 # third-party action gets near it. The job is skipped in a private repository, as in ci.yml.
 name: Release
@@ -14,6 +16,10 @@ permissions:
   contents: write     # to create the draft release
   actions: read       # to read the CI runs of the tagged commit
 
+concurrency:                          # a tag that is moved starts a run of its own: the one for
+  group: release-${{ github.ref }}    # the commit it named before ends
+  cancel-in-progress: true
+
 jobs:
   draft:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
@@ -24,15 +30,22 @@ jobs:
       - name: Check out the tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh repo clone "$GITHUB_REPOSITORY" . -- --depth 1 --branch "$GITHUB_REF_NAME"
-      # The checksum is the one nim-lang.org publishes beside the archive.
+        run: |
+          gh repo clone "$GITHUB_REPOSITORY" . -- --depth 1 --branch "$GITHUB_REF_NAME"
+          # GITHUB_SHA is the commit, for an annotated tag too. git takes a branch before a tag.
+          commit=$(git rev-parse HEAD)
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME gave commit $commit, not $GITHUB_SHA, which was tagged:" \
+              "the tag was moved, or a branch has the same name."
+            exit 1
+          fi
+      # The version is the container's (tests/tcontainer.nim); another one needs its own checksum.
       - name: Install Nim
         run: |
           cd "$RUNNER_TEMP"
           archive=nim-2.4.4-linux_x64.tar.xz
           curl -fsSLO "https://nim-lang.org/download/$archive"
-          curl -fsSLO "https://nim-lang.org/download/$archive.sha256"
-          sha256sum --check --strict "$archive.sha256"
+          echo "8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2  $archive" | sha256sum --check --strict -
           tar -xJf "$archive"
           echo "$RUNNER_TEMP/nim-2.4.4/bin" >> "$GITHUB_PATH"
       - name: Take the notes from the changelog
@@ -77,6 +90,17 @@ jobs:
       - name: Make the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag
-          --title "nimDeflate ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          # The release goes by the tag's name, and the tag can have moved during the wait.
+          if ! git fetch --depth 1 origin "refs/tags/$GITHUB_REF_NAME"; then
+            echo "::error::The tag $GITHUB_REF_NAME could not be fetched again: was it deleted?"
+            exit 1
+          fi
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME was moved from $GITHUB_SHA to $commit" \
+              "while this job ran: no draft is made."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "nimDeflate ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
