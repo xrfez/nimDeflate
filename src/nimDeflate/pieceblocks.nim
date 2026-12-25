@@ -5,7 +5,7 @@ from inflate import InflateStatus
 import private/inflatekernel
 
 type
-  FeedState* = enum ## What the caller can do after a decode call.
+  FeedState* = enum ## What the caller can do after a call of `feed`.
     fsNeedInput ## offer input
     fsNeedOutput ## offer room
     fsDone ## read `status`

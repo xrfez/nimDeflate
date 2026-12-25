@@ -69,6 +69,39 @@ Encodes `src` as one deterministic gzip member with no filename or timestamp. Us
 
 Raises nothing.
 
+## nimDeflate/deflater
+
+### `Deflater`
+
+```nim fragment
+Deflater = object
+```
+
+Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value writes raw Deflate at level 0.
+
+### `initDeflater`
+
+```nim fragment
+proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = 6): Deflater
+```
+
+Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` does. For another stream assign a new value.
+
+Raises nothing.
+
+### `feed`
+
+```nim fragment
+proc feed(s: var Deflater; src: openArray[byte]; dst: var openArray[byte];
+          final = false): FeedResult
+```
+
+Takes input from `src` and writes compressed bytes to the start of `dst`, as far as both allow. `src` and `dst` must not overlap. Advance by `consumed` and take `written` bytes on every return. On `fsNeedInput` all of `src` was taken: offer more, or say `final` with the last input or with none. On `fsNeedOutput` offer fresh room and the unconsumed suffix. On `fsDone` the stream is complete with its checksum, `ok` is true, `used` counts the input in it and `total` the bytes written.
+
+Once `final` came and all of that call's input was taken the stream is ending: later input is not taken. After `fsDone` every call gives `fsDone` and takes and writes nothing. The header comes at once, then a block at a time, the first after 17 KB to 4.3 MB of input. The bytes are those of `deflateRaw`, `deflate` or `gzip` for the same input and level, however it is cut. No input makes it fail.
+
+Raises nothing.
+
 ## nimDeflate/gunzip
 
 ### `gunzipInto`
@@ -219,7 +252,7 @@ FeedState = enum
   fsDone                     ## read `status`
 ```
 
-What the caller can do after a decode call.
+What the caller can do after a call of `feed`.
 
 ## nimDeflate/pieces
 
@@ -227,9 +260,11 @@ What the caller can do after a decode call.
 
 ```nim fragment
 DeflateFormat = enum
-  dfRaw,                    ## raw Deflate: the caller keeps any bytes after the final block
-  dfZlib,                   ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
-  dfGzip                     ## gzip: decodes all members and accepts zero padding at the end
+  dfRaw, ## raw Deflate, no header or checksum. A decoder leaves bytes after the final
+          ## block to the caller
+  dfZlib,                   ## zlib. A decoder needs `final` after the trailer; another byte is `isTrailing`
+  dfGzip ## gzip. A `Deflater` writes one member; a decoder reads all, and zero padding
+         ## at the end
 ```
 
 The format of a stream.
@@ -240,19 +275,20 @@ The format of a stream.
 FeedResult = object
   state*: FeedState ## `fsNeedInput`: offer more input, or `final` with empty input.
                     ## `fsNeedOutput`: offer fresh room and the unconsumed suffix with the
-                    ## same `final` flag. `fsDone`: read `status`.
+                    ## same `final` flag. `fsDone`: read `status`, always `isOk` from a `Deflater`.
   consumed*: int             ## Input bytes accepted in this call.
   written*: int ## Output bytes written in this call. Take them on every return, also
-                ## when the stream ends in `isNoChecksum`. They are unverified until
+                ## when a decode ends in `isNoChecksum`. Decoded bytes are unverified until
                 ## `status` is `isOk` or `isTrailing`.
-  used*: int64 ## Input offset reached, with wrapper failures marked at their start. With
-               ## `dfZlib` and `dfGzip` it stays 0 until the header is complete and accepted,
+  used*: int64 ## Input bytes since initialization. Compressing, all that were taken. Decoding,
+               ## the offset reached, with wrapper failures marked at their start. With
+               ## `dfZlib` and `dfGzip` that stays 0 until the header is complete and accepted,
                ## so a caller who may start again with another format keeps what it fed
                ## while `used` is 0.
   total*: int64              ## Output bytes since initialization.
 ```
 
-Progress in one call and cumulative stream counts.
+Progress in one call and cumulative stream counts, decoding or compressing.
 
 ### `Inflater`
 
@@ -278,7 +314,7 @@ Raises nothing.
 func ok(r: FeedResult): bool
 ```
 
-True when the stream is complete and verified: `state` is `fsDone` and `status` is `isOk`.
+True when the stream is complete, and a decoded one verified: `state` is `fsDone` and `status` is `isOk`.
 
 Raises nothing.
 
@@ -436,6 +472,17 @@ proc feed[C: char](s: var Inflater; src: openArray[C]; dst: var openArray[byte];
 ```
 
 `feed` for text. Reads its bytes in place. A `string` serves as `dst` as with `inflateInto`, and must not overlap `src`.
+
+Raises nothing.
+
+### `feed`
+
+```nim fragment
+proc feed[C: char](s: var Deflater; src: openArray[C]; dst: var openArray[byte];
+                   final = false): FeedResult
+```
+
+`feed` for text. Reads its bytes in place. `dst` must not overlap `src`.
 
 Raises nothing.
 

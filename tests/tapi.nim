@@ -1,7 +1,7 @@
 ## The public calls as a program sees them through `import nimDeflate`: every call
 ## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
-## what it gives for the same bytes, at run time and in a `const` (decoding in one
-## from Nim 2.4); `toString`;
+## what it gives for the same bytes, at run time and in a `const` (decoding and a
+## `Deflater` in one from Nim 2.4); one loop over `feed` for both directions; `toString`;
 ## and the list of names the import gives.
 ##
 ## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
@@ -9,6 +9,8 @@
 ## assertion for its call. Without the length check in `toString` an empty result
 ## raised an index defect. A name added to or dropped from the exports failed "public names".
 ## Dropping the level from the text form of `addDeflateRaw` or `addGzip` failed "string".
+## Passing no `final` on from the text form of the `feed` of a `Deflater` failed "Deflater,
+## string". Leaving out that form, or the export of either form, failed to compile.
 ## Removing the export of `pieceReader.ok` failed to compile at `ok(default(FeedResult))`.
 ## Without the check for shared storage `addDeflate`, `addDeflateRaw` and `addGzip` each
 ## failed "whole, spare 0", and under `nim asan` read freed memory. Taking only a source
@@ -81,6 +83,19 @@ template fed(format: DeflateFormat, src: untyped): untyped =
     let second = ended.feed(src, dst, final = true)
     (first, second, dst)
 
+template sentAs(format: DeflateFormat, src: untyped): untyped =
+  ## One call of a `Deflater` without `final` and one with it, at different levels.
+  block:
+    var head, all: array[64, byte]
+    var open = initDeflater(format, 0)
+    var ended = initDeflater(format)
+    let first = open.feed(src, head)
+    let second = ended.feed(src, all, final = true)
+    (first, second, head, all)
+
+template sent(src: untyped): untyped =
+  (sentAs(dfRaw, src), sentAs(dfZlib, src), sentAs(dfGzip, src))
+
 template decoded(call, src: untyped): untyped =
   ## The result, one cut off by the limit, and the room a size hint reserves.
   (call(src, Limit), call(src, 3), call(src, Limit, sizeHint = 15).data.capacity)
@@ -106,7 +121,8 @@ const
   # Here and not in `checkConst`: Nim 2.2 cannot run these templates in a `const` inside a proc.
   Written = written(Text)
 
-# Decoding in a `const` needs Nim 2.4: the compile-time interpreter of 2.2 has no `copyMem`.
+# Decoding or a `Deflater` in a `const` needs Nim 2.4: the compile-time interpreter of 2.2
+# has no `copyMem`.
 when (NimMajor, NimMinor) >= (2, 4):
   const
     ZlibText = Zlib.chars
@@ -114,6 +130,7 @@ when (NimMajor, NimMinor) >= (2, 4):
     GzText = Gz.chars
     Read = read(ZlibText, RawText, GzText)
     Decoded = gunzip(GzText, Limit).toString
+    Sent = sent(Text)
 
 proc checkWriters() =
   let data = Text.bytes
@@ -169,6 +186,60 @@ proc checkReaders() =
   doAssert read([], [], []) == none, "[]"
   doAssert read(@[], @[], @[]) == none, "@[]"
 
+proc checkDeflater() =
+  let expected = sent(Text.bytes)
+  for (r, whole) in [
+    (expected[0], deflateRaw(Text)),
+    (expected[1], deflate(Text)),
+    (expected[2], gzip(Text)),
+  ]:
+    doAssert r[0].state == fsNeedInput and r[0].consumed == Text.len, "without `final`"
+    doAssert r[1].ok and r[3][0 ..< r[1].written] == whole, "with `final`"
+  let text = Text
+  let padded = "<" & Text & ">"
+  doAssert sent(text) == expected, "Deflater, string"
+  doAssert sent(padded.toOpenArray(1, Text.len)) == expected, "Deflater, slice"
+  doAssert sent(toArray[Text.len, char](Text)) == expected, "Deflater, array of char"
+  doAssert sent(@Text) == expected, "Deflater, seq of char"
+  doAssert sent(toArray[Text.len, byte](Text.bytes)) == expected,
+    "Deflater, array of byte"
+  let none = sent(newSeq[byte]())
+  doAssert sent("") == none, "Deflater, empty string"
+  doAssert sent(newString(0)) == none, "Deflater, empty string made at run time"
+  doAssert sent(padded.toOpenArray(1, 0)) == none, "Deflater, empty slice"
+  doAssert sent([]) == none, "Deflater, []"
+  doAssert sent(@[]) == none, "Deflater, @[]"
+
+proc pump[S: Inflater | Deflater, T: byte | char](
+    s: var S, src: openArray[T]
+): seq[byte] =
+  ## One loop for both directions, through a buffer of five bytes.
+  result = @[]
+  var dst: array[5, byte]
+  var pos = 0
+  var state = fsNeedInput
+  while state != fsDone:
+    # A slice of an empty source would compute an address from nil.
+    let r =
+      if pos < src.len:
+        s.feed(src.toOpenArray(pos, src.high), dst, final = true)
+      else:
+        s.feed([], dst, final = true)
+    result.add dst.toOpenArray(0, r.written - 1)
+    pos += r.consumed
+    state = r.state
+    doAssert state != fsDone or r.ok, "the generic loop"
+
+proc checkBothDirections() =
+  for format in DeflateFormat:
+    for data in [Text, ""]:
+      var fromText, fromBytes = initDeflater(format)
+      let packed = fromText.pump(data)
+      doAssert fromBytes.pump(data.bytes) == packed, "pump of bytes, " & $format
+      var bytesIn, textIn = initInflater(format, Limit)
+      doAssert bytesIn.pump(packed) == data.bytes, "there and back, " & $format
+      doAssert textIn.pump(packed.chars) == data.bytes, "back from text, " & $format
+
 proc checkConst() =
   doAssert Written == written(Text.bytes), "writers in a const"
   when (NimMajor, NimMinor) >= (2, 4):
@@ -181,6 +252,7 @@ proc checkConst() =
     doAssert Read[6] == atRunTime[6] and Read[7] == atRunTime[7] and
       Read[8] == atRunTime[8], "feed in a const"
     doAssert Decoded == Text, "toString in a const"
+    doAssert Sent == sent(Text.bytes), "Deflater in a const"
 
 proc checkStringOutput() =
   # What the doc comment of `inflateInto` says about a `string` as `dst`.
@@ -302,17 +374,18 @@ proc checkNames() =
           names.add halves[1]
   names.sort
   const Public = [
-    "DeflateFormat", "FeedResult", "FeedState", "InflateResult", "InflateStatus",
-    "Inflated", "Inflater", "addDeflate", "addDeflateRaw", "addGzip", "deflate",
-    "deflateRaw", "describe", "feed", "gunzip", "gunzipInto", "gzip", "inflate",
-    "inflateInto", "inflateRaw", "inflateRawInto", "initInflater", "ok", "status",
-    "toString",
+    "DeflateFormat", "Deflater", "FeedResult", "FeedState", "InflateResult",
+    "InflateStatus", "Inflated", "Inflater", "addDeflate", "addDeflateRaw", "addGzip",
+    "deflate", "deflateRaw", "describe", "feed", "gunzip", "gunzipInto", "gzip",
+    "inflate", "inflateInto", "inflateRaw", "inflateRawInto", "initDeflater",
+    "initInflater", "ok", "status", "toString",
   ]
   doAssert names.deduplicate(isSorted = true) == @Public, "public names: " & $names
   static:
     doAssert declared(DeflateFormat) and declared(FeedResult) and declared(FeedState)
     doAssert declared(InflateResult) and declared(InflateStatus) and declared(Inflated)
     doAssert declared(Inflater) and declared(describe) and declared(initInflater)
+    doAssert declared(Deflater) and declared(initDeflater)
     doAssert declared(ok) and declared(status) and declared(toString)
   # Two modules export an `ok`, so the name alone does not show that both are there.
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
@@ -322,6 +395,8 @@ when declared(checkSeparateStorage):
   checkSeparateStorage()
 checkWriters()
 checkReaders()
+checkDeflater()
+checkBothDirections()
 checkConst()
 checkStringOutput()
 checkOneStorage()

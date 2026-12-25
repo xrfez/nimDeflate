@@ -1,4 +1,5 @@
-## Decodes raw Deflate, zlib and gzip streams into caller-owned buffers.
+## Decodes raw Deflate, zlib and gzip streams into caller-owned buffers. The format and
+## the result of a call serve `deflater` too.
 
 from ./adler32 import adler32Update
 from ./inflate import InflateStatus
@@ -8,24 +9,31 @@ export FeedState, InflateStatus
 
 type
   DeflateFormat* = enum ## The format of a stream.
-    dfRaw ## raw Deflate: the caller keeps any bytes after the final block
-    dfZlib ## zlib: pass `final` after the trailer, or another byte is `isTrailing`
-    dfGzip ## gzip: decodes all members and accepts zero padding at the end
+    dfRaw
+      ## raw Deflate, no header or checksum. A decoder leaves bytes after the final
+      ## block to the caller
+    dfZlib
+      ## zlib. A decoder needs `final` after the trailer; another byte is `isTrailing`
+    dfGzip
+      ## gzip. A `Deflater` writes one member; a decoder reads all, and zero padding
+      ## at the end
 
-  FeedResult* = object ## Progress in one call and cumulative stream counts.
+  FeedResult* = object
+    ## Progress in one call and cumulative stream counts, decoding or compressing.
     state*: FeedState
       ## `fsNeedInput`: offer more input, or `final` with empty input.
       ## `fsNeedOutput`: offer fresh room and the unconsumed suffix with the
-      ## same `final` flag. `fsDone`: read `status`.
+      ## same `final` flag. `fsDone`: read `status`, always `isOk` from a `Deflater`.
     outcome: InflateStatus # meaningful only at fsDone; read it through `status`
     consumed*: int ## Input bytes accepted in this call.
     written*: int
       ## Output bytes written in this call. Take them on every return, also
-      ## when the stream ends in `isNoChecksum`. They are unverified until
+      ## when a decode ends in `isNoChecksum`. Decoded bytes are unverified until
       ## `status` is `isOk` or `isTrailing`.
     used*: int64
-      ## Input offset reached, with wrapper failures marked at their start. With
-      ## `dfZlib` and `dfGzip` it stays 0 until the header is complete and accepted,
+      ## Input bytes since initialization. Compressing, all that were taken. Decoding,
+      ## the offset reached, with wrapper failures marked at their start. With
+      ## `dfZlib` and `dfGzip` that stays 0 until the header is complete and accepted,
       ## so a caller who may start again with another format keeps what it fed
       ## while `used` is 0.
     total*: int64 ## Output bytes since initialization.
@@ -62,8 +70,8 @@ func status*(r: FeedResult): InflateStatus {.inline, raises: [].} =
   if r.state == fsDone: r.outcome else: isTruncated
 
 func ok*(r: FeedResult): bool {.inline, raises: [].} =
-  ## True when the stream is complete and verified: `state` is `fsDone` and
-  ## `status` is `isOk`.
+  ## True when the stream is complete, and a decoded one verified: `state` is `fsDone`
+  ## and `status` is `isOk`.
   r.state == fsDone and r.status == isOk
 
 func initFeedResult*(

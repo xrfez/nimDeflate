@@ -30,7 +30,6 @@
 
 import std/[assertions, importutils, random, sequtils, strutils]
 import nimDeflate
-import nimDeflate/deflater
 from nimDeflate/private/deflatekernel import
   Window, initHistory, initTokens, rebase, tokenize
 import utils/[bytefixtures, pieceschedules]
