@@ -7,8 +7,8 @@ decoder of at most 48 KiB.
 
 Your server's chunks go in as `body`, an iterator that reads them from the request. It must
 wait until a chunk has arrived: while it yields `""`, the loop spins. A server that calls you
-for each chunk cannot use an iterator: see [the program that takes one call each](http.md),
-where the `.part` file and the move only on `isOk` stay the same.
+for each chunk cannot use an iterator: see [the program that takes one call each](http.md).
+In its callback write to a `.part` file, and move it only when `finish` returns `isOk`.
 
 ```nim
 import std/[os, strutils, syncio]
