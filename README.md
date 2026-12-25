@@ -23,7 +23,7 @@ Requires Nim 2.2.0 or newer.
 
 In a project's nimble file:
 
-    requires "https://github.com/xrfez/nimDeflate >= 0.6.0"
+    requires "https://github.com/xrfez/nimDeflate >= 0.7.0"
 
 ## Compress and read back
 

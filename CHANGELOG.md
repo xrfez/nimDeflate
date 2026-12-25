@@ -1,18 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-25)
+
+Compresses files larger than memory, runs on Nim 2.2, and unpacks and compresses
+some kinds of data faster. Compressed bytes can differ from 0.6.0 at levels 1 to 3;
+every other level gives the same.
 
 - `initDeflater` and `feed` compress to raw Deflate, zlib or gzip a buffer at a time, so
   input and output can be larger than memory. The bytes are those of `deflateRaw`,
   `deflate` or `gzip` at the same level, however the input is cut. Input is bytes or text.
   `flush` hands out everything compressed so far, for a connection whose other side waits.
   A `Deflater` holds about 560 KB, or 200 KB at level 0. In a `const` it needs Nim 2.4.
+  See [Compress a large file](docs/guide/compress-large.md). These calls are new and may
+  still change before 0.9; more than 4 GiB in one stream has not been tried yet.
 - Nim 2.2.0 or newer is enough, down from 2.4.2. Decoding in a `const` still needs Nim 2.4.
 - Levels 1 to 3 compress a short pattern repeated for more than 64 bytes faster: zeros about
   four times as fast, narrow areas of one RGB color up to twice as fast, wide ones more.
 - `gunzip`, `inflate` and `inflateRaw` are faster on data that did not compress,
   with about half the peak memory, not counting the input.
 - Streams of about 128 bytes unpack about 15% faster.
+- New guides: [uploads from strangers](docs/guide/uploads.md),
+  [HTTP bodies](docs/guide/http.md) and [moving from zippy or qippy](docs/guide/from-zippy.md).
+  [Stability](docs/stability.md) says what a new version may change.
 
 ## 0.6.0 (2026-12-25)
 
