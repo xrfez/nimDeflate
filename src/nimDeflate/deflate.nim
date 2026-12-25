@@ -37,6 +37,15 @@ const
   # Levels 8 and 9 keep the full depth for smaller output.
   GoodMatch = 8
   QuickLevel = 7 ## highest level that shortens the second match search
+  # A long match a short distance back is a run: the same few bytes over and
+  # over. Levels 1 to 3 index only its last bytes. Those hold every triple of
+  # the run when they cover one period and the two bytes a triple reaches on.
+  # Indexing the rest took most of the time on zeros. zlib's fast levels leave
+  # out the inside of any match past 4 to 6 bytes, but that loses the repeats
+  # of text and records and makes them larger.
+  FastLevel = 3 ## highest level that indexes only the end of a long run
+  LongRun = 192 ## longest match that is always indexed whole
+  RunEnd = 32 ## bytes indexed at the end of a longer run
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
 
@@ -62,6 +71,8 @@ type
     # Each bucket points to the newest position with that three-byte hash.
     # A ring of back links keeps the chains across blocks. Positions are
     # one-based so zero ends a chain. `indexed` is the next byte to insert.
+    # `tokenize` moves it past bytes it leaves out. Their ring slots keep old
+    # links, which no search reads: only inserted positions are ever linked.
     heads, previous: seq[T]
     indexed: int
     reach: int # farthest distance of a three-byte match, fixed by the level
@@ -210,6 +221,8 @@ proc tokenize[T](h: var History[T], src: openArray[byte], start, level: int): To
       result.addLiteral(src[pos])
     else:
       result.addMatch(best)
+      if level <= FastLevel and best.length > LongRun and best.distance <= RunEnd - 2:
+        h.indexed = pos + best.length - RunEnd
     pos += best.length
   result.stop = pos
 

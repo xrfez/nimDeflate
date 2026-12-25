@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Nim 2.2.0 or newer is enough, down from 2.4.2. Decoding in a `const` still needs Nim 2.4.
+- Levels 1 to 3 compress long runs of equal bytes about four times as fast.
 
 ## 0.6.0 (2026-12-25)
 
