@@ -36,36 +36,58 @@ task winRelease, "Cross-compile the Windows .exe with zig cc (no MinGW)":
     "--passC:'-target x86_64-windows-gnu' --passL:'-target x86_64-windows-gnu' " &
     "-o:bin/nimDeflate.exe " & main
 
-proc argsAfter(task: string): string =
-  # Everything after this task's name, for the program the task runs. test and asan
-  # share the tester, so a name narrows either run and an unknown name fails the same way.
-  result = ""
+proc namesAfter(task: string): string =
+  ## Everything after the word `task` on the command line: test names and options for the tester.
   var seen = false
   for i in 1 .. paramCount():
-    let arg = paramStr(i)
     if seen:
-      result.add " " & quoteShell(arg)
-    elif cmpIgnoreStyle(arg, task) == 0:
+      result.add " " & quoteShell(paramStr(i))
+    elif cmpIgnoreStyle(paramStr(i), task) == 0:
+      # as nim finds a task: `testrelease` too
       seen = true
 
-task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
-  selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim" &
-    argsAfter("test")
+proc runTests(args: string) =
+  ## Builds and runs tests/tester.nim with `args`. Exits as the tester does: 1 when a file
+  ## failed, 2 when the arguments are wrong.
+  # A program and a compiler cache of the tasks' own, in this checkout: neither a build of the
+  # tester by hand nor another checkout touches them.
+  let exe = "bin" / "tester-task".addFileExt(ExeExt)
+  let cache = "bin" / "tester-task-cache"
+  # nimBetterRun: an unchanged tester is not linked again, which would pull the program out
+  # from under another `nim test` that is running it.
+  selfExec "c -d:nimBetterRun --hints:off --warnings:off --nimcache:" & cache & " -o:" &
+    exe & " tests/tester.nim"
+  try:
+    exec exe & args
+  except OSError:
+    # `exec` does not tell the exit code, so the tester is asked about the arguments.
+    let badArgs = gorgeEx(exe & args & " --check-args").exitCode == 2
+    quit(if badArgs: 2 else: 1)
+
+task test, "Run the tests: every tests/t*.nim, in parallel (names narrow it)":
+  runTests namesAfter("test")
+
+task testRelease, "Run the tests in -d:release and -d:danger builds (names narrow it)":
+  # The task's own --flags come last, here and in `asan`: for the compiler a later flag wins.
+  let names = namesAfter("testRelease")
+  runTests names & " --flags:-d:release"
+  runTests names & " --flags:-d:danger"
 
 task asan,
   "Run the tests under AddressSanitizer and UndefinedBehaviorSanitizer (clang; names narrow it)":
   # Without -fno-sanitize-recover an undefined behaviour is printed and the run still passes.
   # nimDeflateSanitize names this run. useMalloc and noSignalHandler alone do not.
-  # Sanitizer flags follow the names, so a caller's --flags cannot drop them.
-  selfExec "c -r --hints:off --warnings:off -o:tests/tester tests/tester.nim" &
-    argsAfter("asan") & " " &
-    "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler -d:nimDeflateSanitize --debugger:native " &
-    "--passC:-fsanitize=address,undefined --passC:-fno-sanitize-recover=undefined " &
-    "--passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined'"
+  runTests namesAfter("asan") & " " &
+    quoteShell(
+      "--flags:--cc:clang -d:useMalloc -d:noSignalHandler -d:nimDeflateSanitize " &
+        "--debugger:native --passC:-fsanitize=address,undefined " &
+        "--passC:-fno-sanitize-recover=undefined --passC:-fno-omit-frame-pointer " &
+        "--passL:-fsanitize=address,undefined"
+    )
 
 task fuzz,
   "Fuzz the targets in tests/fuzz side by side (clang; SECONDS each, 60 by default)":
-  selfExec "r --hints:off --warnings:off tools/fuzz.nim" & argsAfter("fuzz")
+  selfExec "r --hints:off --warnings:off tools/fuzz.nim" & namesAfter("fuzz")
 
 task fmt, "Format every Nim file with nph (only when no one is editing them)":
   exec "nph src tests tools"

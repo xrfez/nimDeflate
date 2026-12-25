@@ -51,7 +51,15 @@
   uncut stream flushed at the same places, which an `Inflater` reads back at each flush.
 - `tests/utils/proberooms.nim` holds what the two probes of calls in pieces share: the sizes
   an input asks for, output room that shows a write past its end, and the checks on one call.
+- `tests/tester.nim` is the test runner behind `nim test`, `nim testRelease` (release and danger
+  builds) and `nim asan`. It compiles and runs every `tests/t*.nim` in a process of its own; its
+  header lists the options. `tests/tester.nims` keeps its compiler cache in the checkout.
+- `tests/ttester.nim` tests one runner at a time, `tests/ttesterpairs.nim` runners side by side,
+  `tests/ttesterprocs.nim` how a runner starts and ends processes, and `tests/ttasks.nim` the
+  three tasks of `config.nims`.
 - `tools/fuzz.nim` is `nim fuzz`: it builds the targets, seeds them and runs them side by side.
+- `tests/tfuzztargets.nim` runs `nim check` on every fuzz target, in each build that its header
+  names.
 
 ## Layers and import rules
 
