@@ -1,4 +1,5 @@
-## The match search, the tokens and the block writer of the compressor, used by `deflate`.
+## The match search, the tokens and the block writer of the compressor, used by `deflate`
+## and `deflater`.
 ##
 ## Input is cut into blocks. Each becomes tokens: a literal byte, or a match
 ## (copy `length` bytes from `distance` back). A token with `distance` 0 is a
@@ -15,7 +16,7 @@ from std/math import nextPowerOfTwo
 import ../huffman
 
 const
-  Window = 32768
+  Window* = 32768 ## the farthest distance of a match
   StoredSize* = 65535 ## the most bytes one stored block holds
   MaxMatch = 258
   # A block ends at this many tokens, plus any literals and match already
@@ -136,6 +137,25 @@ func initHistory*[T](size, level: int): History[T] =
     reach: if LazyLimit[level] == 0: Window else: ThreeByteReach,
   )
 
+proc moveBack[T](table: var openArray[T], shift: T) =
+  # `entry -% shift` cannot wrap: entries are never negative, and `shift` is less than
+  # this one. The minus that checks for overflow keeps the C compiler from handling
+  # several entries at once, and `shift` comes as a `T` for the same reason.
+  for entry in table.mitems:
+    entry =
+      if entry > shift:
+        entry -% shift
+      else:
+        0
+
+proc rebase*[T](h: var History[T], shift: int) =
+  ## Follows a source that lost its first `shift` bytes: every position moves back by as
+  ## much, and those dropped are forgotten. `shift` must be a multiple of `Window`, or a
+  ## position's place in the ring of back links would change, and at most `h.indexed`.
+  h.heads.moveBack(T(shift))
+  h.previous.moveBack(T(shift))
+  h.indexed -= shift
+
 func bucket(src: openArray[byte], pos: int): int {.inline.} =
   let key =
     (src[pos].uint32 shl 16) or (src[pos + 1].uint32 shl 8) or src[pos + 2].uint32
@@ -217,13 +237,17 @@ func initTokens*(start, size: int): Tokens =
   result = Tokens(items: newSeqOfCap[Token](room), stop: start)
   result.symbolCounts[256] = 1 # end of block
 
+func isFull*(tokens: Tokens): bool {.inline.} =
+  ## Whether the block ends here, however much source follows.
+  tokens.items.len >= BlockTokens
+
 proc addSteps[T](
     h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
 ) {.noinline.} =
   # The loop of `tokenize`. With the assertion in the same routine the C compiler keeps
   # less in registers: 1.5% more instructions on noise.
   var pos = tokens.stop
-  while pos < bound and tokens.items.len < BlockTokens:
+  while pos < bound and not tokens.isFull:
     var best = h.longest(src, pos, SearchDepth[level])
     # Emit one literal when waiting buys a longer match at the next byte.
     while best.length > 1 and best.length < LazyLimit[level]:
