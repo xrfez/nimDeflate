@@ -36,6 +36,7 @@
 ## the mask". With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
 ## against the `isOk` of the reference. That comparison in `sameResults` guards the refill
 ## bounds too: `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed alike.
+##
 ## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
 ## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
 ## Thirteen faults, each planted alone. An ordinary run fails `reusedTables` for six: `build`
@@ -229,8 +230,7 @@ proc filled(size, seed: int, guard: int): seq[byte] =
 proc sameResults(z: openArray[byte], size, seed: int, raw: bool): InflateStatus =
   ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
   ## bytes behind them, otherwise exactly `size`), the same pattern in each:
-  ## everything must come out equal. The input is copied into an allocation of exactly
-  ## its length first, so that a read past it is not hidden by spare capacity.
+  ## everything must come out equal. A copy of the input of exactly its length shows reads past it.
   var zs = newSeq[byte](z.len)
   for i in 0 ..< z.len:
     zs[i] = z[i]
