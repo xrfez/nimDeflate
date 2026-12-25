@@ -62,9 +62,8 @@ doAssert not fileExists("cut.txt") and not fileExists("cut.txt.part")
 ```
 
 Decoding in pieces takes longer than one whole-buffer call: about 1.4 times on text with
-4 KiB buffers, and at most 1.2 times with 64 KiB. With 64 KiB buffers, data that did not
-compress may take up to 1.5 times; with 4 KiB buffers no bound is promised for it. To keep
-the extra time down, use 64 KiB buffers for both.
+4 KiB buffers. With 64 KiB it takes at most 1.2 times, or 1.5 on data that did not compress.
+To keep the extra time down, make both the input and the output buffer 64 KiB.
 
 After each call, take the `written` bytes from the start of `output` and advance the input
 by `consumed`. On `fsNeedOutput`, call again with the input not yet consumed, even if that

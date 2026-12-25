@@ -7,7 +7,8 @@ decoder of at most 48 KiB.
 
 Your server's chunks go in as `body`, an iterator that reads them from the request. It must
 wait until a chunk has arrived: while it yields `""`, the loop spins. A server that calls you
-for each chunk cannot use an iterator: see [the program that takes one call each](http.md).
+for each chunk cannot use an iterator: see [the program that takes one call each](http.md),
+where the `.part` file and the move only on `isOk` stay the same.
 
 ```nim
 import std/[os, strutils, syncio]
@@ -53,6 +54,7 @@ var packed = ""
 packed.addGzip(text)
 let body = iterator (): string = # your server reads each chunk from the request
   yield packed[0 ..< 100]
+  yield ""
   yield packed[100 .. ^1]
 doAssert receive(body, "good.txt") == isOk and readFile("good.txt") == text
 
@@ -97,7 +99,7 @@ sender: `describe(status)` gives the words, and [Limits and errors](../limits.md
 each means. An exception is a fault on your side or of the connection; keep its message to
 your log.
 
-After a refusal the rest of the request is unread: close the connection, or read it away under
-your request limit. A connection used again would take it for the next request.
+After a refusal or an exception the rest of the request is unread: close the connection, or read
+it away under your request limit. A connection used again would take it for the next request.
 
 A gzip header can carry a file name, the sender's own text: nimDeflate skips it.
