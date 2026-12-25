@@ -1,11 +1,12 @@
 # Decode an HTTP body as it arrives
 
-`Body` below takes a message body chunk by chunk and decodes what `Content-Encoding` names.
-Call `add` for each chunk your library hands you and `finish` at the end of the body.
-The callback gets the decoded bytes, at most `cap` in all. A body with no
-`Content-Encoding` is not compressed: do not pass it here.
+A whole, small gzip body needs only `gunzip(body, limit = n)`; check the `status` it returns.
+For chunks, use `Body` below: `add` each one, then `finish`. The callback gets at most `cap` bytes.
+`Content-Encoding: identity` means not compressed, like a missing header: pass neither here.
+Any coding but `gzip`, `x-gzip` and `deflate`, or a list such as `gzip, gzip`, raises `ValueError`.
 
-The program runs as it is. Copy everything above the line that says checks.
+The program runs as it is. Copy what stands above the line `# Your part`. Below it are a callback
+and a loop to write your own way, then checks of this page.
 
 ```nim
 import std/strutils
@@ -17,23 +18,17 @@ type Body = object
   onData: proc(data: openArray[byte])
   orRaw: bool # `deflate`: without a zlib header it is read as raw Deflate
   first: string # what was taken before the header could be judged
-  extra: bool # bytes followed the end of the stream
+  extra: bool # bytes were left when the decoder was done
 
 proc initBody(coding: string, cap: int64, onData: proc(data: openArray[byte])): Body =
   let format =
     case coding.strip.toLowerAscii
-    of "gzip", "x-gzip":
-      dfGzip
-    of "deflate":
-      dfZlib
+    of "gzip", "x-gzip": dfGzip
+    of "deflate": dfZlib
     else:
       raise newException(ValueError, "unsupported Content-Encoding: " & coding)
-  Body(
-    decoder: initInflater(format, cap),
-    cap: cap,
-    onData: onData,
-    orRaw: format == dfZlib,
-  )
+  let decoder = initInflater(format, cap)
+  Body(decoder: decoder, cap: cap, onData: onData, orRaw: format == dfZlib)
 
 proc decode(b: var Body, chunk: openArray[char], final: bool): FeedResult =
   var output: array[65536, byte]
@@ -54,7 +49,7 @@ proc decode(b: var Body, chunk: openArray[char], final: bool): FeedResult =
     for c in chunk.toOpenArray(0, at - 1):
       b.first.add c
   if result.state == fsDone and at < chunk.len:
-    b.extra = true # only raw Deflate ends before `final`
+    b.extra = true # if `isOk`, it is raw: zlib and gzip report `isTrailing` themselves
 
 proc add(b: var Body, chunk: openArray[char]): bool =
   ## False: the body is refused, so stop reading. `finish` says why.
@@ -67,6 +62,7 @@ proc finish(b: var Body): InflateStatus =
   if result == isOk and b.extra:
     result = isTrailing
 
+# Your part: what to do with the bytes, and where the chunks come from.
 var got = ""
 proc keep(data: openArray[byte]) =
   for x in data:
@@ -99,31 +95,28 @@ block: # checks of this page: not needed in your program
       doAssert run(coding, packed, size) == isOk and got == text
     doAssert run(coding, packed, 777, cap = 1000) == isTooLong and got.len == 1000
     doAssert run(coding, packed[0 ..< packed.len div 2], 777) == isTruncated
-  doAssert run("deflate", raw & "x", 3) == isTrailing
-  doAssertRaises(ValueError):
-    discard initBody("br", 1000, keep)
+  var b = initBody("deflate", 1_000_000, keep)
+  doAssert not b.add(raw & "x") and b.finish() == isTrailing
+  doAssertRaises(ValueError): discard initBody("br", 1000, keep)
 ```
 
 ## Why it is read this way
 
-The header decides the format; nimDeflate has no call that guesses it from the bytes.
-`deflate` means a zlib stream
-([RFC 9110, 8.4.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1.2)), and the RFC
-notes that some senders leave out the zlib wrapper. A raw stream has no checksum, so damage
-that still decodes ends in `isOk`.
+The header decides the format; nimDeflate does not guess it from the bytes. `deflate` means zlib
+([RFC 9110, 8.4.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1.2)), but the RFC notes
+that some senders leave out the wrapper. A raw stream has no checksum: damage that decodes ends
+in `isOk`.
 
-Raw Deflate can by chance begin like a zlib header: its first block must be a stored one, not
-the last, with non-zero unused bits, which zlib does not write. Such a body is read as zlib,
-is not tried again, and fails.
+Raw Deflate can begin like a zlib header, though not as zlib writes it. It is then read as zlib
+and fails; if that header names a dictionary, it is tried again as raw and ends in `isBadStored`
+or the like, not `isBadHeader`.
 
 ## Around the decoder
 
-The end of a body comes from its length or its last chunk. Do not call `finish` when the
-connection drops first: see [Say when the input ends](large-files.md#say-when-the-input-ends).
-What `onData` gets is
-[unverified until the end](large-files.md#output-is-unverified-until-the-end), and `cap` does
-not bound [the compressed bytes](uploads.md#what-the-cap-covers). [Limits and errors](../limits.md)
-explains each status.
-
-A whole gzip body that is small needs none of this: `gunzip(body, limit = n)`. To compress a
-response, see [Compress bytes or text](compress.md).
+A body ends by its length, its last chunk, or, when a response has neither, the close of the
+connection. If the connection drops before the length or last chunk says so, do not call
+`finish`: see [Say when the input ends](large-files.md#say-when-the-input-ends). What `onData`
+gets is [unverified until the end](large-files.md#output-is-unverified-until-the-end), and `cap`
+does not bound [the compressed bytes](uploads.md#what-the-cap-covers).
+[Limits and errors](../limits.md) explains each status. To compress a response, see
+[Compress bytes or text](compress.md).
