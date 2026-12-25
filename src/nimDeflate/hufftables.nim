@@ -10,8 +10,10 @@ const
   KindLength* = 0x200'u32
 
 type Huff* = object ## The lookup tables for one Huffman code set.
-  count*: array[MaxBits + 1, uint16]
+  count*: array[MaxBits + 1, uint16] ## how many codes there are of each length
   symbol*: array[288, uint16]
+    ## the symbols that have a code, in order of code length. Only as many entries
+    ## as there are codes are set.
   mask*: uint64
     ## the bits that index `fast` and `wide`: as many as the longest code has,
     ## `FastBits` at most, none without a code. Only the entries up to `mask` are
