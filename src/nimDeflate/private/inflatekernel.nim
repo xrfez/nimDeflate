@@ -161,9 +161,9 @@ proc fastCodes*(
   ## `wide` tables) and writes at most 258 bytes. It handles only a
   ## literal or a valid match whose codes are in the first-level tables. For anything
   ## else (end of block, a long code, an invalid symbol or distance, a distance before
-  ## the start) it stops with `rd` and `o` just before that symbol, and the careful loop
-  ## in `inflateCodes` decides what it is. It writes exactly the bytes the careful loop
-  ## would write, none beyond them.
+  ## the start) it stops with `rd` and `o` just before that symbol, and the caller's careful
+  ## loop (`inflateCodes`, or `decode` in pieceblocks.nim) decides what it is. It writes
+  ## exactly the bytes the careful loop would write, none beyond them.
   ##
   ## `base` is the offset in `dst` where the member begins. Decoding in pieces passes its
   ## `History` instead, and `dst` then continues it from offset 0: a match before that
