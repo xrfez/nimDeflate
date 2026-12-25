@@ -18,10 +18,15 @@
 ## "index out of bounds, the container is empty [IndexDefect]"
 ## removed `doAssert written <= min(data.len, size)`:
 ## tgrowing failed with "expected raising 'AssertionDefect', instead nothing was raised"
+## In `storedRun` and its call, removed one at a time: the final flag of the first or of
+## a later block, the header's length check, the type, the complement and each `min`
+## with the input left. `storedRuns` failed for each: a capacity over the output's
+## size, or an IndexDefect for the cut header. Growing by one block at a time failed there too.
+## Walking the run for every block failed "walked the run again for each block".
 ## A temporary argument of `resized` leaked under `nim asan` (LeakSanitizer:
 ## 22 bytes in 2 objects). A Defect ends the program, so only this test can catch it.
 
-import std/[assertions, sequtils]
+import std/[assertions, sequtils, times]
 import nimDeflate
 from nimDeflate/inflate {.all.} import resized
 import utils/deflatewrite
@@ -98,6 +103,52 @@ proc main*() =
     for limit in [150, 200]:
       doAssert gunzip(gzip(twice), limit).data == twice[0 ..< limit],
         "lost a byte in the last growth of gunzip"
+  block storedRuns:
+    # The first growth makes room for the whole run of stored blocks, and for nothing
+    # that is not there or not part of the run. The decoy after each run would
+    # raise the capacity from 200 if it were counted.
+    let bytes = toSeq(1'u8 .. 100'u8)
+    let decoy = @[1'u8, 50, 0, 205, 255] & bytes[0 ..< 50]
+    var open, closed, single = BitWriter()
+    single.putStored(bytes, true)
+    for final in [false, true]:
+      open.putStored(bytes, false)
+      closed.putStored(bytes, final)
+    let run = open.finish()
+    let whole = closed.finish()
+    for (name, stream, limit, status, size) in [
+      ("complete", whole, int.high, isOk, 200),
+      ("bytes after the final block", whole & decoy, int.high, isOk, 200),
+      ("bytes after a single block", single.finish() & decoy, int.high, isOk, 100),
+      ("limit", whole, 150, isTooLong, 150),
+      ("reserved type", run & @[6'u8] & decoy[1 .. ^1], int.high, isBadBlockType, 200),
+      ("bad complement", run & @[1'u8, 50, 0, 0, 0] & decoy, int.high, isBadStored, 200),
+      ("cut header", run & @[1'u8, 50, 0, 205], int.high, isTruncated, 200),
+      # small claims: the final trim would hide the room kept for a large one
+      ("claimed length", run & @[1'u8, 50, 0, 205, 255, 7], int.high, isTruncated, 201),
+      ("claimed first length", run[0 ..< 65], int.high, isTruncated, 60),
+    ]:
+      let got = inflateRaw(stream, limit)
+      doAssert got.status == status, name & " gave " & $got.status
+      doAssert got.data.len == size, name & " gave " & $got.data.len & " bytes"
+      doAssert got.data.capacity == size,
+        name & ": capacity " & $got.data.capacity & " for " & $size & " bytes"
+    let twice = bytes & bytes
+    doAssert inflate(zlibWrap(whole, twice), int.high).data.capacity == 200, "inflate"
+    doAssert gunzip(gzip(twice, 0), int.high).data.capacity == 200, "gunzip"
+  block tinyStoredBlocks:
+    # The run is walked when the output has to grow, not once for each block: that
+    # takes seconds of processor time here, and one walk about a millisecond.
+    const Blocks = 40_000
+    var w = BitWriter()
+    for i in 1 .. Blocks:
+      w.putStored([7'u8], i == Blocks)
+    let stream = w.finish()
+    let start = cpuTime()
+    let got = inflateRaw(stream, int.high)
+    let seconds = cpuTime() - start
+    doAssert got.ok and got.data.len == Blocks, "tiny stored blocks"
+    doAssert seconds < 1.0, "walked the run again for each block"
   let data = repeat(@[97'u8, 98, 99], 4).concat()
   for raw in [true, false]:
     block reservation:

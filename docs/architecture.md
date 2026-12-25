@@ -122,8 +122,11 @@ multiplying. An exact hint avoids growth and copying. An underestimate grows
 normally. The hint never changes the status, decoded bytes or input consumed.
 
 Only the checked loop grows the sequence for literals and matches. Stored blocks
-reserve space only for bytes present in the input and within the limit. Growth
-normally doubles the space, or makes room for the current write if it needs more.
+reserve space only for bytes present in the input and within the limit. When one
+needs more room, the decoder reads the headers of the stored blocks that follow
+and makes room for the whole run, so data that did not compress is not moved again.
+Growth normally doubles the space, or makes room for the current write or run if
+it needs more.
 A literal that finds no room left asks for 128 bytes; the limit and the input's bound may allow less.
 The last growth uses an exact allocation if doubling would exceed either bound.
 If capacity exceeds twice the decoded length, the decoder copies just the decoded

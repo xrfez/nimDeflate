@@ -272,8 +272,33 @@ proc readDynamic(
   dist.buildWide(true)
   result = isOk
 
+func storedRun(src: openArray[byte], pos, first: int, final: bool): int =
+  ## The bytes that a stored block and the stored blocks right after it have in
+  ## `src`. The block's own `first` bytes start at `pos`, and `final` says that it
+  ## is the stream's last. Only bytes that are there count, never a claimed length.
+  const HeaderLen = 5 # the block's type in a byte of its own, length, complement
+  result = first
+  var at = pos + first
+  var last = final
+  while not last and src.len - at >= HeaderLen:
+    let n = src[at + 1].int or (src[at + 2].int shl 8)
+    let nn = src[at + 3].int or (src[at + 4].int shl 8)
+    if (src[at] and 6) != 0 or n != (nn xor 0xFFFF):
+      last = true # another type of block, or damage: the decoder reports it
+    else:
+      last = (src[at] and 1) == 1
+      at += HeaderLen
+      let held = min(n, src.len - at)
+      result += held
+      at += held
+
 proc inflateStored(
-    src: openArray[byte], rd: var Reader, dst: var auto, limit: int, o: var int
+    src: openArray[byte],
+    rd: var Reader,
+    dst: var auto,
+    limit: int,
+    o: var int,
+    final: bool,
 ): InflateStatus =
   ## One stored block: its length, the length's complement, then the bytes as they are.
   rd.drop(rd.cnt and 7)
@@ -301,7 +326,10 @@ proc inflateStored(
         count = min(n, min(available, room))
         if count < n:
           result = if available <= room: isTruncated else: isTooLong
-        dst.grow(o, count, limit)
+        if count > dst.len - o:
+          # Data that did not compress is a long run of these blocks. Room for all of
+          # it at once saves moving the output each time its length doubles.
+          dst.grow(o, storedRun(src, rd.pos, min(n, available), final), limit)
       else:
         # a caller's buffer gets the whole block or nothing of it
         if n > room:
@@ -335,7 +363,7 @@ proc decodeBlocks*(
       rd.drop 3
       case btype
       of 0:
-        st = inflateStored(src, rd, dst, limit, o)
+        st = inflateStored(src, rd, dst, limit, o, fin)
       of 1:
         st = inflateCodes(src, rd, dst, limit, o, start, FixedLit, FixedDist)
       of 2:
