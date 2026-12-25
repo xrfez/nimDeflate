@@ -79,7 +79,7 @@ proc addLittle32(dst: var seq[byte], value: uint32) =
   for i in 0 .. 3:
     dst.add byte((value shr (8 * i)) and 0xff)
 
-proc gzipMember(raw, data: openArray[byte]): seq[byte] =
+proc gzipMember*(raw, data: openArray[byte]): seq[byte] =
   ## `raw` behind a fixed gzip header, with the CRC-32 and length of `data` after it.
   result = @[0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
   result.add raw
