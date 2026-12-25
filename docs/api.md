@@ -125,7 +125,7 @@ InflateResult = object
   used*: int                 ## bytes of the input consumed (to where the stream ended or failed)
 ```
 
-The status and byte counts for a fixed buffer. When `ok` is false, treat the buffer as partial or unverified, with two exceptions: on `isTrailing`, and on `isTooShort` for zlib and gzip, the first `written` bytes are the whole output, verified by its checksum. Raw Deflate has no checksum: a damaged stream can give `isTooShort`, or `isOk`, with wrong bytes. A record that follows the stream starts at `src[used]` on `isTrailing` and `isTooShort`, and for raw Deflate also on `isOk`. `gunzipInto` reads a following gzip member into the result, and zeros up to the end are padding.
+The status and byte counts for a fixed buffer. When `ok` is false, treat the buffer as partial or unverified, with two exceptions: on `isTrailing`, and on `isTooShort` for zlib and gzip, the first `written` bytes are the whole output, verified by its checksum. Raw Deflate has no checksum: a damaged stream can give `isTooShort`, or `isOk`, with wrong bytes. A record that follows the stream starts at `src[used]` on `isTrailing` and `isTooShort`, and for raw Deflate also on `isOk`. `gunzipInto` reads a following gzip member into the result and takes zeros up to the end as padding.
 
 ### `Inflated`
 
@@ -136,7 +136,7 @@ Inflated = object
   used*: int                 ## input bytes consumed up to the end of the stream or the failure
 ```
 
-The result of `inflate`, `inflateRaw` or `gunzip`. When `ok` is false, treat `data` as partial or unverified, unless the status is `isTrailing`: `data` then holds a verified result. A record that follows the stream starts at `src[used]` when the status is `isOk` for `inflateRaw`, or `isTrailing` for `inflate` and `gunzip`. `gunzip` reads a following gzip member as part of the same result, and zeros up to the end are padding, so they leave the status `isOk`.
+The result of `inflate`, `inflateRaw` or `gunzip`. When `ok` is false, treat `data` as partial or unverified, unless the status is `isTrailing`: `data` then holds a verified result. A record that follows the stream starts at `src[used]` when the status is `isOk` for `inflateRaw`, or `isTrailing` for `inflate` and `gunzip`. `gunzip` reads a following gzip member as part of the same result and takes zeros up to the end as padding, so they leave the status `isOk`.
 
 ### `describe`
 
@@ -144,7 +144,7 @@ The result of `inflate`, `inflateRaw` or `gunzip`. When `ok` is false, treat `da
 func describe(s: InflateStatus): string
 ```
 
-Returns a short English description of `s`, to show a person or write to a log. To choose what the program does, compare the status, not this text.
+Returns a short English description of `s`, to show a person or write to a log. The words may change in any release, so to choose what the program does, compare the status, not this text.
 
 Raises nothing.
 
@@ -245,7 +245,10 @@ FeedResult = object
   written*: int ## Output bytes written in this call. Take them on every return, also
                 ## when the stream ends in `isNoChecksum`. They are unverified until
                 ## `status` is `isOk` or `isTrailing`.
-  used*: int64               ## Input offset reached, with wrapper failures marked at their start.
+  used*: int64 ## Input offset reached, with wrapper failures marked at their start. With
+               ## `dfZlib` and `dfGzip` it stays 0 until the header is complete and accepted,
+               ## so a caller who may start again with another format keeps what it fed
+               ## while `used` is 0.
   total*: int64              ## Output bytes since initialization.
 ```
 

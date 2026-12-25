@@ -54,7 +54,7 @@ type
     ## has no checksum: a damaged stream can give `isTooShort`, or `isOk`, with wrong
     ## bytes. A record that follows the stream starts at `src[used]` on `isTrailing`
     ## and `isTooShort`, and for raw Deflate also on `isOk`. `gunzipInto` reads a
-    ## following gzip member into the result, and zeros up to the end are padding.
+    ## following gzip member into the result and takes zeros up to the end as padding.
     status*: InflateStatus ## outcome of the decode
     written*: int ## bytes written, unverified on `isNoChecksum` or `isBadChecksum`
     used*: int ## bytes of the input consumed (to where the stream ended or failed)
@@ -65,8 +65,8 @@ type
     ## is `isTrailing`: `data` then holds a verified result. A record that follows
     ## the stream starts at `src[used]` when the status is `isOk` for `inflateRaw`,
     ## or `isTrailing` for `inflate` and `gunzip`. `gunzip` reads a following gzip
-    ## member as part of the same result, and zeros up to the end are padding, so
-    ## they leave the status `isOk`.
+    ## member as part of the same result and takes zeros up to the end as padding,
+    ## so they leave the status `isOk`.
     status*: InflateStatus ## outcome of the decode
     data*: seq[byte] ## decoded bytes, possibly partial or unverified on failure
     used*: int ## input bytes consumed up to the end of the stream or the failure
@@ -79,7 +79,8 @@ const
 
 func describe*(s: InflateStatus): string {.raises: [].} =
   ## Returns a short English description of `s`, to show a person or write to a
-  ## log. To choose what the program does, compare the status, not this text.
+  ## log. The words may change in any release, so to choose what the program does,
+  ## compare the status, not this text.
   case s
   of isOk: "no problem"
   of isBadHeader: "the stream header is not valid"

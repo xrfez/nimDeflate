@@ -23,7 +23,11 @@ type
       ## Output bytes written in this call. Take them on every return, also
       ## when the stream ends in `isNoChecksum`. They are unverified until
       ## `status` is `isOk` or `isTrailing`.
-    used*: int64 ## Input offset reached, with wrapper failures marked at their start.
+    used*: int64
+      ## Input offset reached, with wrapper failures marked at their start. With
+      ## `dfZlib` and `dfGzip` it stays 0 until the header is complete and accepted,
+      ## so a caller who may start again with another format keeps what it fed
+      ## while `used` is 0.
     total*: int64 ## Output bytes since initialization.
 
   Phase = enum
