@@ -240,6 +240,7 @@ proc readDynamic(
   let total = hlit + hdist
   var idx = 0
   while idx < total:
+    # Any bound from 7 up is right here: a code-length code has at most 7 bits.
     if rd.cnt < MaxBits:
       rd.refill(src)
     let sym = clh.decodeSym(rd)

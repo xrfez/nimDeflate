@@ -105,6 +105,13 @@ Both loops look a code up in a first-level table indexed with as many bits as th
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.
 
+A table is not cleared before it is built. `build` and `buildWide` set the entries a
+lookup can reach, and no lookup may read another one: it holds what an earlier block left
+there, or nothing that was ever written. The sanitizer run (`nim asan`, which defines
+`nimDeflateSanitize`) shows a lookup that does. In that build alone `build` first fills the
+table with wrong entries, each a valid code, so such a read decodes something else and a
+test fails, in every block and in both decoders.
+
 `gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`, `crc32`
 and `private/deflatekernel`. That kernel also imports `huffman`. `deflater` imports the
 kernel, `huffman`, both checksums, `deflate` for the headers and, for the format and the

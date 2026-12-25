@@ -12,42 +12,42 @@
 ## checksum, a stream decoding to 100 MB into a 1 KB buffer (refused with no
 ## allocation), and many thousands of random and damaged streams.
 ##
-## A differential test sets the decoder against `utils/inflateref`, a frozen copy of the
-## byte-at-a-time decoder: streams of every block type over random, repetitive, text-like
-## and long-run data, then damaged, cut and random streams, into buffers smaller, equal
-## and larger than the true size and filled with a pattern, as zlib and as raw deflate,
-## input and output in allocations of exactly their size (an address sanitizer
-## then sees a read or write past either).
-## Status, both counts and every byte of the buffer (and of the guard behind it) must be
-## equal. The growing form decodes each input again, limited to the buffer's size.
-## `-d:inflateDiffInputs=N` runs N inputs (the suite runs a few seconds' worth).
+## A differential test (`sameResults`) sets the decoder against `utils/inflateref`, a frozen
+## copy of the byte-at-a-time decoder: streams of every block type over random, repetitive,
+## text-like and long-run data, then damaged, cut and random streams, as zlib and as raw
+## deflate, into buffers smaller, equal and larger than the true size. Status, both counts
+## and every byte must be equal. The growing form decodes each input again, limited to the
+## buffer's size. `-d:inflateDiffInputs=N` runs N inputs (the suite: a few seconds' worth).
 ##
-## Seen to fail: with the over-subscription test in `build` taken out, the
-## three sets of ones were taken ("over-subscribed code lengths: isOk");
-## with the end of `inflateCodes` allowing a match past `dst.len`, or with the
-## distance check `d > o` dropped, an index defect (in a danger build, "wrote past
-## the buffer" and the assertion expecting `isBadDistance`); with the Adler-32
-## comparison dropped, "wrong Adler-32 must be refused"; without the last `setLen` of the
-## growing form, "growing zlib differs from fixed". Omitting either fixed stored
-## bound raised an index defect.
-## A cut checksum that gives `isTruncated` again fails `r.status == isNoChecksum`
-## ("cut checksum gave isTruncated for buffer size 0"). `describe(isNoChecksum)`
-## and `describe(isBadChecksum)` fail to compile with the old status names.
-## The zlib-only header message also failed the description check.
+## Seen to fail: with the over-subscription test in `build` taken out, the three sets of ones
+## were taken ("over-subscribed code lengths: isOk"); with the end of `inflateCodes` allowing a
+## match past `dst.len`, or with the distance check `d > o` dropped, an index defect (in a
+## danger build, "wrote past the buffer" and the assertion expecting `isBadDistance`); with the
+## Adler-32 comparison dropped, "wrong Adler-32 must be refused"; without the last `setLen` of
+## the growing form, "growing zlib differs from fixed". Omitting either fixed stored bound
+## raised an index defect. A cut checksum that gives `isTruncated` again fails
+## `r.status == isNoChecksum` ("cut checksum gave isTruncated for buffer size 0").
+## `describe(isNoChecksum)` and `describe(isBadChecksum)` fail to compile with the old status
+## names. The zlib-only header message also failed the description check.
 ##
-## The first-level tables hold as many entries as the longest code needs. With the lookup
-## of `decodeSym` masked to 10 bits whatever the set, a stream with one distance code of
-## one bit gave `isBadCode`. With either mask of `fastCodes` so widened, "an unfilled entry
-## was read". With the size of the tables not capped at 10 bits, an index defect.
-## With `build` filling all 1024 entries and a mask of 1023 for every set that has a
-## code, the check against the generator's longest code failed.
-## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
-## "build filled past the mask" or "buildWide filled past the mask", respectively.
-## `build` resets only what a lookup reaches, and `reusedTables` failed without each part:
-## `reset h.count` ("a used table is refused"), the loop that clears `fast` or
-## `h.fast[0] = 0` ("an entry differs in a used table"), `h.mask = 0` ("mask differs in a
-## used table"). With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
-## against the `isOk` of the reference.
+## The first-level tables hold as many entries as the longest code needs. With their size
+## not capped at 10 bits, an index defect. With all 1024 entries filled under the right
+## mask in `build` or `buildWide`, "build filled past the mask" or "buildWide filled past
+## the mask". With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
+## against the `isOk` of the reference. That comparison in `sameResults` guards the refill
+## bounds too: `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed alike.
+##
+## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
+## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
+## Thirteen faults, each planted alone. An ordinary run fails `reusedTables` for six: `build`
+## without `reset h.count`, the loop that clears `fast`, `h.fast[0] = 0` or `h.mask = 0`,
+## with a mask of 1023 whatever the set, `buildWide` one entry short; an expected `isBadCode`
+## without `h.sparse = true`; `roundTrip` for that mask in `decodeSym`, as `litMask` and as
+## `distMask`, and for a block refused when `fast[mask + 1]` is not 0 after the literal or
+## the code-length table (in the decoder in pieces: tpieceblocks alone). `nim asan` does not
+## compile the first, misses `h.sparse` (the wrong entry is right there), and fails
+## `sameResults`, `roundTrip` or "distance mask is not its longest code" for ten; the read
+## in pieces fails tpieces, tpieceblocks and tpiecegzip.
 ##
 ## Runs alone: one check measures time
 
@@ -348,15 +348,15 @@ proc chainStream(
 proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
-  ## The longest codes are the generator's, not the decoder's masks: a table filled out
-  ## to 10 bits would otherwise poison nothing and still pass.
   proc checkUnfilled(h: var Huff, isDist: bool) =
+    const sanitized = defined(nimDeflateSanitize) # `build` starts from wrong entries
     for j in h.mask.int + 1 ..< h.fast.len:
-      doAssert h.fast[j] == 0, "build filled past the mask"
+      doAssert h.fast[j] == (if sanitized: 1 else: 0), "build filled past the mask"
       h.fast[j] = 1 # a valid code so an extra iteration of buildWide leaves a trace
     h.buildWide(isDist)
     for j in h.mask.int + 1 ..< h.wide.len:
-      doAssert h.wide[j] == 0, "buildWide filled past the mask"
+      doAssert h.wide[j] == (if sanitized: 0xAA0101 else: 0),
+        "buildWide filled past the mask"
 
   var rd = Reader()
   var lit, dist: Huff
