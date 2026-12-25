@@ -33,7 +33,7 @@
 ## `first < written - 1` in `remember`, which drops a lone byte past the ring's end:
 ## "bytes differ from the whole-buffer call's"
 ##
-## In tests/utils/piecesprobe.nim: without `result[3] = 1` in `sizesOf` the test hangs,
+## In tests/utils/piecesprobe.nim: without `result[3] = 1` in `movingSizes` the test hangs,
 ## without `max` in `initRun` "total is over the limit", and without `n > 0` in `headerEnd`
 ## `nim asan` reports "applying zero offset to null pointer". With `damage` changing no byte:
 ## "no made-up input ended in {isBadBlockType, ...}".

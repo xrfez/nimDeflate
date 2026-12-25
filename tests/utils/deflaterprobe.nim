@@ -1,21 +1,23 @@
 ## Compressing in pieces, cut where the input says, judged by the whole-buffer calls.
-## Stricter than `feed`'s doc comments: "asked for room and then wrote nothing".
+## Stricter than `feed`'s doc comments: "asked for room and then wrote nothing", and what
+## utils/proberooms.nim names.
 
 import std/assertions
 import nimDeflate/[deflate, deflater, pieces]
+import proberooms
 
 const
   HeadSize* = 10 ## The bytes of an input before its parts: see `probeDeflater`.
-  MaxData* = 300_000 ## The most bytes an input stands for: the buffer slides twice.
+  MaxData* = 300_000 ## The most bytes an input stands for: the buffer slides 3 times.
   MaxSlowData* = 140_000
     ## The same at levels 8 and 9: one slide. They search data of few values so long that
     ## `MaxData` bytes would come near the time limit of `nim fuzz`.
-  Unwritten = 0xA5'u8
-  MaxRoom = 64 * 1024
   CutCalls = 20_000
     ## Calls with the sizes an input asks for. Later ones offer `MaxRoom`, so that sizes of
     ## 0 and 1 come to an end.
   BufferSize = 4 * 32768 ## What a `Deflater` holds before it drops input.
+  LastRoom = 4
+    ## The one of `MaxRoom` bytes in `Run.rooms`, for the calls after `CutCalls`.
   Sizes = [
     40, 64, 65, 96, 130, 257, 258, 259, 260, 512, 513, 514, 515, 1000, 4096, 5000, 8000,
     16383, 16384, 16641, 20_000, 32767, 32768, 32769, 40_000, 65534, 65535, 65536,
@@ -49,33 +51,12 @@ type
     way: FinalWay
     want: seq[byte] ## the stream of the whole-buffer call
     rooms: array[5, seq[byte]]
-      ## the four of the plan and one of `MaxRoom`, each one byte longer than what is
-      ## offered of it
+      ## the four of the plan and `LastRoom`, each one byte longer than what is offered
+      ## of it
     calls: int
     taken, given: int ## the bytes of input and output so far
     ending: bool ## a call with `final` took the last input
     owed: bool ## the last call asked for room
-
-proc unwrittenBytes(): array[MaxRoom + 1, byte] =
-  for b in result.mitems:
-    b = Unwritten
-
-let untouched = unwrittenBytes()
-
-proc newRoom(size: int): seq[byte] =
-  ## Room for `size` bytes and one more, which `feedInto` does not offer.
-  result = newSeqUninit[byte](size + 1)
-  copyMem(addr result[0], addr untouched[0], result.len)
-
-func sizeFor(b: byte): int =
-  ## 0 to 191 as they are, then steps of 1 KiB up to `MaxRoom`.
-  if b < 192:
-    b.int
-  else:
-    (b.int - 191) * 1024
-
-func sizesOf(head: openArray[byte]): array[4, int] =
-  [sizeFor(head[0]), sizeFor(head[1]), sizeFor(head[2]), sizeFor(head[3])]
 
 func planOf(input: openArray[byte]): Plan =
   var head: array[HeadSize, byte]
@@ -175,30 +156,6 @@ func reachOf(data, stream: openArray[byte], plan: Plan): set[Reach] =
   if plan.level != 0 and (start and 6) == 0:
     result.incl rStored
 
-proc feedInto(
-    s: var Deflater, src: openArray[byte], room: var seq[byte], final: bool
-): FeedResult =
-  ## One call that is offered all of `room` but its last byte, and what each call
-  ## promises. Leaves the written bytes in `room`.
-  let offered = room.high
-  if offered == 0:
-    var none: seq[byte] = @[] # no storage at all
-    result = s.feed(src, none, final)
-  else:
-    result = s.feed(src, room.toOpenArray(0, offered - 1), final)
-  doAssert result.consumed in 0 .. src.len, "consumed is not within the input offered"
-  doAssert result.written in 0 .. offered, "written is not within the room offered"
-  doAssert equalMem(
-    addr room[result.written], addr untouched[0], room.len - result.written
-  ), "a byte past written changed"
-  case result.state
-  of fsNeedInput:
-    doAssert result.consumed == src.len, "asked for input with bytes left"
-  of fsNeedOutput:
-    doAssert result.written == offered, "asked for room with room left"
-  of fsDone:
-    doAssert result.ok, "a finished stream is not ok"
-
 proc initRun(data: openArray[byte], plan: Plan): Run =
   result = Run(
     deflater: initDeflater(plan.format, plan.level),
@@ -207,7 +164,7 @@ proc initRun(data: openArray[byte], plan: Plan): Run =
   )
   for i, size in plan.rooms:
     result.rooms[i] = newRoom(size)
-  result.rooms[4] = newRoom(MaxRoom)
+  result.rooms[LastRoom] = newRoom(MaxRoom)
 
 proc takeOutput(run: var Run, room: var seq[byte], written: int) =
   ## Compares the bytes of one call and makes `room` as new.
@@ -216,7 +173,7 @@ proc takeOutput(run: var Run, room: var seq[byte], written: int) =
   if written > 0:
     doAssert equalMem(addr room[0], addr run.want[run.given], written),
       "bytes differ from the whole-buffer call's"
-    copyMem(addr room[0], addr untouched[0], written)
+    room.renew(written)
     run.given += written
 
 proc step(run: var Run, src: openArray[byte], final: bool): FeedResult =
@@ -225,13 +182,14 @@ proc step(run: var Run, src: openArray[byte], final: bool): FeedResult =
     if run.calls < CutCalls:
       run.calls mod 4
     else:
-      4
+      LastRoom
   inc run.calls
   let offered = run.rooms[turn].high
   result = run.deflater.feedInto(src, run.rooms[turn], final)
   doAssert not run.ending or result.consumed == 0, "took input after final"
   run.ending = run.ending or (final and result.consumed == src.len)
   doAssert run.ending or result.state != fsDone, "done before final"
+  doAssert result.state != fsDone or result.ok, "a finished stream is not ok"
   doAssert not run.ending or result.state != fsNeedInput, "asked for input after final"
   doAssert not run.owed or offered == 0 or result.written > 0,
     "asked for room and then wrote nothing"
@@ -252,6 +210,8 @@ proc offer(run: var Run, piece: seq[byte], last: bool): FeedResult =
   while result.state == fsNeedOutput:
     case run.way
     of fwWithLast, fwAlone:
+      # They differ in when `last` comes: `checkPieces` sends an empty piece with it for
+      # `fwAlone`.
       result = run.step(piece.toOpenArray(taken, piece.high), last)
     of fwOnce, fwFirst:
       if run.ending:
@@ -261,16 +221,6 @@ proc offer(run: var Run, piece: seq[byte], last: bool): FeedResult =
         result = run.step(piece.toOpenArray(taken, piece.high), final)
     taken += result.consumed
     first = false
-
-proc checkSettled(run: var Run, done: FeedResult) =
-  ## Calls after `fsDone` take nothing, write nothing and answer the same.
-  for src in [@[], @[1'u8, 2, 3]]:
-    for final in [false, true]:
-      var room = newRoom(8)
-      let again = run.deflater.feedInto(src, room, final)
-      doAssert again.state == fsDone and again.consumed == 0 and again.written == 0 and
-        again.used == done.used and again.total == done.total,
-        "a call after fsDone changed something"
 
 proc checkPieces(data: openArray[byte], plan: Plan): set[Reach] =
   var run = initRun(data, plan)
@@ -288,7 +238,7 @@ proc checkPieces(data: openArray[byte], plan: Plan): set[Reach] =
     start = stop
     inc turn
   doAssert run.given == run.want.len, "fewer bytes than the whole-buffer call's"
-  run.checkSettled(r)
+  run.deflater.checkSettled(r, late = @[1'u8, 2, 3])
   result = reachOf(data, run.want, plan)
 
 proc probeDeflater*(input: openArray[byte]): set[Reach] {.discardable.} =

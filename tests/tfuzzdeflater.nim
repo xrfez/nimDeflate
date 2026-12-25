@@ -3,8 +3,9 @@
 ## bytes, each with cuts and a way to say `final` of its own.
 ##
 ## Seen to fail, each with one change to src/nimDeflate/deflater.nim:
-## a `LookAhead` of 258: "more bytes than the whole-buffer call's", in the 90th input. One
-## of 506 passes: tdeflater.nim says why
+## a `LookAhead` of 258 or 259: "more bytes than the whole-buffer call's". From 260 on it
+## passes, and only tdeflater.nim notices
+## `held >= StoredSize` in `findBlockEnd`: "done before final"
 ## sliding by `keep` and not by whole windows: "bytes differ from the whole-buffer call's"
 ## `rebase` left out, or `isFull` dropped: an IndexDefect
 ## gzip's checksum over bytes taken before: "bytes differ from the whole-buffer call's"
@@ -85,16 +86,27 @@ proc byteByByte(rng: var Rand): seq[byte] =
     result.add [part(3, rng.rand(32 .. 45)), byte(rng.rand(2 .. 11))]
     result.add [part(1, rng.rand(37 .. 41)), byte(rng.rand(128 .. 255))]
 
+proc probe(input: seq[byte]): set[Reach] =
+  ## Prints the input of any failure: an IndexDefect says less than an assertion.
+  try:
+    result = probeDeflater(input)
+  except Defect:
+    echo "failing input: ", input
+    raise
+
 proc main*() =
   # No data, and heads that are cut short.
   for first in 0'u8 .. 15:
     for n in [1, 5, HeadSize]: # before the sizes, among them, after them
       var head = newSeq[byte](n)
       head[0] = first
-      probeDeflater(head)
-  probeDeflater([])
+      discard probe(head)
+  discard probe(@[])
   # Nothing offered in any of the first calls, and a part cut short: 1 byte of 32.
-  probeDeflater([0'u8, 6, 0, 0, 0, 0, 0, 0, 0, 0, part(0, 31), 65])
+  discard probe(@[0'u8, 6, 0, 0, 0, 0, 0, 0, 0, 0, part(0, 31), 65])
+  # Level 0 and exactly one full block, which waits for the byte that says it is not the
+  # last. None comes: `final` does, alone.
+  discard probe(@[4'u8, 0, 1, 1, 1, 1, 64, 64, 64, 64, part(2, 58)])
   # Parts of 131,073 bytes: the third is cut at the limit.
   doAssert expand([part(2, 63), part(2, 63), part(2, 63)]).len == MaxData,
     "the parts go past the limit"
@@ -107,11 +119,7 @@ proc main*() =
         rng.byteByByte()
       else:
         rng.madeUpInput()
-    try:
-      seen.incl probeDeflater(input)
-    except AssertionDefect:
-      echo "failing input: ", input
-      raise
+    seen.incl probe(input)
   let missing = {Reach.low .. Reach.high} - seen
   doAssert missing == {}, "no made-up input reached " & $missing
 

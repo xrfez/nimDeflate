@@ -48,6 +48,8 @@
   `tests/tfuzzdeflater.nim` share `tests/utils/deflaterprobe.nim`, which feeds a `Deflater`
   with the data and the cuts that the input asks for and compares the bytes with the
   whole-buffer calls.
+- `tests/utils/proberooms.nim` holds what the two probes of calls in pieces share: the sizes
+  an input asks for, output room that shows a write past its end, and the checks on one call.
 - `tools/fuzz.nim` is `nim fuzz`: it builds the targets, seeds them and runs them side by side.
 
 ## Layers and import rules

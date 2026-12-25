@@ -1,16 +1,14 @@
 ## Decoding in pieces, cut where the input says, judged by the whole-buffer calls.
 ## The output ends at 64 KiB, so the history ring wraps once at most.
-## Stricter than `feed`'s doc comments: "a byte past written", "asked for room with room left".
+## Stricter than `feed`'s doc comments: what utils/proberooms.nim names.
 
 import std/assertions
 import nimDeflate/[gunzip, inflate, pieces]
+import proberooms
 from deflatewrite import zlibWrap
 from inflateprobe import gzipMember
 
-const
-  HeadSize* = 11 ## The bytes of an input before its stream: see `probePieces`.
-  Unwritten = 0xA5'u8
-  MaxRoom = 64 * 1024
+const HeadSize* = 11 ## The bytes of an input before its stream: see `probePieces`.
 
 type
   Plan = object ## What the head of an input asks for.
@@ -28,27 +26,9 @@ type
     calls: int
     output: seq[byte]
 
-proc unwrittenBytes(): array[MaxRoom + 1, byte] =
-  for b in result.mitems:
-    b = Unwritten
-
-let untouched = unwrittenBytes()
-
-proc newRoom(size: int): seq[byte] =
-  ## Room for `size` bytes and one more, which `feedInto` does not offer.
-  result = newSeqUninit[byte](size + 1)
-  copyMem(addr result[0], addr untouched[0], result.len)
-
-func sizeFor(b: byte): int =
-  ## 0 to 191 as they are, then steps of 1 KiB up to `MaxRoom`.
-  if b < 192:
-    b.int
-  else:
-    (b.int - 191) * 1024
-
-func sizesOf(head: openArray[byte]): array[4, int] =
+func movingSizes(head: openArray[byte]): array[4, int] =
   ## Four sizes, not all zero: such a cycle would never move on.
-  result = [sizeFor(head[0]), sizeFor(head[1]), sizeFor(head[2]), sizeFor(head[3])]
+  result = sizesOf(head)
   if result == [0, 0, 0, 0]:
     result[3] = 1
 
@@ -61,8 +41,8 @@ func planOf(input: openArray[byte]): Plan =
     format: Formats[head[0] and 3],
     finalAlone: (head[0] and 4) != 0,
     limit: (head[1].int or (head[2].int shl 8)) - 1,
-    pieces: sizesOf(head.toOpenArray(3, 6)),
-    rooms: sizesOf(head.toOpenArray(7, 10)),
+    pieces: movingSizes(head.toOpenArray(3, 6)),
+    rooms: movingSizes(head.toOpenArray(7, 10)),
   )
 
 proc decodeWhole(src: openArray[byte], format: DeflateFormat, limit: int): Inflated =
@@ -103,42 +83,18 @@ proc initRun(src: openArray[byte], plan: Plan): Run =
   for i, size in plan.rooms:
     result.rooms[i] = newRoom(size)
 
-proc feedInto(
-    s: var Inflater, src: openArray[byte], room: var seq[byte], final: bool
-): FeedResult =
-  ## One call that is offered all of `room` but its last byte, and what each call
-  ## promises. Leaves the written bytes in `room`.
-  let offered = room.high
-  if offered == 0:
-    var none: seq[byte] = @[] # no storage at all
-    result = s.feed(src, none, final)
-  else:
-    result = s.feed(src, room.toOpenArray(0, offered - 1), final)
-  doAssert result.consumed in 0 .. src.len, "consumed is not within the input offered"
-  doAssert result.written in 0 .. offered, "written is not within the room offered"
-  doAssert equalMem(
-    addr room[result.written], addr untouched[0], room.len - result.written
-  ), "a byte past written changed"
-  case result.state
-  of fsNeedInput:
-    doAssert not final, "asked for input after final"
-    doAssert result.consumed == src.len, "asked for input with bytes left"
-  of fsNeedOutput:
-    doAssert result.written == offered, "asked for room with room left"
-  of fsDone:
-    discard
-
 proc step(run: var Run, src: openArray[byte], final: bool): FeedResult =
   ## One call with the next room, and the counts that run through the stream.
   let turn = run.calls mod run.rooms.len
   inc run.calls
   result = run.inflater.feedInto(src, run.rooms[turn], final)
+  doAssert not final or result.state != fsNeedInput, "asked for input after final"
   run.accepted += result.consumed
   if result.written > 0:
     let before = run.output.len
     run.output.setLen(before + result.written)
     copyMem(addr run.output[before], addr run.rooms[turn][0], result.written)
-    copyMem(addr run.rooms[turn][0], addr untouched[0], result.written)
+    run.rooms[turn].renew(result.written)
   doAssert result.total == run.output.len, "total is not the sum of written"
   doAssert result.total <= run.limit, "total is over the limit"
   doAssert result.used <= run.accepted, "used is past the input accepted"
@@ -155,16 +111,6 @@ proc offer(run: var Run, piece: seq[byte], final: bool): FeedResult =
   while result.state == fsNeedOutput:
     result = run.step(piece.toOpenArray(taken, piece.high), final)
     taken += result.consumed
-
-proc checkSettled(run: var Run, done: FeedResult) =
-  ## Calls after `fsDone` take nothing, write nothing and answer the same.
-  for src in [@[], @[0x1F'u8, 0x8B, 8]]:
-    for final in [false, true]:
-      var room = newRoom(8)
-      let again = run.inflater.feedInto(src, room, final)
-      doAssert again.state == fsDone and again.consumed == 0 and again.written == 0 and
-        again.status == done.status and again.used == done.used and
-        again.total == done.total, "a call after fsDone changed something"
 
 proc checkPieces(src: openArray[byte], plan: Plan): InflateStatus =
   let want = decodeWhole(src, plan.format, plan.limit)
@@ -186,7 +132,7 @@ proc checkPieces(src: openArray[byte], plan: Plan): InflateStatus =
   if r.ok:
     doAssert run.accepted == want.used, "isOk after input past the stream's end"
     doAssert final or plan.format == dfRaw, "isOk before final"
-  run.checkSettled(r)
+  run.inflater.checkSettled(r, late = @[0x1F'u8, 0x8B, 8])
   result = r.status
 
 proc checkWrapped(src: openArray[byte], plan: Plan) =
