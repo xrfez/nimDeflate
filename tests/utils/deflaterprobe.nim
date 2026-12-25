@@ -108,9 +108,10 @@ func planOf(input: openArray[byte]): Plan =
   )
   for i, step in result.steps.mpairs:
     step = stepFor(head[HeadSize + i])
-  for option in FlushOption:
-    if (head[0] and (32'u8 shl ord(option))) != 0:
-      result.options.incl option
+  if result.flushes:
+    for option in FlushOption:
+      if (head[0] and (32'u8 shl ord(option))) != 0:
+        result.options.incl option
 
 func flushPlaces(plan: Plan, size: int): seq[int] =
   ## How much of `size` bytes of input comes before each flush.
