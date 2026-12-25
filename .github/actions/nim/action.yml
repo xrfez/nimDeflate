@@ -1,0 +1,114 @@
+# Nim for a job of this repository's workflows, after its checkout: `uses: ./.github/actions/nim`.
+# The archive comes from nim-lang.org, and when that does not answer, or answers with another file,
+# from the Nim project's build archive on GitHub. The archive holds atlas and nimble too; the C
+# compiler is the runner's own. No third-party action has a part in it: release.yml relies on that.
+#
+# Versions, releases and checksums stand here and nowhere else in .github.
+# contrib/devcontainer/Dockerfile has those of the default version again: tests/tcontainer.nim
+# compares them, also the one for Linux on arm64, which only the Dockerfile uses.
+# For the next version:
+#   NIM_NIGHTLY: of github.com/nim-lang/nightlies/releases the one <date>-version-<x>-<y>-<commit>,
+#     where <commit> is the one the Nim tag v<version> names. nim-lang.org serves the very files of
+#     that release, so one checksum holds for both places. Not the `devel` release of the same
+#     commit: it is another build, with other checksums.
+#   NIM_SHA256_*: the SHA-256 GitHub states beside nim-<version>-linux_x64.tar.xz,
+#     -linux_arm64.tar.xz, -macosx_arm64.tar.xz and -windows_x64.zip of that release.
+name: Nim
+description: Puts Nim, atlas and nimble on the PATH, from nim-lang.org or the build archive on GitHub
+
+inputs:
+  version:
+    description: The version of Nim, one of those listed below
+    default: '2.4.4'
+
+outputs:
+  version:
+    description: The version of Nim, for the key of a cache
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        NIM_VERSION: ${{ inputs.version }}
+      # bash 3.2 on macOS. `-e` does not hold inside `get`, which is called before `||`.
+      run: |
+        fail() { echo "::error::$1"; exit 1; }
+
+        case "$NIM_VERSION" in
+          2.4.4)
+            NIM_NIGHTLY=2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9
+            NIM_SHA256_LINUX_X64=8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
+            NIM_SHA256_LINUX_ARM64=b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b
+            NIM_SHA256_MACOS_ARM64=5b68349437c9fad75e567863e0f0a5932829fd17a1dd40241cf78ab884056890
+            NIM_SHA256_WINDOWS_X64=72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
+            ;;
+          2.2.0)
+            NIM_NIGHTLY=2024-10-02-version-2-2-78983f1876726a49c69d65629ab433ea1310ece1
+            # Computed from one download: GitHub states no checksum for a file this old.
+            NIM_SHA256_LINUX_X64=942e047879fd81193b2ff3c105436a0c5016800c4e97864f90039ae204f89ded
+            ;;
+          *) fail "Nim $NIM_VERSION is not in .github/actions/nim/action.yml" ;;
+        esac
+
+        system="$RUNNER_OS-$RUNNER_ARCH" dir="$RUNNER_TEMP"
+        case "$system" in
+          Linux-X64) a=linux_x64 sum=$NIM_SHA256_LINUX_X64 ;;
+          macOS-ARM64) a=macosx_arm64 sum=$NIM_SHA256_MACOS_ARM64 ;;
+          Windows-X64) sum=$NIM_SHA256_WINDOWS_X64 dir=$(cygpath -u "$RUNNER_TEMP") ;;
+          *) fail "no Nim for $system: .github/actions/nim has Linux-X64, macOS-ARM64, Windows-X64" ;;
+        esac
+        [ -n "$sum" ] || fail "no checksum of Nim $NIM_VERSION for $system in .github/actions/nim"
+
+        if [ "$system" = Windows-X64 ]; then
+          f="$dir/nim.zip"
+          first="https://nim-lang.org/download/nim-${NIM_VERSION}_x64.zip"
+          second="https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-windows_x64.zip"
+        else
+          f="$dir/nim.tar.xz"
+          first="https://nim-lang.org/download/nim-${NIM_VERSION}-${a}.tar.xz"
+          second="https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-${a}.tar.xz"
+        fi
+
+        # The checksum of standard input. macOS has no sha256sum.
+        sha256() {
+          if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
+        }
+
+        # `get` succeeds only with a whole file of the right checksum, so nothing else is unpacked.
+        # A download slower than 100 kB/s for 30 s is given up, so three tries at a place that
+        # stalls take about two minutes.
+        get() {
+          for try in 1 2 3; do
+            if curl -fsSL --connect-timeout 20 --speed-limit 100000 --speed-time 30 --max-time 300 -o "$f" "$1"; then
+              [ "$(sha256 < "$f")" = "$sum" ] && return 0
+              echo "::warning::wrong checksum: $1"
+              return 1
+            fi
+            sleep 5
+          done
+          return 1
+        }
+        get "$first" || get "$second" || fail "no archive of Nim $NIM_VERSION from either place"
+
+        # Windows' own tar unpacks the .zip: Git Bash's cannot, and it has no `unzip` any more. The
+        # archive holds one folder, nim-<version>.
+        root="$dir/nim-$NIM_VERSION"
+        if [ "$system" = Windows-X64 ]; then
+          "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$f")" -C "$(cygpath -w "$dir")"
+          bin=$(cygpath -w "$root/bin")
+        else
+          mkdir -p "$root"
+          tar -xJf "$f" -C "$root" --no-same-owner --strip-components=1
+          bin="$root/bin"
+        fi
+
+        for tool in nim atlas nimble; do
+          [ -x "$root/bin/$tool" ] || fail "the archive of Nim $NIM_VERSION for $system has no $tool"
+        done
+        command -v gcc >/dev/null || fail "no gcc on this runner: Nim needs a C compiler"
+        "$root/bin/nim" --version
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "version=$NIM_VERSION" >> "$GITHUB_OUTPUT"

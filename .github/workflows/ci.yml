@@ -7,6 +7,8 @@
 # fail without failing the run) and built as C++. Two more run them as release and danger builds.
 # The sanitizers job runs the suite under them and then the fuzz targets, on Linux. Every job is
 # skipped in a private repository, where the minutes are billed; in a public one they are free.
+# Nim comes from .github/actions/nim, which has a second place to get it from. Only linux-devel
+# uses another action: there is no fixed archive of devel. The job container builds its own image.
 name: CI
 
 on:
@@ -31,8 +33,8 @@ jobs:
       XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-linux
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
+        id: nim
       # Safe here: CI has no bind-mounted sibling repositories.
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
@@ -40,8 +42,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: nimcache-linux
-          key: nimcache-linux-2.4.4-${{ github.sha }}
-          restore-keys: nimcache-linux-2.4.4-
+          key: nimcache-linux-${{ steps.nim.outputs.version }}-${{ github.sha }}
+          restore-keys: nimcache-linux-${{ steps.nim.outputs.version }}-
       - run: nim depsCheck
       - name: nph, the formatter tformat checks with (keep in step with the nim-dev image)
         run: |
@@ -64,8 +66,8 @@ jobs:
       - name: Keep line endings as committed     # tests that compare text compare bytes
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
+        id: nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       # For tests/tester.nim, which reads XDG_CACHE_HOME here too and keeps the tests' compile
@@ -73,8 +75,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: nimcache-win
-          key: nimcache-windows-2.4.4-${{ github.sha }}
-          restore-keys: nimcache-windows-2.4.4-
+          key: nimcache-windows-${{ steps.nim.outputs.version }}-${{ github.sha }}
+          restore-keys: nimcache-windows-${{ steps.nim.outputs.version }}-
       # No display on the runner; timing tests apart, after the others (a loaded runner skews them).
       - name: Tests
         env: { XDG_CACHE_HOME: nimcache-win }
@@ -92,15 +94,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
+        id: nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-mac
-          key: nimcache-macos-2.4.4-${{ github.sha }}
-          restore-keys: nimcache-macos-2.4.4-
+          key: nimcache-macos-${{ steps.nim.outputs.version }}-${{ github.sha }}
+          restore-keys: nimcache-macos-${{ steps.nim.outputs.version }}-
       # As on Windows: no display, and timing tests apart, after the others.
       - name: Tests
         env: { XDG_CACHE_HOME: '${{ github.workspace }}/nimcache-mac' }
@@ -121,15 +123,15 @@ jobs:
       XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-linux32
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
+        id: nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-linux32
-          key: nimcache-linux32-2.4.4-${{ github.sha }}
-          restore-keys: nimcache-linux32-2.4.4-
+          key: nimcache-linux32-${{ steps.nim.outputs.version }}-${{ github.sha }}
+          restore-keys: nimcache-linux32-${{ steps.nim.outputs.version }}-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
       # tchangelog, tdeps, tformat, tfuzztargets, tfuzztool, ttasks and the three files ttester*
@@ -148,8 +150,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.2.0' }
+      - uses: ./.github/actions/nim
+        with: { version: '2.2.0' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       # Left out: the tests of the tools, which the other jobs run. The pages' examples run here:
@@ -187,8 +189,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
@@ -208,8 +209,7 @@ jobs:
       matrix: { mode: [release, danger] }
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
@@ -227,15 +227,15 @@ jobs:
       XDG_CACHE_HOME: ${{ github.workspace }}/nimcache-sanitizers
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with: { nim-version: '2.4.4' }
+      - uses: ./.github/actions/nim
+        id: nim
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
       - uses: actions/cache@v4
         with:
           path: nimcache-sanitizers
-          key: nimcache-sanitizers-2.4.4-${{ github.sha }}
-          restore-keys: nimcache-sanitizers-2.4.4-
+          key: nimcache-sanitizers-${{ steps.nim.outputs.version }}-${{ github.sha }}
+          restore-keys: nimcache-sanitizers-${{ steps.nim.outputs.version }}-
       - name: clang with its sanitizers and libFuzzer
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev
       - name: nph, which tformat needs (keep in step with the nim-dev image)

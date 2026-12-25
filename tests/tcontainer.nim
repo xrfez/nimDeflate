@@ -1,27 +1,31 @@
 ## Guard test: CI's `container` job builds the image and runs the whole suite in it, so a missing
 ## package or tool fails there; this test checks versions, CI installs and the complete README link.
 ## Of CI's jobs, `linux-floor` uses the oldest Nim nimDeflate.nimble accepts, `linux-devel` uses
-## devel, and every other job the container's Nim; so does release.yml. Wherever README.md says
+## devel, and every other job the container's Nim; so does release.yml. All but `linux-devel` get it
+## from .github/actions/nim, whose default version is the Dockerfile's. Wherever README.md says
 ## `Requires Nim`, that floor is the next word.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## Every file is read through `page`, so a checkout with CRLF line ends passes too.
 ## It catches another Nim, another nph, a missing CI package, the gcc-multilib exemption removed,
-## the README link changed, another floor or none after `Requires Nim` in the README, another Nim
-## in release.yml, no command of ci.yml that runs `docker build` on the folder, and no
-## `safe.directory` for git before USER (a repository on a Windows drive).
+## the README link changed, another floor or none after `Requires Nim` in the README, a job that
+## gets Nim another way or not at all, no command of ci.yml that runs `docker build` on the folder,
+## and no `safe.directory` for git before USER (a repository on a Windows drive).
 ## Seen to fail: without the `docker build` command, "no job of ci.yml runs `docker build` on
 ## contrib/devcontainer"; without the git line, "the Dockerfile does not mark a repository as safe
 ## for git before USER". With README.md saying `Requires Nim 2.4.4` (the floor is 2.2.0),
 ## "README.md has `2.4.4` after `Requires Nim`", and with `Requires Nim.` added to it, "README.md
 ## has `.` after `Requires Nim`"; without the README check, the test passes both.
-## With Nim 2.4.2 in the archive's name or in the PATH line of release.yml, "release.yml uses
-## nim-2.4.2"; with no Nim there, "release.yml names no Nim".
-## With another floor in nimDeflate.nimble or in `linux-floor`, "ci.yml job linux-floor uses
-## Nim"; without that job, "ci.yml has no job linux-floor on the oldest Nim"; with devel or the
-## floor in another job, or another Nim in `linux-devel`, "ci.yml job ... uses Nim".
+## In ci.yml and release.yml: setup-nim-action or an address of nim-lang.org in a job other than
+## `linux-devel`, "gets Nim another way"; no action in a job, "uses .github/actions/nim 0 times";
+## another version in a job, or another in `linux-floor`, "asks for Nim"; a cache key without the
+## version, "has a cache key without the version"; the action without `id: nim` before such a key,
+## "reads the version of a step `nim` it does not have"; no `linux-floor`, "ci.yml has no job
+## linux-floor on the oldest Nim"; another Nim in `linux-devel`, "does not use devel".
+## In action.yml: another default version, "action.yml has Nim"; the floor of nimDeflate.nimble not
+## listed, "does not list Nim", or without its checksum, "has no checksum of Nim".
 
-import std/[os, parseutils, strutils]
+import std/[os, strutils]
 
 proc page(path: string): string =
   ## The file with LF line ends, whatever the checkout made of them.
@@ -64,38 +68,97 @@ proc installed(text: string): seq[string] =
           elif manager and word == "install":
             install = true
 
-proc checkNimVersions(ci, nim, floor: string) =
-  ## Every job of `ci` uses `nim`, the container's, except the two named for another.
-  var job = ""
-  var pinned: seq[string]
-  for line in ci.splitLines:
-    # A job's name is the only key two spaces deep under `jobs`.
-    if line.len > 2 and line.startsWith("  ") and line[2] notin {' ', '#'}:
-      job = line.strip.split(':')[0]
-    let at = line.find("nim-version:")
-    if at >= 0:
-      let version =
-        line[at + "nim-version:".len .. ^1].strip(chars = {' ', '\'', '"', '}'})
-      let wanted =
-        case job
-        of "linux-floor": floor
-        of "linux-devel": "devel"
-        else: nim
-      doAssert version == wanted,
-        "ci.yml job " & job & " uses Nim " & version & ", not " & wanted
-      pinned.add job
-  doAssert "linux-floor" in pinned, "ci.yml has no job linux-floor on the oldest Nim"
+const
+  Action = "uses: ./.github/actions/nim"
+  DefaultNim = "the default"
+  ActionVersion = "${{ steps.nim.outputs.version }}"
+  OtherWays =
+    ["setup-nim", "nim-version", "nim-lang", "nimlang", "nightlies", "choosenim"]
 
-proc checkReleaseNim(release, nim: string) =
-  ## Every `nim-<version>` of release.yml, the archive's name and its folder, is `nim`.
-  var found = false
-  for after in release.split("nim-")[1 .. ^1]:
-    var version = ""
-    if after.parseWhile(version, Digits + {'.'}) > 0:
-      doAssert version == nim,
-        "release.yml uses nim-" & version & ", the Dockerfile Nim " & nim
-      found = true
-  doAssert found, "release.yml names no Nim"
+proc setting(text, start: string): string =
+  ## What follows `start` on the first line that begins with it, indented or not, without quotes;
+  ## else "".
+  result = ""
+  for line in text.splitLines:
+    let entry = line.strip
+    if entry.startsWith(start):
+      result = entry[start.len .. ^1].strip(chars = {' ', '\'', '"'})
+      break
+
+proc settingsOf(action, version: string): string =
+  ## The lines action.yml has for `version`: a branch of its `case`, up to `;;`.
+  let parts = action.split("\n          " & version & ")\n")
+  doAssert parts.len == 2, ".github/actions/nim/action.yml does not list Nim " & version
+  result = parts[1].split(";;")[0]
+
+proc checkSources(action, dockerfile, floor: string) =
+  ## The action's default is the Dockerfile's Nim, and it knows the floor too.
+  let
+    nim = dockerfile.setting("ARG NIM_VERSION=")
+    default = action.setting("default: ")
+  doAssert default == nim, "action.yml has Nim " & default & ", the Dockerfile " & nim
+  doAssert action.settingsOf(floor).setting("NIM_SHA256_LINUX_X64=").len > 0,
+    "action.yml has no checksum of Nim " & floor & " for Linux"
+
+proc jobs(workflow: string): seq[tuple[name, body: string]] =
+  ## The jobs of a workflow, without its comments.
+  result = @[]
+  for line in workflow.split("\njobs:\n")[1].splitLines:
+    let code = line.split('#')[0].strip(leading = false)
+    # A job's name is the only key two spaces deep under `jobs`.
+    if code.len > 2 and code.startsWith("  ") and code[2] != ' ':
+      result.add (code.strip(chars = {' ', ':'}), "")
+    elif result.len > 0:
+      result[^1].body.add code & "\n"
+
+proc checkJob(where, body, version: string) =
+  ## The job gets Nim from the action, asking for `version` (`DefaultNim`: for none), and in no
+  ## other way. Its cache keys name the version the action reports.
+  for way in OtherWays:
+    doAssert way notin body, where & " gets Nim another way: `" & way & "`"
+  var used = 0
+  var id = ""
+  for step in body.split("\n      - "):
+    if Action in step:
+      inc used
+      id = step.setting("id: ")
+      let at = step.find("version:")
+      let asked =
+        if at >= 0:
+          step.substr(at + "version:".len).strip.split({'\n', '}'})[0].strip(
+            chars = {' ', '\'', '"'}
+          )
+        else:
+          DefaultNim
+      doAssert asked == version,
+        where & " asks for Nim `" & asked & "`, not `" & version & "`"
+  doAssert used == 1, where & " uses .github/actions/nim " & $used & " times, not once"
+  for line in body.splitLines:
+    if "key" in line and "nimcache" in line:
+      doAssert ActionVersion in line,
+        where & " has a cache key without the version: " & line.strip
+  if ActionVersion in body:
+    doAssert id == "nim", where & " reads the version of a step `nim` it does not have"
+
+proc checkJobs(ci, release, floor: string) =
+  ## Every job uses the action, except the two that need another Nim or bring their own.
+  var names: seq[string] = @[]
+  for (name, body) in ci.jobs:
+    let where = "ci.yml job " & name
+    names.add name
+    case name
+    of "linux-devel":
+      doAssert body.count("nim-version: 'devel'") == 1, where & " does not use devel"
+    of "container":
+      for way in OtherWays:
+        doAssert way notin body, where & " gets Nim another way: `" & way & "`"
+    of "linux-floor":
+      checkJob(where, body, floor)
+    else:
+      checkJob(where, body, DefaultNim)
+  doAssert "linux-floor" in names, "ci.yml has no job linux-floor on the oldest Nim"
+  for (name, body) in release.jobs:
+    checkJob("release.yml job " & name, body, DefaultNim)
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
@@ -103,19 +166,18 @@ proc main() =
   let dockerfile = page(folder / "Dockerfile")
   let ci = page(root / ".github" / "workflows" / "ci.yml")
 
-  var nim, nph = ""
-  for line in dockerfile.splitLines:
-    if line.startsWith("ARG NIM_VERSION="):
-      nim = line.split('=')[1].strip
-    elif line.startsWith("ARG NPH_VERSION="):
-      nph = line.split('=')[1].strip
+  let
+    nim = dockerfile.setting("ARG NIM_VERSION=")
+    nph = dockerfile.setting("ARG NPH_VERSION=")
   doAssert nim.len > 0, "the Dockerfile has no ARG NIM_VERSION"
   doAssert nph.len > 0, "the Dockerfile has no ARG NPH_VERSION"
   doAssert "nph/releases/download/v" & nph & "/" in ci,
     "ci.yml does not use nph " & nph & ", the Dockerfile does"
   let nimble = page(root / "nimDeflate.nimble")
-  checkNimVersions(ci, nim, nimble.nimbleFloor)
-  checkReleaseNim(page(root / ".github" / "workflows" / "release.yml"), nim)
+  let action = page(root / ".github" / "actions" / "nim" / "action.yml")
+  checkSources(action, dockerfile, nimble.nimbleFloor)
+  let release = page(root / ".github" / "workflows" / "release.yml")
+  checkJobs(ci, release, nimble.nimbleFloor)
   let readme = page(root / "README.md")
   checkReadmeFloor(readme, nimble.nimbleFloor)
 
