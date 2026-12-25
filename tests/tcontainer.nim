@@ -3,8 +3,9 @@
 ## Of CI's jobs, `linux-floor` uses the oldest Nim nimDeflate.nimble accepts, `linux-devel` uses
 ## devel, and every other job the container's Nim; so does release.yml. All but `linux-devel` get it
 ## from .github/actions/nim, whose version, release, addresses and checksums are the Dockerfile's,
-## also those only one of the two uses. That a checksum is the one of the file at either place,
-## only the download itself proves. Wherever README.md says `Requires Nim`, that floor is the next
+## also those only one of the two uses. The checksums of macOS and of Nim 2.2.0 stand in action.yml
+## alone and are compared with nothing here. That a checksum is the one of the file at either place,
+## only the download in CI proves. Wherever README.md says `Requires Nim`, that floor is the next
 ## word.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.

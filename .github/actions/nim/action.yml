@@ -97,13 +97,15 @@ runs:
         # archive holds one folder, nim-<version>.
         root="$dir/nim-$NIM_VERSION"
         if [ "$system" = Windows-X64 ]; then
-          "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$f")" -C "$(cygpath -w "$dir")"
+          set -- "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$f")" -C "$(cygpath -w "$dir")"
           bin=$(cygpath -w "$root/bin")
         else
           mkdir -p "$root"
-          tar -xJf "$f" -C "$root" --no-same-owner --strip-components=1
+          set -- tar -xJf "$f" -C "$root" --no-same-owner --strip-components=1
           bin="$root/bin"
         fi
+        # Compared again in the command that unpacks: no slip above can let another file through.
+        [ "$(sha256 < "$f")" = "$sum" ] && "$@" || fail "wrong checksum, or tar cannot unpack $f"
 
         for tool in nim atlas nimble; do
           [ -x "$root/bin/$tool" ] || fail "the archive of Nim $NIM_VERSION for $system has no $tool"
