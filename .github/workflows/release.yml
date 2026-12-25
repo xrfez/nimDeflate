@@ -1,0 +1,82 @@
+# A tag `v<version>` makes a DRAFT GitHub release with that version's section of CHANGELOG.md; a
+# person reads it and publishes it. The run fails, saying why, when the tag is not the version of
+# nimDeflate.nimble, when the changelog has no section for it or an empty one, or when the newest
+# CI run of the tagged commit has not ended green. It waits up to an hour for a run still going.
+# Only `gh` and the shell do the work: the token here can write to the repository, so no
+# third-party action gets near it. The job is skipped in a private repository, as in ci.yml.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write     # to create the draft release
+  actions: read       # to read the CI runs of the tagged commit
+
+jobs:
+  draft:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    timeout-minutes: 75                           # the hour of waiting, and the steps around it
+    defaults: { run: { shell: bash } }
+    steps:
+      - name: Check out the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh repo clone "$GITHUB_REPOSITORY" . -- --depth 1 --branch "$GITHUB_REF_NAME"
+      # The checksum is the one nim-lang.org publishes beside the archive.
+      - name: Install Nim
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=nim-2.4.4-linux_x64.tar.xz
+          curl -fsSLO "https://nim-lang.org/download/$archive"
+          curl -fsSLO "https://nim-lang.org/download/$archive.sha256"
+          sha256sum --check --strict "$archive.sha256"
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/nim-2.4.4/bin" >> "$GITHUB_PATH"
+      - name: Take the notes from the changelog
+        run: |
+          nim c --hints:off --warnings:off -o:"$RUNNER_TEMP/changelog" tools/changelog.nim
+          "$RUNNER_TEMP/changelog" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      # A run can take a moment to be listed when the tag is pushed with its branch.
+      - name: Wait for CI of the tagged commit to end green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPEAR_SECONDS: 300
+          WAIT_SECONDS: 3600
+          POLL_SECONDS: 30
+        run: |
+          commit=$(git rev-parse HEAD)
+          SECONDS=0
+          while true; do
+            run=$(gh run list --workflow CI --commit "$commit" --limit 1 \
+              --json status,conclusion,url --jq '.[] | "\(.status):\(.conclusion) \(.url)"')
+            read -r state url <<< "$run"
+            case "$state" in
+              completed:success)
+                echo "CI ended green: $url"
+                break ;;
+              completed:*)
+                echo "::error::The newest CI run of $commit ended '${state#*:}', not green: $url"
+                exit 1 ;;
+              "")
+                if (( SECONDS >= APPEAR_SECONDS )); then
+                  echo "::error::CI has no run for $commit. A push that changes only CHANGELOG.md" \
+                    "starts none: start CI by hand on this commit, then run this job again."
+                  exit 1
+                fi ;;
+              *)
+                if (( SECONDS >= WAIT_SECONDS )); then
+                  echo "::error::CI of $commit has not ended after $WAIT_SECONDS s: $url"
+                  exit 1
+                fi ;;
+            esac
+            sleep "$POLL_SECONDS"
+          done
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag
+          --title "nimDeflate ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"

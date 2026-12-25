@@ -132,12 +132,12 @@ jobs:
           restore-keys: nimcache-linux32-2.4.4-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
-      # tdeps, tformat, tfuzztool and ttester check the tools, not the library: the other jobs run
-      # them. tpages compiles the pages' examples for the host, not for 32 bits: the Linux job does
+      # tchangelog, tdeps, tformat, tfuzztool and ttester check the tools, not the library: the
+      # other jobs run them. tpages compiles the pages' examples for the host, not for 32 bits: the Linux job does
       # that already.
       - name: Tests as a 32-bit program
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
 
   # The oldest Nim that nimDeflate.nimble accepts, exactly: the promise to a program that has
@@ -156,7 +156,7 @@ jobs:
       # a Nim older than the main job's must compile them too.
       - name: Tests on the oldest Nim
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names
 
   # The Nim to come, to hear of a break before its release. It may fail: the run stays green.
@@ -175,7 +175,7 @@ jobs:
       # too, so a break in them shows on devel.
       - name: Tests on Nim devel
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names
 
   # For programs built with `nim cpp`: a C++ compiler refuses C that a C compiler lets pass.
@@ -192,7 +192,7 @@ jobs:
       # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
       - name: Tests built as C++
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|tpages|ttester)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--backend:cpp'
 
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
