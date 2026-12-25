@@ -35,10 +35,22 @@ let packed = gzip(toOpenArray(cast[ptr UncheckedArray[byte]](p), 0, len - 1))
   bytes](../limits.md#what-a-status-means).
 - **Decoding returns a result, not the bytes.** Take `data` for bytes or `toString` for text.
   Compressing returns `seq[byte]`.
-- **Levels are 0 to 9.** There is no -1 (leave `level` out) and no -2 (Huffman only). Check a
+- **Levels are 0 to 9.** `NoCompression`, `BestSpeed` and `BestCompression` are 0, 1 and 9.
+  There is no -1 (leave `level` out) and no -2 (Huffman only). Check a
   [level from your settings](../limits.md#common-mistakes) before the call.
 - **The compressed bytes differ.** A test that compares them with stored output of zippy or
   qippy breaks; [compare what they decode to](../stability.md#a-test-that-holds).
+- **`gunzip` returns every member of a [gzip file](gzip.md).** As of zippy 0.10.20, two equal
+  members give only the first, as success, and two different ones are refused. As of qippy
+  0.2.5, two or three equal members give only the first, as success; two different ones, or an
+  empty first member, are refused. A limit sized for one member can now give `isTooLong`.
+- **There is no public checksum call.** zippy has `zippy/crc` and `zippy/adler32`. A program
+  that writes PNG or ZIP chunks keeps theirs or takes a checksum package.
+
+## While you import both
+
+`dfGzip` and `dfZlib` exist in zippy and here, so `let f = dfGzip` is ambiguous. Write
+`CompressedDataFormat.dfGzip` for theirs or `DeflateFormat.dfGzip` for ours.
 
 ## Before and after
 
@@ -73,6 +85,7 @@ doAssert decoded.ok and decoded.toString == "hello", "gzip round trip"
 
 - You read or write ZIP or tar archives. zippy and qippy have calls for them;
   nimDeflate has none.
-- Speed matters more to you than a required limit and a status. zippy and qippy compress
-  faster. Measure on your own data.
+- Speed matters more to you than a required limit and a status. zippy and qippy both
+  compress faster on most data, often to larger output; qippy also decodes text faster.
+  Measure on your own data.
 - You do not want to change your calls. nimDeflate has no calls shaped like theirs.
