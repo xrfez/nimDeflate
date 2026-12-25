@@ -28,7 +28,8 @@ proc encodeBlocks[T; D: string | seq[byte]](
       w.put(dst, ord(stop == src.len), 1)
       w.store(dst, src, start, stop)
     else:
-      let tokens = history.tokenize(src, start, level)
+      var tokens = initTokens(start, src.len - start)
+      history.tokenize(tokens, src, src.len, level)
       stop = tokens.stop
       w.put(dst, ord(stop == src.len), 1)
       w.compress(dst, src, start, tokens)

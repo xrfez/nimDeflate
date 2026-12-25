@@ -205,12 +205,24 @@ proc addMatch(tokens: var Tokens, m: Match) =
     distSymbol: uint8(distance),
   )
 
-proc tokenize*[T](h: var History[T], src: openArray[byte], start, level: int): Tokens =
-  let room = min(BlockTokens + MaxMatch, src.len - start)
-  result = Tokens(items: newSeqOfCap[Token](room))
+func initTokens*(start, size: int): Tokens =
+  ## An empty block that begins at `start`, with `size` bytes of source from there on.
+  let room = min(BlockTokens + MaxMatch, size)
+  result = Tokens(items: newSeqOfCap[Token](room), stop: start)
   result.symbolCounts[256] = 1 # end of block
-  var pos = start
-  while pos < src.len and result.items.len < BlockTokens:
+
+proc tokenize*[T](
+    h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
+) =
+  ## Adds tokens for the source from `tokens.stop` on. Ends when the block is full or
+  ## the next step would start at `bound` or later. `bound` is at most `src.len`.
+  ##
+  ## A step is one pass of the outer loop: at most 255 literals and one match, whole
+  ## or not at all. It reads up to 513 bytes from its start. If `src` is only the
+  ## first part of the source, a `bound` that leaves each step 514 bytes gives the
+  ## tokens the whole source would, and one byte that tells the block is not the last.
+  var pos = tokens.stop
+  while pos < bound and tokens.items.len < BlockTokens:
     var best = h.longest(src, pos, SearchDepth[level])
     # Emit one literal when waiting buys a longer match at the next byte.
     while best.length > 1 and best.length < LazyLimit[level]:
@@ -222,17 +234,17 @@ proc tokenize*[T](h: var History[T], src: openArray[byte], start, level: int): T
       let next = h.longest(src, pos + 1, depth)
       if next.length <= best.length:
         break
-      result.addLiteral(src[pos])
+      tokens.addLiteral(src[pos])
       inc pos
       best = next
     if best.length == 1:
-      result.addLiteral(src[pos])
+      tokens.addLiteral(src[pos])
     else:
-      result.addMatch(best)
+      tokens.addMatch(best)
       if level <= FastLevel and best.length > LongRun and best.distance <= MaxPeriod:
         h.indexed = pos + best.length - RunEnd
     pos += best.length
-  result.stop = pos
+  tokens.stop = pos
 
 func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   ## Bit cost of these tokens under `lit` and `dist`, extra bits included.

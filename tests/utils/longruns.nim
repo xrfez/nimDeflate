@@ -2,11 +2,19 @@
 ## to 3. `tdeflate` checks the matches found behind the runs, `tzlib` the streams.
 
 import std/[importutils, random]
-from nimDeflate/private/deflatekernel import initHistory, tokenize
+from nimDeflate/private/deflatekernel import
+  History, Tokens, initHistory, initTokens, tokenize
 
 const
   Window* = 32768 ## farthest distance of a match
   MotifSize* = 40 ## bytes in the motif that comes back behind the runs
+
+proc tokenBlock*[T](
+    h: var History[T], src: openArray[byte], start, level: int
+): Tokens =
+  ## The tokens of the block that begins at `start`, found in one call.
+  result = initTokens(start, src.len - start)
+  h.tokenize(result, src, src.len, level)
 
 proc randomBytes(count, seed: int): seq[byte] =
   # Never zero, so that nothing here matches the runs of zeros.
@@ -41,7 +49,7 @@ proc runAtBlockEnd*(level: int): tuple[data: seq[byte], stop: int] =
   var history = initHistory[int32](random.len, level)
   # A block of random bytes ends in two literals. A zero and a match take their
   # place: the run starts two bytes before the end of that block.
-  let first = history.tokenize(random, 0, level)
+  let first = history.tokenBlock(random, 0, level)
   privateAccess(typeof(first))
   let start = first.stop - 2
   var data = random[0 ..< start]
