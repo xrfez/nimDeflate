@@ -68,26 +68,7 @@ from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
 from nimDeflate/private/deflatekernel {.all.} import
   BlockTokens, LenBase, LongRun, Tokens, initHistory, initTokens, longest, tokenize
-import utils/longruns
-
-proc noise(n: int): seq[byte] =
-  var state = 12345'u32
-  result = newSeq[byte](n)
-  for b in result.mitems:
-    state = state * 1664525'u32 + 1013904223'u32
-    b = byte(state shr 24)
-
-proc pages(n: int): seq[byte] =
-  result = newSeqOfCap[byte](n)
-  var row = 0
-  while result.len < n:
-    let line =
-      "BT /F1 10 Tf 36 " & $(750 - row mod 60 * 12) & " Td (Row " & $row & "  " &
-      $(row * 37) & ".00) Tj ET\n"
-    for c in line:
-      result.add c.byte
-    inc row
-  result.setLen(n)
+import utils/[bytefixtures, longruns]
 
 const HeaderCounts = [
   0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 9, 1, 1, 9, 1, 9, 1, 1, 5, 9, 1,
@@ -640,22 +621,6 @@ proc checkRunOverBlockEnd() =
     doAssert lastMatch(data, level) == (MotifSize, 1001 + MotifSize),
       "motif in the next block, level " & $level
     discard check(data, level)
-
-proc chainOfMatches(literals: int): seq[byte] =
-  ## Ends with a step of `literals` literals and a match of 258 bytes: from each
-  ## position to the next the longest match grows, by one byte until the last.
-  ## The shorter a match, the nearer its source, so that the first one, of three
-  ## bytes, is in reach at level 4 and up.
-  let target = noise(literals + 258 + 40)
-  for i in countdown(literals, 0):
-    let length =
-      if i == literals:
-        258
-      else:
-        i + 3
-    result.add target.toOpenArray(i, i + length - 1)
-    result.add target[i + length] xor 255
-  result.add target
 
 proc blocksInPieces(data: seq[byte], level, first, growth, ahead: int): seq[Tokens] =
   ## The tokens of each block, when `first` bytes are visible in the first call and
