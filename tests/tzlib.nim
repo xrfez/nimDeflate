@@ -1,6 +1,7 @@
-## All six Nim readers decode streams made by zlib. zlib reads each Nim writer's output to
-## the exact end. Cut and changed streams of both writers get the same verdict from zlib
-## and from us. For an accepted stream both readers match zlib's data and bytes used.
+## All six whole-buffer readers, and `feed` in several cuts, decode streams made by zlib.
+## zlib reads each Nim writer's output to the exact end. Cut and changed streams of both writers
+## get the same verdict from zlib and from us. For an accepted stream every reader matches
+## zlib's data and bytes used.
 ## The script marks refusal with `used` zero, including trailing bytes in exact mode.
 ## On refusal the growing reader must contain zlib's entire decoded prefix. The fixed
 ## reader matches that prefix up to its written length and may fall short on `isTooLong`.
@@ -12,8 +13,12 @@
 ## Each reader's refused comparison failed when its first byte was changed on failure.
 ## The fixed comparison also failed when the reader reported one fewer byte on failure.
 ## Removing either gzip trailer check (CRC or length) let a bad Nim-written stream through.
+## `feed` alone failed ("in pieces of ...") with a changed output byte, `used` moved by 3
+## for a zlib trailer, any zlib checksum accepted, or another status for a bad code table.
+## Without an end for an empty header it "asked for input after final", and with `total`
+## one too high it gave "total 1 after 0 bytes".
 ## `writeBytes` of an empty blob failed under `nim asan` with
-## "applying zero offset to null pointer".
+## "applying zero offset to null pointer", and so did `readPieces` without `taken < stop`.
 
 import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
 import nimDeflate
@@ -97,6 +102,55 @@ proc readFixed(
   else:
     result = inflateInto(stream, dst)
 
+proc readPieces(
+    stream: openArray[byte], limit, window: int, piece, room: Positive
+): Inflated =
+  ## The stream through `feed`, `piece` bytes of input and `room` bytes of output at a
+  ## time. `final` comes with the last piece.
+  let format =
+    if window == 31:
+      dfGzip
+    elif window < 0:
+      dfRaw
+    else:
+      dfZlib
+  var s = initInflater(format, limit)
+  var dst = newSeq[byte](room)
+  var data: seq[byte] = @[]
+  var taken = 0
+  var stop = min(piece, stream.len)
+  var r = FeedResult(state: fsNeedInput)
+  while r.state != fsDone:
+    let final = stop == stream.len
+    if taken < stop:
+      r = s.feed(stream.toOpenArray(taken, stop - 1), dst, final)
+    else: # an empty stream may have no storage to take a view of
+      r = s.feed([], dst, final)
+    taken += r.consumed
+    if r.written > 0:
+      let before = data.len
+      data.setLen(before + r.written)
+      copyMem(addr data[before], addr dst[0], r.written)
+    doAssert r.total == data.len, "total " & $r.total & " after " & $data.len & " bytes"
+    if r.state == fsNeedInput:
+      doAssert taken < stream.len, "feed asked for input after final"
+      stop = min(taken + piece, stream.len)
+  result = Inflated(status: r.status, data: data, used: int(r.used))
+
+iterator inPieces(
+    stream: openArray[byte], limit, size, window: int
+): (string, Inflated) =
+  ## Every stream in thirds, with room for a fifth of its `size` bytes. A short one also
+  ## a byte at a time on either side, and in small pieces that are no fraction of it.
+  var cuts = @[(stream.len div 3 + 1, size div 5 + 1)]
+  if stream.len + size <= 4096:
+    cuts.add [(1, 4096), (4096, 1), (7, 61)]
+  for (piece, room) in cuts:
+    yield (
+      " in pieces of " & $piece & " into " & $room,
+      readPieces(stream, limit, window, piece, room),
+    )
+
 proc checkReaders(f: File, input: Sample) =
   const Windows = [9, -9, 10, -10, 11, -11, 12, -12, 13, -13, 14, -14, 15, -15, 31]
   for level in 0 .. 9:
@@ -109,6 +163,9 @@ proc checkReaders(f: File, input: Sample) =
         let grown = readGrowing(stream, size, window)
         doAssert grown.status == isOk, label & " growing " & $grown.status
         doAssert grown.used == stream.len and grown.data == input.data, label
+        for (cuts, read) in inPieces(stream, size, size, window):
+          doAssert read.status == isOk, label & cuts & " " & $read.status
+          doAssert read.used == stream.len and read.data == input.data, label & cuts
         var dst = newSeq[byte](size)
         let fixed = readFixed(stream, dst, window)
         doAssert fixed.status == isOk, label & " fixed " & $fixed.status
@@ -142,6 +199,21 @@ proc writeStreams(f: File, input: Sample) =
       f.writeBlob(bytes.toOpenArray(1, bytes.high))
       f.writeBlob(text.toOpenArrayByte(1, text.high))
 
+proc checkGrown(
+    decoded: Inflated, used: int, data, stream: openArray[byte], context: string
+) =
+  ## A reader whose limit covers all output, against zlib's `used` and `data`.
+  # The script marks refusal with `used` zero, including trailing bytes in exact mode.
+  doAssert decoded.ok == (used != 0),
+    context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
+  if decoded.ok:
+    doAssert decoded.used == used and decoded.data == data,
+      context & " input " & $stream
+  else:
+    # zlib loses the output of the call that raises.
+    doAssert decoded.data.len >= data.len and decoded.data[0 ..< data.len] == data,
+      context & " " & $decoded.status & " prefix " & $data.len & " input " & $stream
+
 proc checkDamage(f: File, window: int, label: string) =
   for i in 0 ..< 10:
     let stream = f.readBlob()
@@ -151,8 +223,12 @@ proc checkDamage(f: File, window: int, label: string) =
     let limit = max(data.len, 1024 * 1024)
     let decoded = readGrowing(stream, limit, window)
     let context = label & " mutation " & $i
-    doAssert decoded.ok == (used != 0),
-      context & " " & $decoded.status & " zlib used " & $used & " input " & $stream
+    checkGrown(decoded, used, data, stream, context)
+    for (cuts, read) in inPieces(stream, limit, data.len, window):
+      checkGrown(read, used, data, stream, context & cuts)
+      doAssert read.status == decoded.status and read.used == decoded.used and
+        read.data == decoded.data,
+        context & cuts & " " & $read.status & " input " & $stream
     # zlib's data for a refused stream may be short, and a buffer of that size
     # is isTooLong, which hides a check the fixed reader skipped.
     var dst = newSeq[byte](decoded.data.len)
@@ -160,16 +236,9 @@ proc checkDamage(f: File, window: int, label: string) =
     doAssert fixed.ok == (used != 0),
       context & " fixed " & $fixed.status & " zlib used " & $used & " input " & $stream
     if decoded.ok:
-      doAssert decoded.used == used and decoded.data == data,
-        context & " input " & $stream
       doAssert fixed.used == used and fixed.written == data.len and dst == data, context
     else:
-      # The script marks refusal with `used` zero, including trailing bytes in exact mode.
-      # zlib loses the output of the call that raises. The growing reader compares the
-      # entire prefix because its limit covers it. The fixed reader compares the overlap
-      # and may fall short on `isTooLong`.
-      doAssert decoded.data.len >= data.len and decoded.data[0 ..< data.len] == data,
-        context & " " & $decoded.status & " prefix " & $data.len & " input " & $stream
+      # The fixed reader compares the overlap and may fall short on `isTooLong`.
       let n = min(fixed.written, data.len)
       doAssert n == data.len or fixed.status == isTooLong,
         context & " fixed " & $fixed.status & " wrote " & $n & " of " & $data.len &
@@ -177,18 +246,22 @@ proc checkDamage(f: File, window: int, label: string) =
       doAssert dst[0 ..< n] == data[0 ..< n],
         context & " fixed " & $fixed.status & " prefix " & $n & " input " & $stream
 
-proc checkWritten(f: File, input: Sample, label: string) =
+proc checkWritten(f: File, input: Sample, window: int, label: string) =
   for path in ["return", "append bytes", "append string"]:
+    let stream = f.readBlob()
     let used = f.readCount()
     let data = f.readBlob()
     doAssert used > 0 and data == input.data, label & " " & path
+    for (cuts, read) in inPieces(stream, data.len, data.len, window):
+      doAssert read.ok and read.used == used and read.data == data,
+        label & " " & path & cuts & " " & $read.status
 
 proc checkWriters(f: File, input: Sample) =
   for level in 0 .. 9:
     let label = input.name & " level " & $level
     for window in [15, -15, 31]:
       let format = label & " window " & $window
-      f.checkWritten(input, format)
+      f.checkWritten(input, window, format)
       if input.mutate:
         for writer in ["Nim", "zlib"]:
           f.checkDamage(window, format & " " & writer)

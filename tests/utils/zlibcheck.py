@@ -4,11 +4,11 @@ is a little-endian uint32 length followed by that many bytes.
 Return 750 streams (levels 0..9, five strategies, window bits 9..15,
 wrapped then raw, then one gzip stream with window 31). Then decode the Nim
 streams in order (levels 0..9, zlib then raw then gzip, return value then byte
-and string appends). Each reply
-gives the bytes used (little-endian uint32, zero on rejection) and an output
+and string appends). Each stream goes back as a blob with its reply after it: the
+bytes used (little-endian uint32, zero on rejection) and an output
 blob; for a rejected stream the blob is what zlib gave before it stopped.
 With the flag set, follow each triple of replies with ten damaged streams from
-each writer (Nim then zlib), each with its own reply.
+each writer (Nim then zlib), sent the same way.
 """
 
 import random
@@ -60,13 +60,13 @@ def decode(stream, window, exact):
 
 def reply(out, stream, window, *, exact=True):
     used, data = decode(stream, window, exact)
+    write_blob(out, stream)
     out.write(struct.pack("<I", used))
     write_blob(out, data)
 
 
 def damage(out, stream, window, rng):
     def send(changed):
-        write_blob(out, changed)
         # The appended nonzero byte is trailing for both wrappers.
         reply(out, changed, window, exact=window > 0)
 
