@@ -4,7 +4,8 @@
 ##
 ## Changes that were seen to fail: a `LongRun` of 192 in
 ## src/nimDeflate/private/deflatekernel.nim changed levels 1 to 3 and the `Deflater` at
-## level 1; one changed byte of the data failed "the test's own data differs".
+## level 1; one changed byte of the data failed "the test's own data differs". With no
+## block given the fixed codes, "short" failed (and no other input here does that alone).
 
 import nimDeflate
 import nimDeflate/crc32
@@ -86,9 +87,13 @@ for level in 0 .. 9:
   check("level " & $level, deflateRaw(data, level), RawCrc[level])
 check("level 6, zlib", deflate(data, 6), ZlibCrc)
 check("level 6, gzip", gzip(data, 6), GzipCrc)
+# Too short for a block with its own codes to pay: a fixed block.
+const Short = "a tile of the map, a tile of the row"
+check("short", deflateRaw(Short.toOpenArrayByte(0, Short.high), 6), 2890123281'u32)
 for level in [1, 9]:
   check("level " & $level & ", Deflater", inPieces(data, level), RawCrc[level])
 
 doAssert wrong.len == 0,
   "the compressor's bytes changed; if that was meant, put the new numbers here and a " &
-    "line in CHANGELOG.md" & wrong
+    "line in CHANGELOG.md; if only some builds fail, those builds differ: do not " &
+    "change the numbers" & wrong

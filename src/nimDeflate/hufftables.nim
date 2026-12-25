@@ -40,16 +40,12 @@ const
     12, 12, 13, 13,
   ]
 
-proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} =
-  ## Builds the decoding tables for the code lengths `lens`. False when the set
-  ## is over-subscribed or incomplete; `single` lets one code of one bit pass
-  ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
-  ## What `h` held before does not matter, so it may be uninitialised. After false it
-  ## must not be used.
-  when defined(nimDeflateSanitize):
+when defined(nimDeflateSanitize):
+  proc fillWrong(h: var Huff) =
     # The sanitizer run alone starts every table from wrong entries, each one valid to
-    # read: a lookup of an entry that this call and `buildWide` did not set then gives
-    # a wrong result, which the tests see, in any block and in either decoder.
+    # read: a lookup of an entry that `build` and `buildWide` did not set then gives a
+    # wrong result nearly always (symbol 0 in one bit is right by chance in a few small
+    # codes), which the tests see, in any block and in either decoder.
     for entry in h.count.mitems:
       entry = 0xFFFF
     for entry in h.symbol.mitems:
@@ -59,6 +55,15 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
       h.wide[j] = (0xAA'u32 shl 16) or KindLiteral or 1 # the literal 0xAA in one bit
     h.mask = 1023
     h.sparse = true
+
+proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} =
+  ## Builds the decoding tables for the code lengths `lens`. False when the set
+  ## is over-subscribed or incomplete; `single` lets one code of one bit pass
+  ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
+  ## What `h` held before does not matter, so it may be uninitialised. After false it
+  ## must not be used.
+  when defined(nimDeflateSanitize):
+    h.fillWrong
   # Only what a lookup can reach is reset. Clearing all of `h`, nearly 7 KB for each
   # of a block's three tables, took a tenth of the time of a 128-byte stream.
   reset h.count

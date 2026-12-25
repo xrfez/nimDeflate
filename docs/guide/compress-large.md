@@ -76,10 +76,10 @@ proc send(s: var Deflater, message: string, wire: var seq[byte]) =
   var at = 0 # message[at .. ^1] is still to be compressed
   while at < message.len:
     let r = s.feed(message.toOpenArray(at, message.high), output)
-    if r.state == fsDone:
-      raise newException(ValueError, "the stream has ended")
     at += r.consumed
     wire.add output.toOpenArray(0, r.written - 1)
+    if r.state == fsDone:
+      raise newException(ValueError, "the stream has ended")
   var state = fsNeedOutput
   while state == fsNeedOutput:
     let r = s.flush(output) # again with fresh room, until it is through
@@ -102,4 +102,5 @@ block: # checks of this page: not needed in your program
 ```
 
 Each flush makes the stream larger, so flush only where somebody waits, never for a file; with
-nothing new it writes nothing. The stream still ends with `final`.
+nothing new it writes nothing but a header that is not out yet. The stream still ends with
+`final`.
