@@ -51,7 +51,8 @@ func drop*(rd: var Reader, n: int) {.inline.} =
 
 proc getBits*(rd: var Reader, src: openArray[byte], n: int, v: var int): bool =
   ## Reads `n` (0 to 16) bits; false when the input is short.
-  rd.refill(src)
+  if rd.cnt < n:
+    rd.refill(src)
   result = rd.cnt >= n
   if result:
     v = int(rd.buf and ((1'u64 shl n) - 1))

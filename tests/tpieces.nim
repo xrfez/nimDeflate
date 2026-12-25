@@ -14,8 +14,9 @@
 ## checksum is ok".
 ## omitted `outcome: isTruncated` on the paused `FeedResult`
 ## (src/nimDeflate/pieces.nim, `feed`): "$ of a paused result holds isOk".
-## Setting `used` while a header is read failed `headerUsed`: for gzip "cut at 1:
-## used 1" (src/nimDeflate/pieces.nim, `feedGzipHeader`), and for zlib the same
+## Setting `used` while a header is read failed: for gzip `headerUsed`, "cut at 1:
+## used 1" (src/nimDeflate/pieces.nim, `feedGzipHeader`), and for zlib
+## `headerFailures`, "compression method: validated the first header byte alone"
 ## (`feedZlibField`).
 
 import std/[assertions, os, osproc, sequtils, strutils, typetraits]

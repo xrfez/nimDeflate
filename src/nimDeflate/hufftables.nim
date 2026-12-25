@@ -1,5 +1,7 @@
 ## Builds the Huffman decoding tables for dynamic and fixed Deflate blocks.
 
+import std/bitops
+
 const
   FastBits = 10 ## the most bits a first-level table is indexed with
   MaxBits* = 15 ## the maximum Deflate code length in bits
@@ -40,12 +42,19 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
   ## Builds the decoding tables for the code lengths `lens`. False when the set
   ## is over-subscribed or incomplete; `single` lets one code of one bit pass
   ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
-  h = Huff()
+  ## What `h` held before does not matter, so it may be uninitialised. After false it
+  ## must not be used.
+  # Only what a lookup can reach is reset. Clearing all of `h`, nearly 7 KB for each
+  # of a block's three tables, took a tenth of the time of a 128-byte stream.
+  reset h.count
   for l in lens:
     inc h.count[l]
   if h.count[0].int == lens.len:
+    # no codes at all: nothing decodes
     h.sparse = true
-    return true # no codes at all: nothing decodes
+    h.mask = 0
+    h.fast[0] = 0
+    return true
   var left = 1
   for l in 1 .. MaxBits:
     left = left * 2 - h.count[l].int
@@ -59,6 +68,8 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
     dec longest
   let size = 1 shl min(longest, FastBits)
   h.mask = uint64(size - 1)
+  for j in 0 ..< size:
+    h.fast[j] = 0
   var offs: array[MaxBits + 2, int]
   var next: array[MaxBits + 2, int] # the first canonical code of each length
   var code = 0
@@ -74,9 +85,7 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
       let c = next[l]
       inc next[l]
       if l <= FastBits:
-        var rev = 0
-        for i in 0 ..< l:
-          rev = rev or (((c shr i) and 1) shl (l - 1 - i))
+        let rev = int(reverseBits(c.uint16) shr (16 - l))
         let entry = (sym shl 4) or l
         var j = rev
         while j < size:

@@ -76,6 +76,9 @@ const
     ## what is asked for a literal; the limit and the input's bound may allow less
   CarefulRun = 32 ## symbols decoded carefully after the fast loop first made no progress
   CarefulMax = 4096 ## the most, the run doubling each time it makes none again
+  SymbolBits = MaxBits + 5 + MaxBits + 13
+    ## the most bits the careful loop takes for one symbol: a match's length code and
+    ## extra bits, then its distance code and extra bits
 
 func describe*(s: InflateStatus): string {.raises: [].} =
   ## Returns a short English description of `s`, to show a person or write to a
@@ -158,7 +161,8 @@ proc inflateCodes(
         run = min(run * 2, CarefulMax)
       else:
         run = CarefulRun
-    rd.refill(src)
+    if rd.cnt < SymbolBits:
+      rd.refill(src)
     var sym = lit.decodeSym(rd)
     if sym < 0:
       return (if sym == -1: isTruncated else: isBadCode)
@@ -229,14 +233,15 @@ proc readDynamic(
     if not rd.getBits(src, 3, v):
       return isTruncated
     cl[ClOrder[i]] = v.uint8
-  var clh: Huff
+  var clh {.noinit.}: Huff
   if not clh.build(cl, false):
     return isBadTable
   var lens: array[286 + 30, uint8]
   let total = hlit + hdist
   var idx = 0
   while idx < total:
-    rd.refill(src)
+    if rd.cnt < MaxBits:
+      rd.refill(src)
     let sym = clh.decodeSym(rd)
     if sym < 0:
       return (if sym == -1: isTruncated else: isBadCode)
@@ -370,7 +375,8 @@ proc decodeBlocks*(
       of 1:
         st = inflateCodes(src, rd, dst, limit, o, start, FixedLit, FixedDist)
       of 2:
-        var lit, dist: Huff
+        # `build` sets every entry that is read; clearing them first is wasted work
+        var lit {.noinit.}, dist {.noinit.}: Huff
         st = readDynamic(src, rd, lit, dist)
         if st == isOk:
           st = inflateCodes(src, rd, dst, limit, o, start, lit, dist)

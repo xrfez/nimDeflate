@@ -5,8 +5,9 @@
 - Nim 2.2.0 or newer is enough, down from 2.4.2. Decoding in a `const` still needs Nim 2.4.
 - Levels 1 to 3 compress a short pattern repeated for more than 64 bytes faster: zeros about
   four times as fast, narrow areas of one RGB color up to twice as fast, wide ones more.
-- `gunzip`, `inflate` and `inflateRaw` unpack data that did not compress faster,
-  with about half the peak memory.
+- `gunzip`, `inflate` and `inflateRaw` are faster on data that did not compress,
+  with about half the peak memory, not counting the input.
+- Streams of about 128 bytes unpack about 15% faster.
 
 ## 0.6.0 (2026-12-25)
 

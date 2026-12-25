@@ -43,6 +43,11 @@
 ## code, the check against the generator's longest code failed.
 ## Keeping the mask but filling all 1024 entries in `build` or `buildWide` failed
 ## "build filled past the mask" or "buildWide filled past the mask", respectively.
+## `build` resets only what a lookup reaches, and `reusedTables` failed without each part:
+## `reset h.count` ("a used table is refused"), the loop that clears `fast` or
+## `h.fast[0] = 0` ("an entry differs in a used table"), `h.mask = 0` ("mask differs in a
+## used table"). With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
+## against the `isOk` of the reference.
 ##
 ## Runs alone: one check measures time
 
@@ -376,6 +381,72 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
     "an unfilled entry was read"
 
+proc reusedTables() =
+  ## A table that held anything before gives the lookups of a new one.
+  const Garbage = 0xFFFF'u16
+  let sets = {
+    "short codes": chainLens(toSeq(0 .. 7), 7, 30),
+    "long codes": chainLens(toSeq(0 .. 15), 15, 30),
+    "one code": @[0, 1, 0],
+    "no code": @[0, 0, 0],
+  }
+  for (name, lens) in sets:
+    for isDist in [false, true]:
+      var fresh = Huff()
+      var used = Huff(mask: 1023, sparse: lens.countIt(it > 0) > 1)
+      for entry in used.count.mitems:
+        entry = Garbage
+      for entry in used.symbol.mitems:
+        entry = Garbage
+      for j in 0 ..< used.fast.len:
+        used.fast[j] = 1
+        used.wide[j] = 1
+      let bytes = lens.mapIt(it.uint8)
+      doAssert fresh.build(bytes, true), name & ": a new table is refused"
+      doAssert used.build(bytes, true), name & ": a used table is refused"
+      fresh.buildWide(isDist)
+      used.buildWide(isDist)
+      let last = fresh.mask.int
+      let codes = lens.countIt(it > 0)
+      doAssert used.mask == fresh.mask, name & ": mask differs in a used table"
+      doAssert used.count == fresh.count and used.sparse == fresh.sparse and
+        used.symbol[0 ..< codes] == fresh.symbol[0 ..< codes] and
+        used.fast[0 .. last] == fresh.fast[0 .. last] and
+        used.wide[0 .. last] == fresh.wide[0 .. last],
+        name & ": an entry differs in a used table"
+
+proc longestSymbols() =
+  ## A match of 48 bits, the most there can be, met with every count of bits that the
+  ## careful loop can hold: each literal of one bit before it takes one more away.
+  let lens = chainLens(
+    [97, 285, 256, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 284],
+    MaxBits,
+    286,
+  )
+  let distLens =
+    chainLens([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 29], MaxBits, 30)
+  let codes = codesOf(lens)
+  let distCodes = codesOf(distLens)
+  for literals in 0 .. 63:
+    var w = BitWriter()
+    w.dynamicHeader(lens, distLens)
+    w.putCode(codes[97], lens[97])
+    for _ in 0 ..< 128: # so far that the longest distance is valid
+      w.putCode(codes[285], lens[285])
+      w.putCode(distCodes[0], distLens[0])
+    # less than 258 bytes of room from here on: the fast loop does not run
+    for _ in 0 ..< literals:
+      w.putCode(codes[97], lens[97])
+    w.putCode(codes[284], lens[284])
+    w.put(0, 5) # 227 bytes
+    w.putCode(distCodes[29], distLens[29])
+    w.put(8191, 13)
+    w.putCode(codes[256], lens[256])
+    let size = 1 + 128 * 258 + literals + 227
+    let status = sameResults(w.finish(), size, literals, raw = true)
+    doAssert status == isOk,
+      "a match of 48 bits after " & $literals & " literals: " & $status
+
 proc checkDecoders() =
   ## The wrong decoder table in docs/limits.md rests on these results.
   ## Expecting isBadHeader for zlib in the raw column breaks the fixed-buffer check.
@@ -401,6 +472,8 @@ proc checkDecoders() =
         doAssert gunzipInto(stream, dst).status == want[row][2]
 
 proc main*() =
+  reusedTables()
+  longestSymbols()
   block round_trips:
     roundTrip(@[])
     roundTrip(@[42'u8])
