@@ -2,9 +2,12 @@
 
 A small upload can decode to far more than your disk holds, and it can be damaged or cut.
 The program below writes at most 100 MB per upload and keeps a file only when the whole
-stream has passed its checks. `receive` asks `body` for one chunk at a time and holds that
-chunk and one buffer of 64 KiB. Your server's chunks go in as `body`: an iterator that
-yields each piece as it reads it from the request.
+stream has passed its checks. For each upload it holds one chunk, one buffer of 64 KiB and a
+decoder of at most 48 KiB.
+
+Your server's chunks go in as `body`, an iterator that reads them from the request. It must
+wait until a chunk has arrived: while it yields `""`, the loop spins. A server that calls you
+for each chunk cannot use an iterator: see [the program that takes one call each](http.md).
 
 ```nim
 import std/[os, strutils, syncio]
@@ -45,39 +48,32 @@ proc receive(body: iterator (): string, target: string): InflateStatus =
   if result == isOk:
     moveFile(part, target)
 
-var taken = 0 # chunks asked of the bodies below
-
-proc arriving(data: string, times = 1): iterator (): string =
-  ## A body of `data`, `times` over, in chunks of 0, 1, 7 and up to 4096 bytes.
-  result = iterator (): string =
-    for _ in 1 .. times:
-      var at = 0
-      while at < data.len:
-        let n = min([0, 1, 7, 4096][taken mod 4], data.len - at)
-        inc taken
-        yield data[at ..< at + n]
-        at += n
-
-proc refused(body: iterator (): string): InflateStatus =
-  result = receive(body, "bad.txt")
-  doAssert not fileExists("bad.txt") and not fileExists("bad.txt.part")
-
 let text = "one line of an upload\n".repeat(10_000)
-var good = ""
-good.addGzip(text)
-doAssert receive(arriving(good), "good.txt") == isOk
-doAssert readFile("good.txt") == text
+var packed = ""
+packed.addGzip(text)
+let body = iterator (): string = # your server reads each chunk from the request
+  yield packed[0 ..< 100]
+  yield packed[100 .. ^1]
+doAssert receive(body, "good.txt") == isOk and readFile("good.txt") == text
 
-var megabyte = "" # one gzip member; members in a row decode as one output
-megabyte.addGzip(repeat('\0', 1_000_000))
-taken = 0
-doAssert refused(arriving(megabyte, times = 1000)) == isTooLong
-doAssert taken <= 101 * 4 # stopped in the 101st member of 1000
-
-var damaged = good
-damaged[^5] = char(damaged[^5].ord xor 1) # in the stored CRC-32
-doAssert refused(arriving(damaged)) == isBadChecksum
-doAssert refused(arriving(good[0 ..< good.len div 2])) == isTruncated
+block: # checks of this page: not needed in your program
+  var asked = 0 # chunks the last upload was asked for
+  proc sending(chunk: string, times = 1): iterator (): string =
+    result = iterator (): string =
+      for i in 1 .. times:
+        asked = i
+        yield chunk
+  proc refused(body: iterator (): string): InflateStatus =
+    result = receive(body, "bad.txt")
+    doAssert not fileExists("bad.txt") and not fileExists("bad.txt.part")
+  var megabyte = "" # one gzip member; members in a row decode as one output
+  megabyte.addGzip(repeat('\0', 1_000_000))
+  doAssert refused(sending(megabyte, times = 1000)) == isTooLong
+  doAssert asked == 101 # the first 100 members fill the cap exactly
+  var damaged = packed
+  damaged[^5] = char(damaged[^5].ord xor 1) # in the stored CRC-32
+  doAssert refused(sending(damaged)) == isBadChecksum
+  doAssert refused(sending(packed[0 ..< packed.len div 2])) == isTruncated
 ```
 
 ## What the cap covers
@@ -101,5 +97,7 @@ sender: `describe(status)` gives the words, and [Limits and errors](../limits.md
 each means. An exception is a fault on your side or of the connection; keep its message to
 your log.
 
-A gzip header can carry a file name. It is the sender's text, and it is never used here:
-nimDeflate skips it and does not give it back.
+After a refusal the rest of the request is unread: close the connection, or read it away under
+your request limit. A connection used again would take it for the next request.
+
+A gzip header can carry a file name, the sender's own text: nimDeflate skips it.
