@@ -5,8 +5,8 @@ import std/[importutils, random]
 from nimDeflate/deflate {.all.} import initHistory, tokenize
 
 const
-  Window* = 32768
-  MotifSize* = 40
+  Window* = 32768 ## farthest distance of a match
+  MotifSize* = 40 ## bytes in the motif that comes back behind the runs
 
 proc randomBytes(count, seed: int): seq[byte] =
   # Never zero, so that nothing here matches the runs of zeros.

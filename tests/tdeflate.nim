@@ -51,6 +51,9 @@
 ## Not writing the back links failed "chain across runs, level 1". A window one
 ## byte short failed "motif 32768 back, level 1"; one too long raised an index
 ## defect. Indexing nothing of a run failed "the run goes on in the next block".
+## Doing so for wide positions only failed "wide positions changed: run at a block's
+## end"; a wide window one byte short failed the same check for "motif behind a run".
+## A LongRun of 16 failed to compile.
 
 import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
@@ -608,20 +611,29 @@ proc checkLongMatches() =
         "chain across runs, level " & $level
       discard check(chain, level)
 
-  block runOverBlockEnd:
-    for level in 1 .. 9:
-      let (data, stop) = runAtBlockEnd(level)
-      var h = initHistory[int32](data.len, level)
-      let first = h.tokenize(data, 0, level)
-      privateAccess(typeof(first))
-      let next = h.longest(data, first.stop, 1)
-      privateAccess(typeof(next))
-      doAssert first.stop == stop, "the run must end the block, level " & $level
-      doAssert (next.length, next.distance) == (258, 1),
-        "the run goes on in the next block, level " & $level
-      doAssert lastMatch(data, level) == (MotifSize, 1001 + MotifSize),
-        "motif in the next block, level " & $level
-      discard check(data, level)
+proc checkRunOverBlockEnd() =
+  for level in 1 .. 9:
+    let (data, stop) = runAtBlockEnd(level)
+    var h = initHistory[int32](data.len, level)
+    let first = h.tokenize(data, 0, level)
+    privateAccess(typeof(first))
+    let next = h.longest(data, first.stop, 1)
+    privateAccess(typeof(next))
+    doAssert first.stop == stop, "the run must end the block, level " & $level
+    doAssert (next.length, next.distance) == (258, 1),
+      "the run goes on in the next block, level " & $level
+    doAssert lastMatch(data, level) == (MotifSize, 1001 + MotifSize),
+      "motif in the next block, level " & $level
+    discard check(data, level)
+
+proc checkWideRuns() =
+  for (name, data) in [
+    ("run at a block's end", runAtBlockEnd(level = 1).data),
+    ("motif behind a run", motifAfterRun(Window)),
+  ]:
+    var packed: seq[byte] = @[]
+    encodeBlocks[int, seq[byte]](packed, data, 1)
+    doAssert packed == deflateRaw(data, 1), "wide positions changed: " & name
 
 proc main*() =
   checkLazyDepth()
@@ -633,6 +645,8 @@ proc main*() =
   checkGzip()
   checkMatches()
   checkLongMatches()
+  checkRunOverBlockEnd()
+  checkWideRuns()
 
 when isMainModule:
   main()

@@ -38,14 +38,18 @@ const
   GoodMatch = 8
   QuickLevel = 7 ## highest level that shortens the second match search
   # A long match a short distance back is a run: the same few bytes over and
-  # over. Levels 1 to 3 index only its last bytes. Those hold every triple of
-  # the run when they cover one period and the two bytes a triple reaches on.
-  # Indexing the rest took most of the time on zeros. zlib's fast levels leave
-  # out the inside of any match past 4 to 6 bytes, but that loses the repeats
-  # of text and records and makes them larger.
+  # over. Levels 1 to 3 index only its last bytes. Indexing the rest took most
+  # of the time on zeros. zlib's fast levels leave out the inside of any match
+  # past 4 to 6 bytes, but that loses the repeats of text and records and makes
+  # them larger.
+  # A lower LongRun is faster on runs of up to 192 bytes, but flat drawings grow
+  # at level 3: by 0.2% with 128, 0.8% with 64 and 1.5% with 32.
   FastLevel = 3 ## highest level that indexes only the end of a long run
   LongRun = 192 ## longest match that is always indexed whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
+  # The last two of those bytes start no whole triple. The others start every
+  # triple of the run when they cover one period.
+  MaxPeriod = RunEnd - 2 ## farthest distance of a match that counts as a run
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
 
@@ -107,6 +111,10 @@ const LengthSymbol = lengthSymbols()
 # A longer block therefore always has a compressed form cheaper than stored.
 static:
   doAssert 31 * (BlockTokens + MaxMatch) + 7 <= 8 * StoredSize
+
+# A run's end starts behind the run's first byte, so `indexed` never moves back.
+static:
+  doAssert LongRun >= RunEnd
 
 func distanceSymbol(d: int): int {.inline.} =
   # Two symbols per extra bit count, selected by the next most significant bit.
@@ -221,7 +229,7 @@ proc tokenize[T](h: var History[T], src: openArray[byte], start, level: int): To
       result.addLiteral(src[pos])
     else:
       result.addMatch(best)
-      if level <= FastLevel and best.length > LongRun and best.distance <= RunEnd - 2:
+      if level <= FastLevel and best.length > LongRun and best.distance <= MaxPeriod:
         h.indexed = pos + best.length - RunEnd
     pos += best.length
   result.stop = pos
