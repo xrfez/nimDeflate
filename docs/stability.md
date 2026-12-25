@@ -11,7 +11,7 @@ Versions follow [semantic versioning](https://semver.org/) over what `import nim
 These are promised:
 
 - The names of the types and calls.
-- The names, order, types and defaults of parameters, and what a call returns.
+- The names, order, types and defaults of parameters, and the type a call returns.
 - The fields of the types.
 - The enum values and their `$`. No value is added to `InflateStatus`, `FeedState` or
   `DeflateFormat` before 2.0, so a `case` over one needs no `else`.
