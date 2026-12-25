@@ -62,7 +62,7 @@ doAssert not fileExists("cut.txt") and not fileExists("cut.txt.part")
 ```
 
 Decoding in pieces takes longer than one whole-buffer call: about 1.4 times on text with
-4 KiB buffers. With 64 KiB it takes at most 1.2 times, or 1.5 on data that did not compress.
+4 KiB buffers. With 64 KiB it measured 1.2 times, or 1.5 on data that did not compress.
 To keep the extra time down, make both the input and the output buffer 64 KiB.
 
 After each call, take the `written` bytes from the start of `output` and advance the input

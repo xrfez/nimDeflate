@@ -7,7 +7,6 @@ fit in memory; see [Unpack a large file](guide/large-files.md). Every other call
 whole input at once, so compressing does too. Preset dictionaries are unsupported: a zlib
 stream that needs one cannot be decoded.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
-Choose the decoder for the wrapper your input uses.
 There are and will be no calls for ZIP or tar archives (use an archive library), none that
 guess the format ([choose the decoder](#the-wrong-decoder)) and none that read or write a
 `File`, a `std/streams` object or an async socket. Your program does that and passes the
@@ -117,8 +116,8 @@ since the status alone cannot identify the input.
   `isTooShort` even for a valid stream. Pass a buffer of the exact decoded size,
   or use the growing decoder with a limit if you only know the maximum.
 - Comparing compressed bytes across versions or libraries can flag valid output
-  as different. Decode both streams, check their statuses and compare their
-  decoded bytes.
+  as different; compare statuses and decoded bytes instead, as in
+  [A test that holds](stability.md#a-test-that-holds).
 - Passing a `level` from your program's settings unchecked fails when it is not 0 to 9.
   Debug and release builds stop with a `RangeDefect`. A `-d:danger` build goes on, and can
   write a stream that no decoder accepts, or crash. Check the number before the call.
