@@ -14,9 +14,12 @@
 ## checksum is ok".
 ## omitted `outcome: isTruncated` on the paused `FeedResult`
 ## (src/nimDeflate/pieces.nim, `feed`): "$ of a paused result holds isOk".
+## Setting `used` while a header is read failed `headerUsed`: for gzip "cut at 1:
+## used 1" (src/nimDeflate/pieces.nim, `feedGzipHeader`), and for zlib the same
+## (`feedZlibField`).
 
 import std/[assertions, os, osproc, sequtils, strutils, typetraits]
-import nimDeflate/[adler32, inflate, pieces]
+import nimDeflate/[adler32, crc32, inflate, pieces]
 import utils/[deflatewrite, pieceschedules]
 
 type Want = object ## The fields a call is expected to report.
@@ -124,6 +127,34 @@ proc headerFailures() =
     doAssert s.feed([cmf], dst, final = true) ==
       Want(state: fsDone, status: isTruncated, consumed: 1),
       name & ": did not truncate a short header"
+
+proc headerUsed() =
+  # A gzip header with every optional field: extra, name, comment and its CRC.
+  var gz = @[0x1F'u8, 0x8B, 8, 0x1E, 0, 0, 0, 0, 0, 255, 2, 0, 7, 7, 97, 0, 98, 0]
+  let crc = crc32(gz)
+  gz.add [byte(crc and 0xFF), byte((crc shr 8) and 0xFF)]
+  let gzipHeader = gz.len
+  gz.add deflateFixed([65'u8])
+  for (format, stream, header) in [
+    (dfZlib, zlibFixed([65'u8]), 2), (dfGzip, gz, gzipHeader)
+  ]:
+    for cut in 0 .. header:
+      var dst: array[4, byte]
+      var s = initInflater(format, dst.len)
+      let want = if cut < header: 0 else: header
+      let first = s.feed(stream.toOpenArray(0, cut - 1), dst)
+      doAssert first.used == want, $format & " cut at " & $cut & ": used " & $first.used
+      # The rest of the header arrives, and nothing after it.
+      let whole = s.feed(stream.toOpenArray(cut, header - 1), dst)
+      doAssert whole.used == header,
+        $format & " header completed at " & $cut & ": used " & $whole.used
+    var bad = stream[0 ..< header]
+    bad[header - 1] = bad[header - 1] xor 1 # the check bits, or the header CRC
+    var dst: array[4, byte]
+    var s = initInflater(format, dst.len)
+    let refused = s.feed(bad, dst)
+    doAssert refused.status == isBadHeader and refused.used == 0,
+      $format & " refused header: used " & $refused.used
 
 proc checksumOutput() =
   let z = zlibFixed([65'u8, 65, 65])
@@ -267,6 +298,7 @@ proc main*() =
   defaultResults()
   narrowCounts()
   headerFailures()
+  headerUsed()
   blockFailures()
   checksumCuts()
   for format in dfRaw .. dfZlib:

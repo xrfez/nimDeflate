@@ -45,7 +45,7 @@ proc decode(b: var Body, chunk: openArray[char], final: bool): FeedResult =
         b.onData(output.toOpenArray(0, result.written - 1))
       if result.state != fsNeedOutput:
         break
-  if b.orRaw and b.first.len + at < 2: # too short for a zlib header
+  if b.orRaw and result.used == 0: # no zlib header accepted yet
     for c in chunk.toOpenArray(0, at - 1):
       b.first.add c
   if result.state == fsDone and at < chunk.len:
@@ -95,8 +95,13 @@ block: # checks of this page: not needed in your program
       doAssert run(coding, packed, size) == isOk and got == text
     doAssert run(coding, packed, 777, cap = 1000) == isTooLong and got.len == 1000
     var over = initBody(coding, 1000, keep)
-    doAssert not over.add(packed) # a body over the cap is refused on its first chunk
+    doAssert not over.add(packed) # refused by the `add` that passes the cap
     doAssert run(coding, packed[0 ..< packed.len div 2], 777) == isTruncated
+  for cut in 1 .. 4: # a raw body cut at each of its first bytes
+    got = ""
+    var cutBody = initBody("deflate", 1_000_000, keep)
+    doAssert cutBody.add(raw[0 ..< cut]) and cutBody.add(raw[cut .. ^1])
+    doAssert cutBody.finish() == isOk and got == text
   var b = initBody("deflate", 1_000_000, keep)
   doAssert not b.add(raw & "x") and b.finish() == isTrailing
   doAssertRaises(ValueError): discard initBody("br", 1000, keep)
