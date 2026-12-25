@@ -2,7 +2,7 @@
 ## to 3. `tdeflate` checks the matches found behind the runs, `tzlib` the streams.
 
 import std/[importutils, random]
-from nimDeflate/deflate {.all.} import initHistory, tokenize
+from nimDeflate/private/deflatekernel import initHistory, tokenize
 
 const
   Window* = 32768 ## farthest distance of a match

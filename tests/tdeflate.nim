@@ -58,9 +58,10 @@
 
 import std/[assertions, importutils, random, sets, strutils]
 import nimDeflate
-from nimDeflate/deflate {.all.} import
-  LenBase, LongRun, initHistory, longest, needsWidePositions, encodeBlocks, tokenize
+from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
+from nimDeflate/private/deflatekernel {.all.} import
+  LenBase, LongRun, initHistory, longest, tokenize
 import utils/longruns
 
 proc noise(n: int): seq[byte] =
