@@ -94,6 +94,8 @@ block: # checks of this page: not needed in your program
     for size in [1, 3, 777]:
       doAssert run(coding, packed, size) == isOk and got == text
     doAssert run(coding, packed, 777, cap = 1000) == isTooLong and got.len == 1000
+    var over = initBody(coding, 1000, keep)
+    doAssert not over.add(packed) # a body over the cap is refused on its first chunk
     doAssert run(coding, packed[0 ..< packed.len div 2], 777) == isTruncated
   var b = initBody("deflate", 1_000_000, keep)
   doAssert not b.add(raw & "x") and b.finish() == isTrailing
@@ -108,8 +110,8 @@ that some senders leave out the wrapper. A raw stream has no checksum: damage th
 in `isOk`.
 
 Raw Deflate can begin like a zlib header, though not as zlib writes it. It is then read as zlib
-and fails; if that header names a dictionary, it is tried again as raw and ends in `isBadStored`
-or the like, not `isBadHeader`.
+and fails, unless that header names a dictionary: then it is tried again as raw. So a zlib body
+that needs a dictionary ends in `isBadStored` or the like, not `isBadHeader`.
 
 ## Around the decoder
 
