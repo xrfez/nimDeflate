@@ -6,7 +6,7 @@ import ../hufftables
 
 const
   WindowSize* = 32768 ## the farthest distance a match can have
-  WindowMask* = WindowSize - 1
+  WindowMask* = WindowSize - 1 ## wraps a ring index into `0 ..< WindowSize`
 
 type
   Reader* = object
@@ -16,7 +16,7 @@ type
 
   History* = object
     ## The last output of earlier calls within one member, kept in a ring.
-    data*: array[WindowSize, byte]
+    data*: array[WindowSize, byte] ## the ring; `next` and `len` say which bytes it holds
     next*: int ## index in `data` of the next byte to write
     len*: int ## bytes held, the newest just before `next`
 
@@ -136,8 +136,8 @@ proc copyHistory(
     h: History, dst: var openArray[byte], op, back, n: int
 ): bool {.inline.} =
   ## Writes at `op` the `n` bytes that begin `back` bytes before this call's output.
-  ## False, with nothing written, unless they all lie in the history and in one
-  ## unbroken part of the ring.
+  ## False, with nothing written, when they are not all in the history, when they do
+  ## not lie in one unbroken part of the ring, or when `dst` has no room for `n` bytes at `op`.
   # `fastCodes` keeps 258 bytes of room, so the last check never fails there today.
   result = false
   if back <= h.len and n <= back and n <= dst.len - op:
@@ -152,7 +152,7 @@ proc fastCodes*(
     rd: var Reader,
     dst: var openArray[byte],
     o: var int,
-    start: static[int] or int or History,
+    base: static[int] or int or History,
     lit, dist: Huff,
 ) {.noinline.} =
   ## Decodes symbols while 8 input bytes and 258 bytes of room remain, so that no step
@@ -165,9 +165,9 @@ proc fastCodes*(
   ## in `inflateCodes` decides what it is. It writes exactly the bytes the careful loop
   ## would write, none beyond them.
   ##
-  ## `start` is the offset in `dst` where the member begins. A member that began in an
-  ## earlier call passes its `History` instead, and `dst` then continues it from offset
-  ## 0: a match before that offset is decoded here if `copyHistory` can copy it whole.
+  ## `base` is the offset in `dst` where the member begins. Decoding in pieces passes its
+  ## `History` instead, and `dst` then continues it from offset 0: a match before that
+  ## offset is decoded here if `copyHistory` can copy it whole.
   if src.len < 8 or dst.len < 258:
     return
   let sp = cast[ptr UncheckedArray[byte]](addr src[0])
@@ -227,15 +227,15 @@ proc fastCodes*(
     c -= int(de and 15)
     let dx = int((de shr 4) and 15)
     let d = int(de shr 16) + int(b and ((1'u64 shl dx) - 1))
-    when start is History:
+    when base is History:
       if d <= op:
         copyMatch(dp, op, d, n)
-      elif not start.copyHistory(dst, op, d - op, n):
+      elif not base.copyHistory(dst, op, d - op, n):
         break
       buf = b shr dx
       cnt = c - dx
     else:
-      if d > op - start:
+      if d > op - base:
         break
       buf = b shr dx
       cnt = c - dx
