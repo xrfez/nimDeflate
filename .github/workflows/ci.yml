@@ -132,12 +132,12 @@ jobs:
           restore-keys: nimcache-linux32-2.4.4-
       - name: 32-bit C headers and libraries
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib # container: not needed
-      # tchangelog, tdeps, tformat, tfuzztool, ttasks and the three files ttester* check the tools,
-      # not the library: the other jobs run them. tpages compiles the pages' examples for the host,
-      # not for 32 bits: the Linux job does that already.
+      # tchangelog, tdeps, tformat, tfuzztargets, tfuzztool, ttasks and the three files ttester*
+      # check the tools, not the library: the other jobs run them. tpages compiles the pages'
+      # examples for the host, not for 32 bits: the Linux job does that already.
       - name: Tests as a 32-bit program
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--cpu:i386 --passC:-m32 --passL:-m32'
 
   # The oldest Nim that nimDeflate.nimble accepts, exactly: the promise to a program that has
@@ -157,7 +157,7 @@ jobs:
       # with what this Nim writes.
       - name: Tests on the oldest Nim
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names
 
   # The Nim to come, to hear of a break before its release. It may fail: the run stays green.
@@ -177,7 +177,7 @@ jobs:
       # Nim writes.
       - name: Tests on Nim devel
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names
 
   # For programs built with `nim cpp`: a C++ compiler refuses C that a C compiler lets pass.
@@ -194,7 +194,7 @@ jobs:
       # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
       - name: Tests built as C++
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'--backend:cpp'
 
   # docs/limits.md says what stays the same in release and danger builds; the other jobs build the
@@ -215,7 +215,7 @@ jobs:
       # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
       - name: Tests as a ${{ matrix.mode }} build
         run: |
-          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'-d:${{ matrix.mode }}'
 
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.

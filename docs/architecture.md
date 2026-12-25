@@ -58,6 +58,8 @@
   `tests/ttesterprocs.nim` how a runner starts and ends processes, and `tests/ttasks.nim` the
   three tasks of `config.nims`.
 - `tools/fuzz.nim` is `nim fuzz`: it builds the targets, seeds them and runs them side by side.
+- `tests/tfuzztargets.nim` runs `nim check` on every fuzz target, in each build that its header
+  names.
 
 ## Layers and import rules
 
