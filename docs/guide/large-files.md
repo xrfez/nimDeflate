@@ -3,7 +3,8 @@
 `feed` decodes a stream a buffer at a time. You read the input and write the output; the
 decoder keeps its place and its history in an `Inflater` of at most 48 KiB, and allocates
 nothing. Make one with `initInflater` for each stream, giving the format (`dfGzip`, `dfZlib`
-or `dfRaw`) and the largest output you accept.
+or `dfRaw`) and the largest output you accept. The other direction is
+[Compress a file larger than memory](compress-large.md).
 
 This program unpacks a gzip file through two buffers of 64 KiB. It writes to a second file
 and gives that file the result's name only after `isOk`. It first writes a small input of

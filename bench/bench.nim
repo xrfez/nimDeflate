@@ -14,7 +14,12 @@ type
     Gunzip = "gunzip"
     GunzipInto = "gunzipInto"
     Gzip = "gzip"
+    Pieces1Large = "pieces-1"
+    Pieces1Small = "pieces-1 4K"
+    Pieces6Large = "pieces-6"
+    Pieces6Small = "pieces-6 4K"
 
+  PieceOperation = range[Pieces1Large .. Pieces6Small]
   Sample = tuple[ns: int64, bytes: int]
   Batch = object
     raw, encoded, members: seq[string] # members: each record as a gzip file
@@ -23,7 +28,15 @@ type
   CheckError = object of CatchableError
 
 const
-  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6]
+  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6, 1, 1, 6, 6]
+  LargeBuffer = 65536
+  SmallBuffer = 4096
+  # The size of the input and of the output buffer.
+  PieceSizes: array[PieceOperation, int] =
+    [LargeBuffer, SmallBuffer, LargeBuffer, SmallBuffer]
+  # `deflate` at a level and the same in pieces, for one set of rows each.
+  PieceGroups =
+    [[Level1, Pieces1Large, Pieces1Small], [Level6, Pieces6Large, Pieces6Small]]
   GzipOps = {Gunzip, GunzipInto, Gzip}
   Rounds = 10
   BenchDir = currentSourcePath.parentDir
@@ -43,6 +56,24 @@ proc loadBatch(dir: string): Batch =
 
 template bytesOf(s: string): untyped =
   s.toOpenArrayByte(0, s.high)
+
+iterator packedPieces(
+    record: string, op: PieceOperation, output: var openArray[byte]
+): int =
+  ## Compresses `record` as `deflate` does, through `output`. Gives the number of bytes
+  ## put there, which the next step overwrites.
+  var
+    s = initDeflater(dfZlib, Levels[op])
+    first = 0
+    state = fsNeedInput
+  while state != fsDone:
+    let stop = min(first + PieceSizes[op], record.len)
+    let r = s.feed(
+      record.toOpenArrayByte(first, stop - 1), output, final = stop == record.len
+    )
+    first += r.consumed
+    state = r.state
+    yield r.written
 
 proc run(batch: var Batch, op: Operation): int =
   case op
@@ -72,6 +103,11 @@ proc run(batch: var Batch, op: Operation): int =
   of Gzip:
     for record in batch.raw:
       result += gzip(bytesOf(record), Levels[op]).len
+  of Pieces1Large .. Pieces6Small:
+    var output = newSeq[byte](PieceSizes[op])
+    for record in batch.raw:
+      for written in packedPieces(record, op, output):
+        result += written
 
 when defined(zippy):
   proc zippyFormat(op: Operation): CompressedDataFormat =
@@ -99,6 +135,14 @@ proc deflated(raw: seq[string], level: range[0 .. 9]): seq[string] =
 proc gzipped(raw: seq[string], level: range[0 .. 9]): seq[string] =
   for record in raw:
     result.add toText(gzip(bytesOf(record), level))
+
+proc deflatedInPieces(raw: seq[string], op: PieceOperation): seq[string] =
+  var output = newSeq[byte](PieceSizes[op])
+  for record in raw:
+    var packed = ""
+    for written in packedPieces(record, op, output):
+      packed.add toText(output.toOpenArray(0, written - 1))
+    result.add packed
 
 proc verifyStatus(output: Inflated | InflateResult, context: string, i: int) =
   if output.status != isOk:
@@ -139,6 +183,8 @@ proc nimOutput(batch: var Batch, op: Operation, context: string): seq[string] =
     result = decoded(deflated(batch.raw, Levels[op]), batch.raw, op, context)
   of Gzip:
     result = decoded(gzipped(batch.raw, Levels[op]), batch.raw, op, context)
+  of Pieces1Large .. Pieces6Small:
+    result = decoded(deflatedInPieces(batch.raw, op), batch.raw, op, context)
 
 proc zlibRequest(op: Operation): string =
   # zlibside.py takes the level (0: decode) and zlib's wbits (31: gzip).
@@ -170,13 +216,13 @@ when defined(zippy):
         packed.add compress(record, Levels[op], format)
       result = decoded(packed, batch.raw, op, context)
 
-proc verify(context: string, got, want: seq[string]) =
-  # Stops at the first record that differs from its original, naming row and side.
+proc verify(context: string, got, want: seq[string], wanted = "the original") =
+  # Stops at the first record that differs from what is wanted, naming row and side.
   if got.len != want.len:
     raise newException(CheckError, &"{context}: {got.len} records, expected {want.len}")
   for i in 0 ..< want.len:
     if got[i] != want[i]:
-      raise newException(CheckError, &"{context}: record {i} differs from the original")
+      raise newException(CheckError, &"{context}: record {i} differs from {wanted}")
 
 proc verifyRow(batch: var Batch, p: Process, dir, name: string, op: Operation) =
   # Runs before the timed rounds: every side must give back the original records.
@@ -294,6 +340,80 @@ proc row(
   echo line
   result = not met
 
+proc missedLine(missed: int): string =
+  if missed == 1:
+    result = "1 row misses the target."
+  else:
+    result = &"{missed} rows miss the target."
+
+proc verifyPieces(batch: var Batch, name: string, op: PieceOperation) =
+  # Runs before the timed rounds: the stream decodes, and has the bytes of `deflate`.
+  let context = &"check failed: {name} {$op}"
+  verify(context, nimOutput(batch, op, context), batch.raw)
+  let whole = deflated(batch.raw, Levels[op])
+  verify(context, deflatedInPieces(batch.raw, op), whole, "the bytes of deflate")
+
+proc fastest(batch: var Batch, ops: array[3, Operation]): array[3, Sample] =
+  for best in result.mitems:
+    best.ns = int64.high
+  for round in 0 .. Rounds:
+    # Reverse order each round and discard the first round as warmup.
+    for i in 0 .. ops.high:
+      let at =
+        if round mod 2 == 0:
+          i
+        else:
+          ops.high - i
+      let reading = sample(batch.run(ops[at]))
+      if round > 0:
+        result[at].keepBest(reading)
+
+proc pieceRows(
+    batch: var Batch,
+    dir, name, valgrind: string,
+    ops: array[3, Operation],
+    table: var seq[string],
+): int =
+  ## Adds a row to `table` for each of `ops` after the first, the whole-buffer call they
+  ## are compared with. Returns how many miss the target.
+  for op in ops[1 .. ^1]:
+    verifyPieces(batch, name, op)
+  let best = batch.fastest(ops)
+  let wholeNs = best[0].ns
+  var wholeIr = 0'i64
+  if valgrind.len != 0:
+    wholeIr = instructions(valgrind, dir, ops[0])
+  for i in 1 .. ops.high:
+    let
+      ns = best[i].ns
+      ratio = ns / wholeNs
+      limit = if name == "zeros": 1.5 else: 1.1
+    var mark = "none"
+    if PieceSizes[ops[i]] == LargeBuffer:
+      if ratio <= limit:
+        mark = "met"
+      else:
+        mark = "missed"
+        result += 1
+    var line =
+      &"{name:<7} {$ops[i]:<11} {ns.float / 1e6:>9.3f} {wholeNs.float / 1e6:>9.3f} " &
+      &"{ratio:>7.3f} {mark:<6}"
+    if valgrind.len != 0:
+      let ir = instructions(valgrind, dir, ops[i])
+      line.add &" {ir:>14} {ir / wholeIr:>7.3f}"
+    table.add line
+
+proc printPieces(table: seq[string], missed: int, withIr: bool) =
+  echo "\nCompressing in pieces, with buffers of 64 KiB or 4 KiB, beside `deflate`."
+  echo "The target allows 1.1x the time with 64 KiB (1.5x zeros) and sets none for 4 KiB."
+  var header = "Input   Operation   Pieces ms  Whole ms  Time x target"
+  if withIr:
+    header.add "      Pieces Ir    Ir x"
+  echo header
+  for line in table:
+    echo line
+  echo missedLine(missed)
+
 proc benchmark(wantIr: bool) =
   let valgrind =
     if wantIr:
@@ -307,7 +427,8 @@ proc benchmark(wantIr: bool) =
   let dir = createTempDir("deflate-bench-", "", scratch)
   defer:
     removeDir(dir)
-  var missed = 0
+  var missed, missedPieces = 0
+  var pieceTable: seq[string] = @[]
   for idx, name in ["text", "floats", "noise", "zeros", "tiny", "text64"]:
     let p = startProcess(
       "python3",
@@ -331,14 +452,15 @@ proc benchmark(wantIr: bool) =
       if valgrind.len != 0:
         header.add "         Nim Ir"
       echo header
-    for op in Operation:
+    for op in Into .. Gzip:
       let miss = row(batch, p, dir, name, valgrind, op)
       if miss:
         missed += 1
-  if missed == 1:
-    echo "1 row misses the target."
-  else:
-    echo &"{missed} rows miss the target."
+    if batch.raw[0].len > LargeBuffer: # the other inputs fit in one buffer
+      for ops in PieceGroups:
+        missedPieces += pieceRows(batch, dir, name, valgrind, ops, pieceTable)
+  echo missedLine(missed)
+  printPieces(pieceTable, missedPieces, valgrind.len != 0)
 
 proc sizeWorker(dir, level: string) =
   let raw = load(dir / "raw")

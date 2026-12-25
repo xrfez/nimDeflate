@@ -4,13 +4,14 @@
 
 `initInflater` and `feed` decode a stream in pieces, so neither input nor output has to
 fit in memory; see [Unpack a large file](guide/large-files.md). `initDeflater` and
-`feed` compress one the same way. Every other call takes its whole input at once. Preset
-dictionaries are unsupported: a zlib stream that needs one cannot be decoded.
+`feed` compress one the same way; see [Compress a large file](guide/compress-large.md).
+Every other call but `flush` takes its whole input at once. Preset dictionaries are
+unsupported: a zlib stream that needs one cannot be decoded.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
 There are and will be no calls for ZIP or tar archives (use an archive library), none that
 guess the format ([choose the decoder](#the-wrong-decoder)) and none that read or write a
 `File`, a `std/streams` object or an async socket. Your program does that and passes the
-bytes on, as in [Unpack a large file](guide/large-files.md).
+bytes on, as those two pages show.
 
 ## Systems and Nim versions
 
