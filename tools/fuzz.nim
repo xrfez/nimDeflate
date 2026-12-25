@@ -53,6 +53,30 @@ const
       },
     ),
     Target(
+      name: "fdeflater",
+      buildFlags: "--passC:-fno-sanitize-coverage=trace-cmp", # as for fdeflate
+      memoryLimit: "-rss_limit_mb=1024",
+      inputFlags: "-max_len=512 -len_control=0",
+      # The first 10 bytes of each are its format, level and cuts, the rest its parts.
+      seeds: @{
+        "text":
+          "\x00\x06\x05\x01\x00\x03\x01\x00\x04\x02" & "\x54the cat sat on the mat",
+        # 131,073 zeros three times over, cut at the limit
+        "slide": "\x01\x01\xFF\xC8\x01\x01\xFF\x01\x00\xC0" & repeat("\xFD\x00", 3),
+        # noise of 32,768 bytes, then a copy from that far back, twice
+        "far": "\x06\x04\xC5\x01\xFF\x07\xFF\x64\xC8\x00" & repeat("\xDE\xED\x8E", 2),
+        "stored": "\x0A\x06\xDF\x01\xFF\x00\xC0\x01\xFF\xFF" & "\xFE\xFE",
+        "level 0": "\x0D\x00\xFF\x01\x01\xC0\xFF\xFF\x01\x05" & "\xFE\x04AB\xFE",
+        # few values and a long copy, over and over, a byte at a time: one step of the
+        # match search reads more than 258 bytes from its start
+        "steps":
+          "\x07\x08\x01\x01\x01\x01\x00\x00\xAB\x9B" &
+          "\x8F\x09\x9D\x8B\xAB\x09\x95\x8B\x93\x08\x9D\xA6\x8F\x06\xA1\x91\x9B\x07" &
+          "\x9D\xA7\x9B\x03\x9D\x82",
+        "many matches": "\x09\x05\xFF\xD0\x07\xC1\xC0\xFF\x10\x00" & "\xFF\x07\xFF\x03",
+      },
+    ),
+    Target(
       name: "finflate",
       inputFlags: "-max_len=16384",
       seeds: @{

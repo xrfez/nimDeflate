@@ -6,7 +6,7 @@
 ## "exit code 1 passed"; without `args.len > 1` in `seconds`, "1 2 s was accepted"; with
 ## `-report_slow_units=11`, "slow units are not reported at the timeout"; without the
 ## memory limit in `limits`, "the replay lacks the memory limit"; without the target in
-## `Targets`, "fpieces is not a target".
+## `Targets`, "fpieces is not a target" and "fdeflater is not a target".
 
 import std/[assertions, os, strutils, tempfiles]
 
@@ -24,13 +24,15 @@ block run_time:
     doAssert not accepted, args.join(" ") & " s was accepted"
 
 block limits_passed:
-  for target in ["fdeflate", "finflate", "fpieces"]:
+  for target in ["fdeflate", "fdeflater", "finflate", "fpieces"]:
     let flags = runFlags(target).split(' ')
     doAssert "-timeout=10" in flags
     doAssert "-report_slow_units=10" in flags,
       "slow units are not reported at the timeout"
   # An unknown name gets the common flags: only its own setting shows it is run.
   doAssert "-max_len=4096" in runFlags("fpieces").split(' '), "fpieces is not a target"
+  doAssert "-max_len=512" in runFlags("fdeflater").split(' '),
+    "fdeflater is not a target"
   let command = replay("dir", "fdeflate", "input").split(' ')
   doAssert "-timeout=10" in command
   doAssert "-rss_limit_mb=1024" in command, "the replay lacks the memory limit"
