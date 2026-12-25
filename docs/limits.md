@@ -8,8 +8,19 @@ whole input at once, so compressing does too. Preset dictionaries are unsupporte
 stream that needs one cannot be decoded.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
 Choose the decoder for the wrapper your input uses.
-ZIP and tar archives require an archive library. Supported targets are 64-bit
-Linux, Windows and macOS, and 32-bit Linux.
+There are and will be no calls for ZIP or tar archives (use an archive library), none that
+guess the format ([choose the decoder](#the-wrong-decoder)) and none that read or write a
+`File`, a `std/streams` object or an async socket. Your program does that and passes the
+bytes on, as in [Unpack a large file](guide/large-files.md).
+
+## Systems and Nim versions
+
+The library needs Nim 2.2.0 or newer. Supported targets are 64-bit Linux, Windows and
+macOS, and 32-bit Linux.
+
+Decoding gives the same results on any input in debug, release and `-d:danger` builds.
+Compressing gives the same bytes in all three at levels 0 to 9, but a danger build does not
+check a [level held in an `int`](#common-mistakes).
 
 A `const` can compress from Nim 2.2.0, but decoding in one needs Nim 2.4: Nim 2.2 stops with
 `cannot 'importc' variable at compile time; c_memcpy`.
@@ -108,6 +119,9 @@ since the status alone cannot identify the input.
 - Comparing compressed bytes across versions or libraries can flag valid output
   as different. Decode both streams, check their statuses and compare their
   decoded bytes.
+- Passing a `level` from your program's settings unchecked fails when it is not 0 to 9.
+  Debug and release builds stop with a `RangeDefect`. A `-d:danger` build goes on, and can
+  write a stream that no decoder accepts, or crash. Check the number before the call.
 - Budgeting only for one output buffer can underestimate peak memory. During
   growth or a final trim, the old and new buffers can coexist. An exact
   `sizeHint` avoids those copies on a successful decode. See the

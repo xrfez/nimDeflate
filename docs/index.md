@@ -12,6 +12,7 @@
 | Decode an HTTP body by its `Content-Encoding` | [Decode an HTTP body](guide/http.md) |
 | Look up a function, a type or what it raises | [API reference](api.md) |
 | Interpret a status or check an input constraint | [Limits and errors](limits.md) |
+| Know what a new version may change | [Stability](stability.md) |
 | Change the library code | [Architecture](architecture.md) |
 
 Each complete Nim example can be copied and run on its own. The test suite runs them all.
