@@ -1,11 +1,12 @@
 ## Reads zlib, raw Deflate and gzip into fixed buffers or bounded, growing sequences.
 ## Writes zlib, raw Deflate, and gzip streams.
-## `initInflater` and `feed` read a stream in pieces, when its input or output
-## does not fit in memory.
+## `initInflater` and `feed` read a stream in pieces, `initDeflater` and `feed` write
+## one, when its input or output does not fit in memory.
 ## Every call takes its input as bytes or as text, and `toString` gives a
 ## result as text.
 
 import nimDeflate/deflate as encoder
+import nimDeflate/deflater as pieceWriter
 import nimDeflate/inflate as decoder
 import nimDeflate/gunzip as gzipReader
 import nimDeflate/pieceblocks as blockReader
@@ -22,6 +23,7 @@ export gzipReader.gunzip, gzipReader.gunzipInto
 export blockReader.FeedState
 export pieceReader.DeflateFormat, pieceReader.FeedResult, pieceReader.Inflater
 export pieceReader.initInflater, pieceReader.feed, pieceReader.ok, pieceReader.status
+export pieceWriter.Deflater, pieceWriter.initDeflater, pieceWriter.feed
 export textforms.deflate, textforms.deflateRaw, textforms.gzip
 export textforms.addDeflate, textforms.addDeflateRaw, textforms.addGzip
 export textforms.inflate, textforms.inflateRaw, textforms.gunzip

@@ -40,7 +40,7 @@ These are not promised, and may change in any release:
   may give different bytes, and the changelog names such a change.
 - Speed.
 - How much room a `sizeHint` reserves within your limit.
-- The size of an `Inflater`.
+- The size of an `Inflater` or a `Deflater`, and what a `Deflater` holds on the heap.
 
 ## A test that holds
 

@@ -3,9 +3,9 @@
 ## Supported streams
 
 `initInflater` and `feed` decode a stream in pieces, so neither input nor output has to
-fit in memory; see [Unpack a large file](guide/large-files.md). Every other call takes its
-whole input at once, so compressing does too. Preset dictionaries are unsupported: a zlib
-stream that needs one cannot be decoded.
+fit in memory; see [Unpack a large file](guide/large-files.md). `initDeflater` and
+`feed` compress one the same way. Every other call takes its whole input at once. Preset
+dictionaries are unsupported: a zlib stream that needs one cannot be decoded.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
 There are and will be no calls for ZIP or tar archives (use an archive library), none that
 guess the format ([choose the decoder](#the-wrong-decoder)) and none that read or write a
@@ -21,7 +21,8 @@ Decoding gives the same results on any input in debug, release and `-d:danger` b
 Compressing gives the same bytes in all three at levels 0 to 9, but a danger build does not
 check a [level held in an `int`](#common-mistakes).
 
-A `const` can compress from Nim 2.2.0, but decoding in one needs Nim 2.4: Nim 2.2 stops with
+A `const` can compress with the whole-buffer calls from Nim 2.2.0, but decoding in one, or
+using a `Deflater`, needs Nim 2.4: Nim 2.2 stops with
 `cannot 'importc' variable at compile time; c_memcpy`.
 
 A program compiled for `x86-64-v3` needs a processor that supports that
@@ -57,7 +58,7 @@ counts the returned bytes, including partial output on failure.
 `feed` reports the same statuses in a `FeedResult`. Its `status` is the outcome once
 `state` is `fsDone` and `isTruncated` before that; `ok` is true only then and with
 `isOk`. Its `used` and `total` count the whole stream, `consumed` and `written` one
-call. It never gives `isTooShort`.
+call. It never gives `isTooShort`. Compressing cannot fail: a `Deflater` ends in `isOk`.
 
 Use `describe(status)` for a short diagnostic.
 

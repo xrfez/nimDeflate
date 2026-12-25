@@ -12,7 +12,7 @@ in pure Nim, with no external dependencies.
   sequence up to your limit.
 - Unpack a file larger than memory by [decoding it in pieces](docs/guide/large-files.md).
 - Give any call a `string` or bytes, and have a result as text with `toString`.
-- ZIP archives, tar archives, and compressing in pieces require other libraries.
+- ZIP and tar archives require other libraries.
 
 ## Install
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `initDeflater` and `feed` compress to raw Deflate, zlib or gzip a buffer at a time, so
+  input and output can be larger than memory. The bytes are those of `deflateRaw`,
+  `deflate` or `gzip` at the same level, however the input is cut. Input is bytes or text.
+  A `Deflater` holds about 560 KB, or 200 KB at level 0. In a `const` it needs Nim 2.4.
 - Nim 2.2.0 or newer is enough, down from 2.4.2. Decoding in a `const` still needs Nim 2.4.
 - Levels 1 to 3 compress a short pattern repeated for more than 64 bytes faster: zeros about
   four times as fast, narrow areas of one RGB color up to twice as fast, wide ones more.

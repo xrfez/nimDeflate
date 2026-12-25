@@ -27,7 +27,7 @@ import ./private/inflatekernel
 
 type
   InflateStatus* = enum
-    ## The outcome of decoding one stream.
+    ## The outcome of one stream. Compressing ends in `isOk` only.
     isOk
       ## the stream is complete. A fixed buffer is exactly full, and growing output
       ## can be shorter than the limit.

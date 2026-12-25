@@ -2,8 +2,8 @@
 
 ## Modules
 
-- `src/nimDeflate.nim` re-exports the decoding and encoding APIs, including decoding in
-  pieces, one name at a time.
+- `src/nimDeflate.nim` re-exports the decoding and encoding APIs, including those that work
+  in pieces, one name at a time.
 - `src/nimDeflate/textforms.nim` gives each call a second form for input held as text,
   which passes the same bytes on, and `toString` for a result.
 - `src/nimDeflate/inflate.nim` decodes raw Deflate blocks and validates the zlib
@@ -26,8 +26,8 @@
   and can continue an earlier checksum.
 - `src/nimDeflate/deflate.nim` compresses a whole buffer block by block and adds the
   wrappers for zlib streams and gzip members.
-- `src/nimDeflate/deflater.nim` compresses raw Deflate streams a buffer at a time.
-  `import nimDeflate` does not export it.
+- `src/nimDeflate/deflater.nim` compresses raw Deflate, zlib and gzip streams a buffer at
+  a time.
 - `src/nimDeflate/private/deflatekernel.nim` provides the match search, the tokens of a
   block and the block writer used by `deflate` and `deflater`.
 - `src/nimDeflate/huffman.nim` builds the encoder's Huffman codes and writes bits.
@@ -101,13 +101,13 @@ Both loops look a code up in a first-level table indexed with as many bits as th
 code of its set has, at most 10. Only those entries are filled, and longer codes are
 decoded bit by bit in the checked loop.
 
-`gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`,
-`crc32` and `private/deflatekernel`. That kernel also imports `huffman`. `deflater`
-imports the kernel, `huffman` and, for the format and the result, `pieces`. `textforms`
-imports `deflate`, `inflate`, `gunzip` and `pieces`. The library otherwise depends only
-on the Nim standard library. The public facade imports `inflate`, `gunzip`, `deflate`,
-`pieces`, `textforms` and, for `FeedState`, `pieceblocks`, and keeps the checksum and
-Huffman helpers internal.
+`gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`, `crc32`
+and `private/deflatekernel`. That kernel also imports `huffman`. `deflater` imports the
+kernel, `huffman`, both checksums, `deflate` for the headers and, for the format and the
+result, `pieces`. `textforms` imports `deflate`, `deflater`, `inflate`, `gunzip` and
+`pieces`. The library otherwise depends only on the Nim standard library. The public
+facade imports `inflate`, `gunzip`, `deflate`, `deflater`, `pieces`, `textforms` and, for
+`FeedState`, `pieceblocks`, and keeps the checksum and Huffman helpers internal.
 
 Level 0 emits stored blocks. At levels 1 through 9, the encoder compares the bit
 cost of storing the bytes (including alignment), using fixed Huffman codes, and
@@ -149,14 +149,16 @@ target is therefore copied before the first byte is appended. The encoder compar
 addresses to find out. A `const` has none, so there it always copies.
 
 `Deflater` keeps its state in the caller's value too, but on the heap, reserved by the
-first `feed`: 558,613 bytes, or 196,623 at level 0, however long the input. Its bytes
-are those of `deflateRaw`, because the match search never sees less input than it would
-there. A step of the search starts only when 514 bytes lie ahead or the input has ended.
-Input goes through a buffer of 128 KiB. When that is full, the bytes no match and no
-stored block can need are dropped, in whole windows of 32 KiB, and every position in the
-tables moves back by as much. Positions therefore stay small, and a position keeps its
-place in the ring of back links. A finished block waits in the value until the caller
-has given room for all of it.
+first `feed`: 558,613 bytes, or 196,623 at level 0, however long the input. Its bytes are
+those of `deflateRaw`, `deflate` or `gzip`, because the match search never sees less input
+than it would there. A step of the search starts only when 514 bytes lie ahead or the
+input has ended. Input goes through a buffer of 128 KiB. When that is full, the bytes no
+match and no stored block can need are dropped, in whole windows of 32 KiB, and every
+position in the tables moves back by as much. Positions therefore stay small, and a
+position keeps its place in the ring of back links. A finished block waits in the value
+until the caller has given room for all of it. The header waits there first, and the
+trailer goes with the last block. The headers are cut at compile time from what `deflate`
+and `gzip` write, and the checksum runs over the input as it enters the buffer.
 
 The same block writer serves all six encoding calls and `Deflater`. It tracks pending bits
 independently of the destination length and pads the final block to a byte boundary.

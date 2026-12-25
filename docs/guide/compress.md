@@ -47,7 +47,7 @@ size, never an offset: decoding the whole buffer in one call with limit 100 retu
 with `isTrailing` and `used` 10.
 
 The append calls avoid a temporary compressed result, though growing the buffer may reallocate its
-storage. The whole input has to be in memory. The compressor reads it in place, or copies it first
+storage. They need the whole input in memory. The compressor reads it in place, or copies it first
 when it is the buffer or a slice of the buffer.
 See [output and buffers](../limits.md#output-and-buffers) and [common mistakes](../limits.md#common-mistakes).
 The [buffer guide](into-a-buffer.md) shows a byte sequence with a raw Deflate stream.

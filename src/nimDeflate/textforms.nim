@@ -5,7 +5,7 @@
 # A plain `openArray[char]` overload makes `deflate(@[])` and `feed([], ...)` ambiguous.
 # A `string` parameter would exclude slices and arrays of `char`.
 
-import ./deflate, ./inflate, ./gunzip, ./pieces
+import ./deflate, ./deflater, ./inflate, ./gunzip, ./pieces
 
 template withBytes(src, call: untyped): untyped =
   ## `call`, in which `bytes` stands for the bytes of `src`. An empty `string` has no
@@ -114,6 +114,14 @@ proc feed*[C: char](
 ): FeedResult {.inline, raises: [].} =
   ## `feed` for text. Reads its bytes in place. A `string` serves as `dst` as with
   ## `inflateInto`, and must not overlap `src`.
+  src.withBytes:
+    s.feed(bytes, dst, final)
+
+proc feed*[C: char](
+    s: var Deflater, src: openArray[C], dst: var openArray[byte], final = false
+): FeedResult {.inline, raises: [].} =
+  ## `feed` for text. Reads its bytes in place. A `string` serves as `dst` through
+  ## `toOpenArrayByte`, as with `inflateInto`, and must not overlap `src`.
   src.withBytes:
     s.feed(bytes, dst, final)
 
