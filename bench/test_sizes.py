@@ -3,7 +3,9 @@
 The regression checks fail when the strict size boundary or the decoded byte,
 end-of-stream, or trailing-data checks are removed. The file checks fail when
 the folder check, positive byte-count check, or "not a size table" message in
-sizes.py is removed.
+sizes.py is removed. The level check fails when a level is left out of LEVELS.
+The accepted checks fail when the kind check, either level check, the limit, the
+call of accepted_limits in main or its limits' way to show_table is removed.
 """
 
 import subprocess
@@ -14,21 +16,79 @@ import zlib
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from sizecorpus import KINDS
 
-from sizes import HEADER, LEVELS, checked_size, percentages, read_baseline, show_table
+import sizes
+from sizes import (
+    ACCEPTED,
+    HEADER,
+    LEVELS,
+    accepted_limits,
+    checked_size,
+    percentages,
+    read_baseline,
+    show_table,
+)
 
 
 class SizesTest(unittest.TestCase):
+    def test_levels(self):
+        for level in (1, 2, 3, 4, 5, 6, 8, 9):
+            self.assertIn(f"nim_bytes_{level}", HEADER)
+
     def test_threshold(self):
-        self.assertEqual(percentages(201, 200, None), ("100.50", False, ""))
-        self.assertEqual(percentages(200, 200, None), ("100.00", False, ""))
-        self.assertEqual(percentages(20_101, 20_000, None), ("100.50", True, ""))
+        self.assertEqual(percentages(201, 200, None), ("100.50", "", ""))
+        self.assertEqual(percentages(200, 200, None), ("100.00", "", ""))
+        self.assertEqual(percentages(20_101, 20_000, None), ("100.50", "*", ""))
+
+    def test_limit(self):
+        self.assertEqual(percentages(201, 200, None, 400), ("100.50", "", ""))
+        self.assertEqual(percentages(10_400, 10_000, None, 400), ("104.00", "+", ""))
+        self.assertEqual(percentages(10_401, 10_000, None, 400), ("104.01", "*", ""))
+
+    def test_accepted_marks(self):
+        # CSV is accepted at level 3 only; JSON is not in the list.
+        totals = {
+            kind: {level: (10_300, 10_000) for level in LEVELS} for kind in ("CSV", "JSON")
+        }
+        with redirect_stdout(StringIO()) as console:
+            rows = show_table(totals, None, accepted_limits((("CSV", (3,), 400),)))
+        marks = [row[HEADER.index("over_target_3")] for row in rows]
+        self.assertEqual(marks, [2, 1])
+        self.assertEqual(rows[0][HEADER.index("over_target_4")], 1)
+        self.assertEqual(console.getvalue().count("103.00%+"), 1)
+        self.assertIn("Of 16 kind/level pairs: 15 missed, 1 accepted.", console.getvalue())
+
+    def test_wrong_entry(self):
+        for entry, message in (
+            (("Csv", (3,), 400), "'Csv': no such kind"),
+            (("CSV", (3, 7), 400), "'CSV': no such level"),
+            (("CSV", (), 400), "'CSV': no such level"),
+        ):
+            with self.subTest(entry=entry):
+                with self.assertRaisesRegex(ValueError, message):
+                    accepted_limits((entry,))
+
+    def test_main_uses_list(self):
+        totals = {level: (10_300, 10_000) for level in LEVELS}
+        with patch.object(sizes, "measure", return_value=totals):
+            with patch.object(sys, "argv", ["sizes.py", "no-such-worker"]):
+                with redirect_stdout(StringIO()) as console:
+                    sizes.main()
+                accepted = sum(len(levels) for _, levels, limit in ACCEPTED if limit >= 300)
+                self.assertIn(f" {accepted} accepted.", console.getvalue())
+                # A wrong entry is refused before anything is measured.
+                with patch.object(sizes, "ACCEPTED", (("Csv", (3,), 400),)):
+                    sizes.measure.reset_mock()
+                    with self.assertRaisesRegex(ValueError, "no such kind"):
+                        sizes.main()
+                    sizes.measure.assert_not_called()
 
     def test_comparison(self):
-        self.assertEqual(percentages(900, 800, 1000), ("112.50", True, "-10.00"))
-        self.assertEqual(percentages(1100, 1200, 1000), ("91.67", False, "+10.00"))
+        self.assertEqual(percentages(900, 800, 1000), ("112.50", "*", "-10.00"))
+        self.assertEqual(percentages(1100, 1200, 1000), ("91.67", "", "+10.00"))
 
     def test_round_trip(self):
         raw = b"sample"
@@ -51,8 +111,8 @@ class SizesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=scratch) as work:
             file = Path(work) / "baseline.tsv"
             with redirect_stdout(StringIO()) as console:
-                rows = show_table(totals, None)
-            self.assertIn(f"{len(KINDS) * len(LEVELS)} of ", console.getvalue())
+                rows = show_table(totals, None, {})
+            self.assertIn(f" {len(KINDS) * len(LEVELS)} missed, 0 accepted.", console.getvalue())
             file.write_text(
                 "\n".join("\t".join(map(str, row)) for row in [HEADER, *reversed(rows)]) + "\n",
                 encoding="utf-8",
@@ -60,7 +120,7 @@ class SizesTest(unittest.TestCase):
             baseline = read_baseline(file)
             self.assertEqual(baseline["JSON", 8], 108)
             with redirect_stdout(StringIO()) as console:
-                show_table(totals, baseline)
+                show_table(totals, baseline, {})
             self.assertIn("+0.00%", console.getvalue())
             for count in (0, -1):
                 with self.subTest(count=count):
