@@ -122,10 +122,16 @@ both.
 
 At level 3 these kinds are accepted so that the level stays fast: searching
 further would cure them and slow other data. Where the size matters, a higher
-level gives a smaller output. The float32 columns and the STL triangles are
-within 0.5% on these inputs today; their limits are only room for a change that
-would shrink them. The float64 table is over 0.5% at some levels, and a change
-that would shrink it makes other data larger or compression slower.
+level gives a smaller output.
+
+The float32 columns and the STL triangles have a limit because they were about
+that much larger than zlib's when it was set, and the change tried against it
+made other data larger: noisy 8-bit images for the columns, some other 3D models
+and tables of decimal numbers for the triangles. On these inputs both are within
+0.5% today.
+
+The float64 table is over 0.5% at some levels, and a change that would shrink it
+makes other data larger or compression slower.
 
 The list is `ACCEPTED` in `bench/sizes.py`; an entry naming a kind or level that
 the table does not have is an error.
