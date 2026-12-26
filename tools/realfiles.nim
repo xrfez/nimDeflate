@@ -17,7 +17,8 @@
 ## A file over the limit is named as not checked, and the last lines count such files. They
 ## leave the exit code as it is: one large file in a folder would otherwise fail every run and
 ## hide a real failure. Look at each file named so: a decoder with a fault that runs on until
-## the limit reads the same. Only a file of more than about 1 MiB can state that much content.
+## the limit reads the same. Content is at most 1,032 times the size of its file, so with the
+## limit at 1 GiB only a file of more than about 1 MiB can be named for its content.
 
 import std/[cmdline, os, strutils]
 import nimDeflate

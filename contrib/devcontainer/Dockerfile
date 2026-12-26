@@ -32,8 +32,8 @@ RUN apt-get update -qq \
 # else is unpacked: a failure at nim-lang.org goes on to GitHub, one there ends the build.
 # A download slower than 100 kB/s for 30 s is given up, so three tries at a place that stalls take
 # about two minutes.
-# Compared again right before `tar`, so the file unpacked is the file compared: the same $f.
-# That holds only as far as $sum is the right checksum and is set by the case above.
+# Compared again right before `tar`, so the file unpacked is the file compared.
+# It is Nim's own archive only if $sum is the right checksum.
 RUN arch=$(dpkg --print-architecture) \
  && case "$arch" in \
       amd64) a=linux_x64 sum=$NIM_SHA256_LINUX_X64 ;; \
