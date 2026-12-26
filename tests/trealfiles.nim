@@ -17,6 +17,9 @@
 ## - the free memory, the part of it that one file may need: `too_large_for_the_memory`;
 ## - a folder that cannot be opened, a link given or found, a pipe: `folders_not_read`;
 ## - exit code 1 after a failure, or with no byte confirmed: `bad_files`, `nothing_confirmed`.
+##
+## Under `nim asan`, without `detect_leaks=0` for the planted defect, `readings_that_differ`
+## failed on the leaks. A leak planted in the program failed `good_files`.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import nimDeflate
@@ -115,6 +118,10 @@ proc run(
   for key, value in envPairs():
     env[key] = value
   env["REALFILES_FAULT"] = fault
+  if fault.endsWith(" defect"):
+    # Nim runs no destructors on a defect's way through a proc that is `raises: []`, so the
+    # bytes read by then are leaked. The last of two settings counts.
+    env["ASAN_OPTIONS"] = getEnv("ASAN_OPTIONS") & ":detect_leaks=0"
   result = execCmdEx(command, env = env)
   # LeakSanitizer can exit with the same code as a run that is to fail.
   doAssert "LeakSanitizer: detected memory leaks" notin result.output, result.output
