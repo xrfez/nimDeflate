@@ -22,8 +22,8 @@ Decoding gives the same results on any input in debug, release and `-d:danger` b
 Compressing gives the same bytes in all three at levels 0 to 9, but a danger build does not
 check a [level held in an `int`](#common-mistakes).
 
-A `const` can compress with the whole-buffer calls from Nim 2.2.0, but decoding in one, or
-using a `Deflater`, needs Nim 2.4: Nim 2.2 stops with
+A `const` can compress with the whole-buffer calls, or hold a `crc32` or `adler32`, from
+Nim 2.2.0, but decoding in one, or using a `Deflater`, needs Nim 2.4: Nim 2.2 stops with
 `cannot 'importc' variable at compile time; c_memcpy`.
 
 A program compiled for `x86-64-v3` needs a processor that supports that

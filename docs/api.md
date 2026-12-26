@@ -4,6 +4,30 @@ Everything `import nimDeflate` gives you. Run `nim apidoc` to regenerate this pa
 The public API is what `import nimDeflate` exposes, and the modules under `nimDeflate/...` can change or move in any release.
 For guides and examples, start at [index.md](index.md).
 
+## nimDeflate/adler32
+
+### `adler32`
+
+```nim fragment
+func adler32(data: openArray[byte]; previous = 1'u32): uint32
+```
+
+Returns the Adler-32 that ends a zlib stream (RFC 1950), 1 for empty input. To go on after earlier bytes, pass their checksum as `previous`: `adler32(b, adler32(a))` is the checksum of `a` followed by `b`. `deflate` writes it and `inflate` checks it.
+
+Raises nothing.
+
+## nimDeflate/crc32
+
+### `crc32`
+
+```nim fragment
+func crc32(data: openArray[byte]; previous = 0'u32): uint32
+```
+
+Returns the CRC-32 that gzip, zip and PNG store, 0 for empty input. To go on after earlier bytes, pass their checksum as `previous`: `crc32(b, crc32(a))` is the checksum of `a` followed by `b`. In PNG it covers the type and the data of a chunk, not the length: `crc32(data, crc32("IDAT"))`.
+
+Raises nothing.
+
 ## nimDeflate/deflate
 
 ### `addDeflateRaw`
@@ -499,6 +523,26 @@ proc feed[C: char](s: var Deflater; src: openArray[C]; dst: var openArray[byte];
 ```
 
 `feed` for text. Reads its bytes in place. A `string` serves as `dst` through `toOpenArrayByte`, as with `inflateInto`, and must not overlap `src`.
+
+Raises nothing.
+
+### `crc32`
+
+```nim fragment
+func crc32[C: char](data: openArray[C]; previous = 0'u32): uint32
+```
+
+`crc32` for text. Reads its bytes in place.
+
+Raises nothing.
+
+### `adler32`
+
+```nim fragment
+func adler32[C: char](data: openArray[C]; previous = 1'u32): uint32
+```
+
+`adler32` for text. Reads its bytes in place.
 
 Raises nothing.
 

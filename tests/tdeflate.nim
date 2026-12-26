@@ -247,8 +247,6 @@ proc checkHuffmanCodes() =
 
 static:
   doAssert compiles(inflate(deflate([1'u8, 2, 3]), limit = 100))
-  doAssert not compiles(adler32([1'u8]))
-  doAssert not compiles(crc32([1'u8]))
   doAssert not declared(Huff), "decoder Huffman table type must stay internal"
   doAssert not declared(BitWriter)
 

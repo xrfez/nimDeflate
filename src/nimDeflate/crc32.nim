@@ -1,4 +1,4 @@
-## Computes the CRC-32 of a gzip header or member (RFC 1952).
+## Computes the CRC-32 of gzip, zip and PNG (RFC 1952), whole or in pieces.
 
 const BlockBytes = 16
 
@@ -43,7 +43,7 @@ func slice16(data: openArray[byte], c: uint32): uint32 {.inline.} =
     foldWord(loadWord(data, 12), 0) xor foldWord(loadWord(data, 8), 4) xor
     foldWord(loadWord(data, 4), 8) xor foldWord(loadWord(data, 0) xor c, 12)
 
-proc accumulate(data: openArray[byte], seed: uint32): uint32 {.inline, raises: [].} =
+func accumulate(data: openArray[byte], seed: uint32): uint32 {.inline.} =
   var c = seed
   var i = 0
   # Round down to a complete block. Each increment fits within data.len.
@@ -59,10 +59,21 @@ proc accumulate(data: openArray[byte], seed: uint32): uint32 {.inline, raises: [
     i = i +% 1
   result = not c
 
-proc crc32*(data: openArray[byte]): uint32 {.raises: [].} =
-  ## Returns the gzip checksum of `data`, zero for empty input.
-  result = accumulate(data, uint32.high)
+func crc32Whole(data: openArray[byte]): uint32 =
+  accumulate(data, uint32.high)
 
-proc crc32Update*(data: openArray[byte], checksum: uint32): uint32 {.raises: [].} =
-  ## Extends a finalized gzip checksum with `data`. Start with zero.
-  result = accumulate(data, not checksum)
+func crc32Update*(data: openArray[byte], checksum: uint32): uint32 =
+  ## Extends the checksum of the preceding bytes with `data`. Start at 0.
+  accumulate(data, not checksum)
+
+func crc32*(data: openArray[byte], previous = 0'u32): uint32 {.inline, raises: [].} =
+  ## Returns the CRC-32 that gzip, zip and PNG store, 0 for empty input. To go on after
+  ## earlier bytes, pass their checksum as `previous`: `crc32(b, crc32(a))` is the
+  ## checksum of `a` followed by `b`. In PNG it covers the type and the data of a chunk,
+  ## not the length: `crc32(data, crc32("IDAT"))`.
+  # A start that is given no seed takes fewer instructions on a short input. The C
+  # compiler drops this test where `previous` is left out.
+  if previous == 0:
+    crc32Whole(data)
+  else:
+    crc32Update(data, previous)
