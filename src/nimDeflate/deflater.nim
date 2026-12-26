@@ -36,7 +36,7 @@ const
       headers[level] = [stream[0], stream[1]]
     headers
   GzipHeader = gzip([], 0)[0 ..< 10]
-  DefaultLevel = 6
+  DefaultLevel = 6 # also in the signature of `initDeflater`, where the API page shows it
 
 type Deflater* = object
   ## Compresses one stream a buffer at a time, for input or output that does not fit in
@@ -66,7 +66,7 @@ proc level(s: Deflater): int {.inline.} =
   s.levelBits xor DefaultLevel
 
 proc initDeflater*(
-    format: DeflateFormat, level: range[0 .. 9] = DefaultLevel
+    format: DeflateFormat, level: range[0 .. 9] = 6
 ): Deflater {.raises: [].} =
   ## Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the
   ## first `feed` or `flush` does. For another stream assign a new value. A `level` that is

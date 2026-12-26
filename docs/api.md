@@ -106,7 +106,7 @@ Compresses one stream a buffer at a time, for input or output that does not fit 
 ### `initDeflater`
 
 ```nim fragment
-proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = DefaultLevel): Deflater
+proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = 6): Deflater
 ```
 
 Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` or `flush` does. For another stream assign a new value. A `level` that is not 0 to 9 stops the program as in `deflate`.
