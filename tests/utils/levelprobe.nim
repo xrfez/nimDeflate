@@ -1,4 +1,4 @@
-## Every call that takes a compression level, for tests/tdeflate.nim. As a program,
+## Every call that takes a compression level, for tests/tlevels.nim. As a program,
 ## `levelprobe <level>` makes each call at that level, which may be any `int`, and prints
 ## its name with the message of the RangeDefect that stopped it, or with "went on".
 ## `levelprobe <level> <call>` makes one call and catches nothing.
