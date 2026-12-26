@@ -15,10 +15,11 @@
   no decoder accepts, or crashed. This holds for every call that takes a level.
 - Fixed: a call with text could run a function of the program's own instead of the library's,
   without an error, if the program had one of the same name for bytes. If it imported that
-  function, the call could fail to compile instead. Since 0.6.0 this concerned `deflate`,
-  `deflateRaw`, `gzip`, `addDeflate`, `addDeflateRaw`, `addGzip`, `inflate`, `inflateRaw`,
-  `gunzip`, `inflateInto`, `inflateRawInto`, `gunzipInto` and `feed`. Appending to a `string`
-  with the three `add` calls, from bytes too, could also use the program's own `add` or `len`.
+  function, the call could fail to compile instead. Since 0.6.0 this concerned every call that
+  takes text. Such a call could also use the program's own `len`, `high` or `toOpenArrayByte`.
+  Appending with `addDeflate`, `addDeflateRaw` or `addGzip` to a `string` could use its own
+  `add`, `len`, `min` or `@`, and to a `seq[byte]` its own `len` or `@`, from bytes too.
+  Appending bytes to a `string` was concerned before 0.6.0 as well.
 
 ## 0.7.0 (2026-12-25)
 

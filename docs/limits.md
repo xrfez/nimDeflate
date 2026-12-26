@@ -18,6 +18,11 @@ bytes on, as those two pages show.
 The library needs Nim 2.2.0 or newer. Supported targets are 64-bit Linux, Windows and
 macOS, and 32-bit Linux.
 
+It is built and tested with Nim's default memory manager, ORC. A small round trip also works
+with `--mm:arc`, `--mm:atomicArc` and `--mm:refc` on Nim 2.4.4, but no test runs these three,
+and with `--mm:refc` the library does not compile on Nim 2.2.0 ("undeclared routine:
+'setLenUninit'").
+
 Decoding gives the same results on any input in debug, release and `-d:danger` builds.
 Compressing gives the same bytes in all three. All three stop at a
 [level that is not 0 to 9](#common-mistakes).
