@@ -17,8 +17,9 @@
   without an error, if the program had one of the same name for bytes. If it imported that
   function, the call could fail to compile instead. Since 0.6.0 this concerned every call that
   takes text. Such a call could also use the program's own `len`, `high` or `toOpenArrayByte`.
-  Appending with `addDeflate`, `addDeflateRaw` or `addGzip` to a `string` or a `seq[byte]`
-  could use its own `add`, `len` or `@`, from bytes too.
+  Appending with `addDeflate`, `addDeflateRaw` or `addGzip` to a `string` could use its own
+  `add`, `len`, `min` or `@`, and to a `seq[byte]` its own `len` or `@`, from bytes too.
+  Appending bytes to a `string` was concerned before 0.6.0 as well.
 
 ## 0.7.0 (2026-12-25)
 
