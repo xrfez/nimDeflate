@@ -4,9 +4,10 @@
 ## devel, and every other job the container's Nim; so does release.yml. All but `linux-devel` get it
 ## from .github/actions/nim, whose version, release, addresses and checksums are the Dockerfile's,
 ## also those only one of the two uses. The checksums of macOS and of Nim 2.2.0 stand in action.yml
-## alone and are compared with nothing here. That a checksum is the one of the file at either place,
-## only the download in CI proves. Wherever README.md says `Requires Nim`, that floor is the next
-## word.
+## alone and are compared with nothing here. That a checksum is the one of the file at either place
+## is proven by CI's downloads, except Linux on arm64: no CI job downloads that archive (the action
+## has no case for it, and the container runs on x64 ubuntu-latest), so that checksum is proven by
+## nothing here. Wherever README.md says `Requires Nim`, that floor is the next word.
 ## A line of ci.yml that ends in `# container: not needed` is left out: a job the container
 ## does not do.
 ## Every file is read through `page`, so a checkout with CRLF line ends passes too.
