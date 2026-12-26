@@ -101,12 +101,12 @@ Raises nothing.
 Deflater = object
 ```
 
-Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` or `flush` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value writes raw Deflate at level 0.
+Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` or `flush` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value does what `initDeflater(dfRaw)` does.
 
 ### `initDeflater`
 
 ```nim fragment
-proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = 6): Deflater
+proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = DefaultLevel): Deflater
 ```
 
 Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` or `flush` does. For another stream assign a new value. A `level` that is not 0 to 9 stops the program as in `deflate`.

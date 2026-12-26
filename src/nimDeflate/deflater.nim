@@ -36,14 +36,18 @@ const
       headers[level] = [stream[0], stream[1]]
     headers
   GzipHeader = gzip([], 0)[0 ..< 10]
+  DefaultLevel = 6
 
 type Deflater* = object
   ## Compresses one stream a buffer at a time, for input or output that does not fit in
   ## memory. The value is under 3 KB; from the first `feed` or `flush` it also holds
   ## about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default
-  ## value writes raw Deflate at level 0.
+  ## value does what `initDeflater(dfRaw)` does.
   format: DeflateFormat
-  level: int
+  # The level `xor` `DefaultLevel`, read by `level`. Some default values are zeros,
+  # whatever default a field declares, so zero has to mean level 6. A difference would
+  # do that too, but its overflow checks cost instructions.
+  levelBits: int
   buffer: seq[byte] # positions, here and in `history`, count from its start
   filled: int # bytes of `buffer` that hold input
   start: int # where the open block begins; negative once that byte was dropped
@@ -58,13 +62,16 @@ type Deflater* = object
   checksum: uint32 # of the input so far; not used for raw Deflate
   used, total: int64
 
+proc level(s: Deflater): int {.inline.} =
+  s.levelBits xor DefaultLevel
+
 proc initDeflater*(
-    format: DeflateFormat, level: range[0 .. 9] = 6
+    format: DeflateFormat, level: range[0 .. 9] = DefaultLevel
 ): Deflater {.raises: [].} =
   ## Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the
   ## first `feed` or `flush` does. For another stream assign a new value. A `level` that is
   ## not 0 to 9 stops the program as in `deflate`.
-  result = Deflater(format: format, level: level)
+  result = Deflater(format: format, levelBits: level xor DefaultLevel)
   # Asked after the value is set: before it, the C compiler clears all of `result` twice.
   checkLevel(level)
   # Adler-32 starts at 1, CRC-32 at 0.
