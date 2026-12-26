@@ -60,6 +60,10 @@
 - `tools/fuzz.nim` is `nim fuzz`: it builds the targets, seeds them and runs them side by side.
 - `tests/tfuzztargets.nim` runs `nim check` on every fuzz target, in each build that its header
   names.
+- `tools/realfiles.nim` is `nim realfiles -- FOLDER...`, run by hand before a release: it reads
+  the `.gz` and PNG files in the folders with every reading call, writes each content back and
+  reads it again. A file over 1 GiB, or too large for the free memory, is named, not
+  checked. `tests/trealfiles.nim` checks the program on files it makes itself.
 
 ## Layers and import rules
 
