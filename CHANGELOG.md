@@ -4,6 +4,9 @@
 
 - `crc32` and `adler32` compute the checksums of PNG, zip and zlib, of bytes or text, in one
   call or going on from the checksum of the bytes before. They work in a `const`.
+- A compression level that is not 0 to 9 now stops the program in a `-d:danger` build too, with
+  a `RangeDefect` that says "level is 10, not 0 to 9". Before, such a build wrote a stream that
+  no decoder accepts, or crashed. This holds for every call that takes a level.
 
 ## 0.7.0 (2026-12-25)
 

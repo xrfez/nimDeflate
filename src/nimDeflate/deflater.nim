@@ -6,7 +6,7 @@
 
 from ./adler32 import adler32Update
 from ./crc32 import crc32Update
-from ./deflate import deflate, gzip
+from ./deflate import checkLevel, deflate, gzip
 import ./huffman
 import ./pieces
 import ./private/deflatekernel
@@ -62,8 +62,11 @@ proc initDeflater*(
     format: DeflateFormat, level: range[0 .. 9] = 6
 ): Deflater {.raises: [].} =
   ## Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the
-  ## first `feed` or `flush` does. For another stream assign a new value.
+  ## first `feed` or `flush` does. For another stream assign a new value. A `level` that is
+  ## not 0 to 9 stops the program as in `deflate`.
   result = Deflater(format: format, level: level)
+  # Asked after the value is set: before it, the C compiler clears all of `result` twice.
+  checkLevel(level)
   # Adler-32 starts at 1, CRC-32 at 0.
   if format == dfZlib:
     result.checksum = 1

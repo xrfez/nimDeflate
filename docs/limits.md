@@ -19,8 +19,8 @@ The library needs Nim 2.2.0 or newer. Supported targets are 64-bit Linux, Window
 macOS, and 32-bit Linux.
 
 Decoding gives the same results on any input in debug, release and `-d:danger` builds.
-Compressing gives the same bytes in all three at levels 0 to 9, but a danger build does not
-check a [level held in an `int`](#common-mistakes).
+Compressing gives the same bytes in all three. All three stop at a
+[level that is not 0 to 9](#common-mistakes).
 
 A `const` can compress with the whole-buffer calls, or hold a `crc32` or `adler32`, from
 Nim 2.2.0, but decoding in one, or using a `Deflater`, needs Nim 2.4: Nim 2.2 stops with
@@ -120,9 +120,10 @@ since the status alone cannot identify the input.
 - Comparing compressed bytes across versions or libraries can flag valid output
   as different; compare statuses and decoded bytes instead, as in
   [A test that holds](stability.md#a-test-that-holds).
-- Passing a `level` from your program's settings unchecked fails when it is not 0 to 9.
-  Debug and release builds stop with a `RangeDefect`. A `-d:danger` build goes on, and can
-  write a stream that no decoder accepts, or crash. Check the number before the call.
+- Passing a `level` from your program's settings unchecked stops the program with a
+  `RangeDefect` when it is not 0 to 9. This holds in every build, also with `-d:danger` or
+  `--rangeChecks:off`, and nothing is written before it. In a `const` the compiler stops.
+  Check the number before the call.
 - Budgeting only for one output buffer can underestimate peak memory. During
   growth or a final trim, the old and new buffers can coexist. An exact
   `sizeHint` avoids those copies on a successful decode. See the

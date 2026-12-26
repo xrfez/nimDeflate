@@ -69,7 +69,7 @@ Raises nothing.
 proc deflate(src: openArray[byte]; level: range[0 .. 9] = 6): seq[byte]
 ```
 
-Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951). Level 0 stores bytes verbatim. Levels 1 through 9 search progressively more of the 32 KiB history for matches. More search usually, not always, gives smaller output. Beyond the six zlib wrapper bytes, worst-case growth is five bytes per 16,383 input bytes (65,535 at level 0), rounding up to at least one block.
+Encodes `src` as a deterministic zlib stream (RFC 1950 and 1951). Level 0 stores bytes verbatim. Levels 1 through 9 search progressively more of the 32 KiB history for matches. More search usually, not always, gives smaller output. Beyond the six zlib wrapper bytes, worst-case growth is five bytes per 16,383 input bytes (65,535 at level 0), rounding up to at least one block. A `level` that is not 0 to 9 stops the program with a `RangeDefect` in every build, before anything is written.
 
 Raises nothing.
 
@@ -109,7 +109,7 @@ Compresses one stream a buffer at a time, for input or output that does not fit 
 proc initDeflater(format: DeflateFormat; level: range[0 .. 9] = 6): Deflater
 ```
 
-Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` or `flush` does. For another stream assign a new value.
+Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the first `feed` or `flush` does. For another stream assign a new value. A `level` that is not 0 to 9 stops the program as in `deflate`.
 
 Raises nothing.
 

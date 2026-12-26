@@ -126,9 +126,10 @@ every block and in both decoders.
 
 `gunzip` imports `inflate` and `crc32`. `deflate` imports `huffman`, `adler32`, `crc32`
 and `private/deflatekernel`. That kernel also imports `huffman`. `deflater` imports the
-kernel, `huffman`, both checksums, `deflate` for the headers and, for the format and the
-result, `pieces`. `textforms` imports both checksums, `deflate`, `deflater`, `inflate`,
-`gunzip` and `pieces`. The library otherwise depends only on the Nim standard library. The public
+kernel, `huffman`, both checksums, `deflate` for the headers and the check of the level
+and, for the format and the result, `pieces`. `textforms` imports both checksums, `deflate`,
+`deflater`, `inflate`, `gunzip` and `pieces`. The library otherwise depends only on the Nim
+standard library. The public
 facade imports `inflate`, `gunzip`, `deflate`, `deflater`, `pieces`, `textforms` and, for
 `FeedState`, `pieceblocks`, and exports `crc32` and `adler32` from the checksum modules. The
 Huffman helpers and the `Update` forms of the checksums stay internal.
