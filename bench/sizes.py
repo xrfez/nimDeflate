@@ -68,10 +68,21 @@ def measure(worker, directory, kind, generate):
     return totals
 
 
+def missing_column(columns):
+    # A table from before some levels were added has no column for them.
+    for level in LEVELS:
+        if f"nim_bytes_{level}" not in columns:
+            return f"nim_bytes_{level}"
+    return None
+
+
 def read_baseline(path):
+    columns = []
     try:
         with path.open(encoding="utf-8", newline="") as source:
-            rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
+            reader = csv.DictReader(source, delimiter="\t")
+            columns = reader.fieldnames or []
+            rows = {row["kind"]: row for row in reader}
         sizes = {
             (kind, level): int(rows[kind][f"nim_bytes_{level}"])
             for kind in KINDS for level in LEVELS
@@ -81,7 +92,9 @@ def read_baseline(path):
         return sizes
     except (csv.Error, KeyError, TypeError, ValueError) as err:
         # Missing or invalid byte counts, short lines, and non-text input.
-        raise ValueError(f"{path}: not a size table") from err
+        missing = missing_column(columns)
+        note = f": no column {missing}" if missing else ""
+        raise ValueError(f"{path}: not a size table{note}") from err
 
 
 def accepted_limits(accepted):
