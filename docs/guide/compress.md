@@ -8,6 +8,9 @@ Use the format required by the file, container or protocol that will carry the d
 | Raw Deflate | `deflateRaw` | `addDeflateRaw` | `inflateRaw` or a reader that expects bare Deflate blocks |
 | gzip | `gzip` | `addGzip` | `gunzip` or a `.gz` reader |
 
+The bytes around the stream in an image or a document are in
+[Write a PNG file or a PDF stream](png.md).
+
 Level 0 stores the input without compression, and level 1 spends the least time looking for
 matches. Level 6 is the default.
 Level 9 searches the most and is usually the slowest setting, with the extra search often yielding smaller output.
