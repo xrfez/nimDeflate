@@ -18,7 +18,7 @@
 ## leave the exit code as it is: one large file in a folder would otherwise fail every run and
 ## hide a real failure. Look at each file named so: a decoder with a fault that runs on until
 ## the limit reads the same. Content is at most 1,032 times the size of its file, so with the
-## limit at 1 GiB only a file of more than about 1 MiB can be named for its content.
+## limit at 1 GiB a file of less than about 1 MiB named for its content shows such a fault.
 
 import std/[cmdline, os, strutils]
 import nimDeflate
