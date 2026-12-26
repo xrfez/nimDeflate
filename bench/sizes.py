@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sizecorpus import KINDS, CorpusRandom
 
-LEVELS = (1, 6, 8, 9)
+LEVELS = (1, 2, 3, 4, 5, 6, 8, 9)
 SEEDS = (0, 1, 2)
 COLUMNS = ("nim_bytes", "zlib_bytes", "size_pct", "over_target", "change_pct")
 HEADER = ["kind"] + [f"{column}_{level}" for level in LEVELS for column in COLUMNS]

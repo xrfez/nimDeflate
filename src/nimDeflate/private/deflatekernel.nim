@@ -150,8 +150,8 @@ proc moveBack[T](table: var openArray[T], shift: T) =
 
 proc rebase*[T](h: var History[T], shift: int) =
   ## Follows a source that lost its first `shift` bytes: every position moves back by as
-  ## much, and those dropped are forgotten. `shift` must be a multiple of `Window`, or a
-  ## position's place in the ring of back links would change.
+  ## much, and those dropped are forgotten. `shift` is a multiple of `Window`: any other
+  ## amount moves a position to another place in the ring.
   h.heads.moveBack(T(shift))
   h.previous.moveBack(T(shift))
   # A search with less than three bytes ahead indexes nothing, so after many short

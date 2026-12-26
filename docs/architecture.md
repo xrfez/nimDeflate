@@ -214,6 +214,8 @@ within 4,096 bytes, zlib's own cutoff. The limit is the same for every block and
 every kind of data. Levels 1 through 3 make no lazy search and take three-byte
 matches at any distance, as zlib does. Limiting them there makes small and noisy
 images larger.
+A search at levels 1, 2 and 3 tries at most 4, 8 and 16 earlier positions; at
+level 3 that is half as many as zlib tries.
 
 At levels 1 through 3, a match longer than 64 bytes that copies from at most 30
 bytes back is a run of a short pattern. Only its last 32 bytes go into the tables,

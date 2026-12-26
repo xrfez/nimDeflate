@@ -3,7 +3,7 @@
 The regression checks fail when the strict size boundary or the decoded byte,
 end-of-stream, or trailing-data checks are removed. The file checks fail when
 the folder check, positive byte-count check, or "not a size table" message in
-sizes.py is removed.
+sizes.py is removed. The level check fails when a level is left out of LEVELS.
 """
 
 import subprocess
@@ -21,6 +21,10 @@ from sizes import HEADER, LEVELS, checked_size, percentages, read_baseline, show
 
 
 class SizesTest(unittest.TestCase):
+    def test_levels(self):
+        for level in (1, 2, 3, 4, 5, 6, 8, 9):
+            self.assertIn(f"nim_bytes_{level}", HEADER)
+
     def test_threshold(self):
         self.assertEqual(percentages(201, 200, None), ("100.50", False, ""))
         self.assertEqual(percentages(200, 200, None), ("100.00", False, ""))
