@@ -165,7 +165,7 @@ proc writeChunk(png: File, kind: string, data: openArray[byte]) =
 
 proc pack(s: var Deflater, png: File, src: openArray[byte], final = false): FeedResult =
   ## Feeds all of `src` and writes what comes out as `IDAT` chunks.
-  var buffer: array[256, byte]
+  var buffer: array[256, byte] # small only to show several chunks: a program takes 65536
   var at = 0 # src[at .. ^1] is still to be fed
   while true:
     result = s.feed(src.toOpenArray(at, src.high), buffer, final)
@@ -180,7 +180,8 @@ proc nextRow(noise: var Rand): seq[byte] =
   for i in 1 ..< result.len:
     result[i] = byte(noise.rand(255))
 
-let png = open("noise.png", fmWrite)
+# Unbuffered, so that a failed write raises here and is not lost at close.
+let png = open("noise.png", fmWrite, bufSize = 0)
 png.write Signature
 var header = ""
 header.addNumber Width
@@ -222,7 +223,8 @@ block: # checks of this page: not needed in your program
 ```
 
 `used` counts the bytes the stream has taken. A row fed short or twice raises nothing and every
-CRC holds, so compare it with the size of the rows. For filter 2, keep the row above.
+CRC holds, so compare it with the size of the rows. For filter 2, keep the pixels of the row above,
+as they were before filtering (zeros for the first row), and set the first byte to 2.
 
 ## A compressed stream in a PDF
 
