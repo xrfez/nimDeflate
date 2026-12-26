@@ -37,6 +37,12 @@
 ## Without `addMarker` it failed "no marker". Not setting `flushing` back wrote markers
 ## until `dst` was full.
 ## Forgetting the flush when `feed` came with input failed "cuts changed a flushed stream".
+## A `level` that reads zeros as level 0 failed "var is not `initDeflater(dfRaw)`". A field
+## that holds the level itself, with a default of 6, fails for `var`, a field, an array
+## element and a moved-from value, and in a `const` for `newSeq` and `setLen` too.
+## In `initDeflater`, setting the level before `checkLevel` failed "dfRaw after level -1"
+## with -d:danger (an IndexDefect without it),
+## and setting the Adler-32 after it "dfZlib after level -1".
 ## In deflatekernel.nim, `rebase` without `max` raised an IndexDefect at -7.
 ##
 ## `slide` keeps the start of an open block that may still go out stored. Without that
@@ -299,14 +305,105 @@ proc checkEnd() =
       doAssert again.ok and again.consumed == 0 and again.written == 0 and
         again.used == data.len and again.total == want.len, "a call after `fsDone`"
 
-proc checkValue() =
-  block defaultValue:
-    var s = default(Deflater)
-    var dst: array[64, byte]
-    let r = s.feed([1'u8, 2, 3], dst, final = true)
-    doAssert r.ok and dst[0 ..< r.written] == deflateRaw([1'u8, 2, 3], 0),
-      "a default value stores"
+type Holder = object
+  deflater: Deflater
 
+proc packedBytes(s: Deflater, data: seq[byte]): seq[byte] =
+  var copy = s
+  var dst = newSeq[byte](data.len + 100)
+  let r = copy.feed(data, dst, final = true)
+  doAssert r.ok
+  result = dst[0 ..< r.written]
+
+proc packedText(s: Deflater, data: seq[byte]): seq[byte] =
+  var copy = s
+  var text = newString(data.len)
+  for i, b in data:
+    text[i] = char(b)
+  var dst = newSeq[byte](data.len + 100)
+  let r = copy.feed(text, dst, final = true)
+  doAssert r.ok
+  result = dst[0 ..< r.written]
+
+proc flushed(s: Deflater, data: seq[byte]): seq[byte] =
+  ## What a flush gives before any input and after `data`.
+  var copy = s
+  var dst = newSeq[byte](data.len + 100)
+  let before = copy.flush(dst)
+  result = dst[0 ..< before.written]
+  discard copy.feed(data, dst)
+  let r = copy.flush(dst)
+  doAssert r.state == fsNeedInput
+  result.add dst.toOpenArray(0, r.written - 1)
+
+proc results(s: Deflater, data: seq[byte]): array[3, seq[byte]] =
+  [s.packedBytes(data), s.packedText(data), s.flushed(data)]
+
+proc unmade(data: seq[byte]): seq[(string, array[3, seq[byte]])] =
+  ## The results of each way to have a `Deflater` without `initDeflater`.
+  result = @[]
+  var declared: Deflater
+  result.add ("var", declared.results(data))
+  result.add ("default", default(Deflater).results(data))
+  result.add ("Deflater()", Deflater().results(data))
+  var holder: Holder
+  result.add ("field", holder.deflater.results(data))
+  var two: array[2, Deflater]
+  result.add ("array", two[1].results(data))
+  var made = newSeq[Deflater](2)
+  result.add ("newSeq", made[1].results(data))
+  var grown: seq[Deflater]
+  grown.setLen(2)
+  result.add ("setLen", grown[1].results(data))
+  var cleared = initDeflater(dfGzip, 9)
+  reset(cleared)
+  result.add ("reset", cleared.results(data))
+  var source = initDeflater(dfGzip, 9)
+  let target = move(source)
+  doAssert target.packedBytes(data) == gzip(data, 9)
+  result.add ("moved from", source.results(data))
+
+proc checkUnmade() =
+  let data = mixed(20_000)
+  # The data tells level 6 from the levels around it and from stored.
+  for level in [0, 5, 7]:
+    doAssert deflateRaw(data, level) != deflateRaw(data, 6), "level " & $level
+  let want = initDeflater(dfRaw).results(data)
+  doAssert want[0] == deflateRaw(data, 6)
+  for (way, got) in unmade(data):
+    doAssert got == want, way & " is not `initDeflater(dfRaw)`"
+
+  # Nim 2.2 cannot run `feed` in a `const`: its compile-time interpreter has no `copyMem`.
+  when (NimMajor, NimMinor) >= (2, 4):
+    const inConst = unmade(mixed(2000))
+    let wantConst = initDeflater(dfRaw).results(mixed(2000))
+    for (way, got) in inConst:
+      doAssert got == wantConst, way & " in a const is not `initDeflater(dfRaw)`"
+
+proc checkSurvivor(format: DeflateFormat, level: int, data: seq[byte]) =
+  ## A program that catches the `RangeDefect` of a build without range checks must not be
+  ## left with a `Deflater` that holds the wrong level. It takes this form, a local set
+  ## inside the `try`, for the C code to write the result straight into `s`.
+  var s: Deflater
+  var stopped = false
+  {.push rangeChecks: off.}
+  try:
+    s = initDeflater(format, level)
+  except RangeDefect:
+    stopped = true
+  {.pop.}
+  doAssert stopped, "level " & $level & " went on"
+  # A stream of `format` at level 6: level and checksum are both in order.
+  doAssert s.packedBytes(data) == data.packed(format, 6),
+    $format & " after level " & $level
+
+proc checkWrongLevel() =
+  let data = mixed(20_000)
+  for format in DeflateFormat:
+    for level in [-1, 10, 1_000_000]:
+      checkSurvivor(format, level, data)
+
+proc checkValue() =
   block pausedResult:
     var s = initDeflater(dfRaw)
     var noRoom: array[0, byte]
@@ -754,14 +851,6 @@ proc checkFeedInAFlush() =
       doAssert after.ok and after.written == 0 and after.used == data.len and
         after.total == whole.len, "a flush after `fsDone`"
 
-proc checkFlushOfDefault() =
-  var s = default(Deflater)
-  var dst: array[64, byte]
-  doAssert s.flush(dst).written == 0, "a default value has no header"
-  discard s.feed([7'u8], dst)
-  let r = s.flush(dst)
-  doAssert dst[0 ..< r.written] == [0'u8, 1, 0, 254, 255, 7, 0, 0, 0, 255, 255]
-
 proc main() =
   checkSmallCuts()
   checkLengths()
@@ -771,6 +860,8 @@ proc main() =
   checkRandomCuts()
   checkEnd()
   checkValue()
+  checkUnmade()
+  checkWrongLevel()
   checkRebase()
   checkMemory()
   checkRoundTrip()
@@ -778,7 +869,6 @@ proc main() =
   checkFlushRoom()
   checkFlushCuts()
   checkFeedInAFlush()
-  checkFlushOfDefault()
 
 when isMainModule:
   main()

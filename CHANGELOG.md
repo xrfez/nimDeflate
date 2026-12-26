@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A `Deflater` that `initDeflater` did not make, as `var s: Deflater`, now does what
+  `initDeflater(dfRaw)` does: raw Deflate at level 6. Before, it wrote raw Deflate at level 0,
+  which does not compress.
 - `crc32` and `adler32` compute the checksums of PNG, zip and zlib, of bytes or text, in one
   call or going on from the checksum of the bytes before. They work in a `const`.
   A program that also imports another function `crc32` or `adler32` that takes an

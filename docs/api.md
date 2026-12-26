@@ -101,7 +101,7 @@ Raises nothing.
 Deflater = object
 ```
 
-Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` or `flush` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value writes raw Deflate at level 0.
+Compresses one stream a buffer at a time, for input or output that does not fit in memory. The value is under 3 KB; from the first `feed` or `flush` it also holds about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default value does what `initDeflater(dfRaw)` does.
 
 ### `initDeflater`
 
