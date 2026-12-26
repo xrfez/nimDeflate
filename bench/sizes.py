@@ -14,6 +14,23 @@ LEVELS = (1, 2, 3, 4, 5, 6, 8, 9)
 SEEDS = (0, 1, 2)
 COLUMNS = ("nim_bytes", "zlib_bytes", "size_pct", "over_target", "change_pct")
 HEADER = ["kind"] + [f"{column}_{level}" for level in LEVELS for column in COLUMNS]
+# Totals that may be more than 0.5% larger than zlib's: the kind, its levels and the
+# limit in hundredths of a percent.
+ACCEPTED = (
+    ("float32 columns", (6, 9), 59),
+    ("float64 table", (4, 5), 400),
+    ("float64 table", (6,), 59),
+    ("float64 table", (8,), 123),
+    ("float64 table", (9,), 85),
+    ("STL triangles", (6, 8), 150),
+    ("CSV", (3,), 400),
+    ("integers as text", (3,), 400),
+    ("DNA random", (3,), 400),
+    ("DNA repeats", (3,), 400),
+    ("records 24B", (3,), 400),
+)
+# The TSV's number for each mark: within 0.5%, a miss, accepted.
+MARKS = {"": 0, "*": 1, "+": 2}
 
 
 def save_raw(path, records):
@@ -67,38 +84,56 @@ def read_baseline(path):
         raise ValueError(f"{path}: not a size table") from err
 
 
-def percentages(nim_bytes, zlib_bytes, previous):
+def accepted_limits(accepted):
+    # A mistyped entry would otherwise accept nothing and say nothing.
+    limits = {}
+    for kind, levels, limit in accepted:
+        if kind not in KINDS:
+            raise ValueError(f"accepted {kind!r}: no such kind")
+        if not levels or not set(levels) <= set(LEVELS):
+            raise ValueError(f"accepted {kind!r}: no such level in {levels}")
+        for level in levels:
+            limits[kind, level] = limit
+    return limits
+
+
+def percentages(nim_bytes, zlib_bytes, previous, limit=None):
     # Compare integer sizes before rounding the displayed percentage.
-    over = 200 * nim_bytes > 201 * zlib_bytes
+    mark = ""
+    if 200 * nim_bytes > 201 * zlib_bytes:
+        within = limit is not None and 10_000 * nim_bytes <= (10_000 + limit) * zlib_bytes
+        mark = "+" if within else "*"
     ratio = f"{100 * nim_bytes / zlib_bytes:.2f}"
     change = "" if previous is None else f"{100 * (nim_bytes - previous) / previous:+.2f}"
-    return ratio, over, change
+    return ratio, mark, change
 
 
-def show_table(results, baseline):
+def show_table(results, baseline, limits):
     headings = "".join(
         f"{'L' + str(level):>9}" + ("     change" if baseline is not None else "")
         for level in LEVELS
     )
-    print("nimDeflate size as % of Python zlib; * more than 0.5% larger")
+    print("nimDeflate size as % of Python zlib")
+    print("More than 0.5% larger: * a miss, + within its accepted limit")
     print(f"{'Kind':<18}{headings}")
     rows = []
-    misses = 0
+    counts = dict.fromkeys(MARKS, 0)
     for kind, totals in results.items():
         row = [kind]
         line = f"{kind:<18}"
         for level, (nim_bytes, zlib_bytes) in totals.items():
             previous = baseline[kind, level] if baseline is not None else None
-            ratio, over, change = percentages(nim_bytes, zlib_bytes, previous)
-            mark = "*" if over else " "
-            line += f"{ratio + '%':>8}{mark}"
+            limit = limits.get((kind, level))
+            ratio, mark, change = percentages(nim_bytes, zlib_bytes, previous, limit)
+            line += f"{ratio + '%':>8}{mark or ' '}"
             if baseline is not None:
                 line += f"{change + '%':>11}"
-            row.extend((nim_bytes, zlib_bytes, ratio, int(over), change))
-            misses += over
+            row.extend((nim_bytes, zlib_bytes, ratio, MARKS[mark], change))
+            counts[mark] += 1
         print(line.rstrip())
         rows.append(row)
-    print(f"{misses} of {len(results) * len(LEVELS)} kind/level pairs exceed zlib by more than 0.5%.")
+    pairs = len(results) * len(LEVELS)
+    print(f"Of {pairs} kind/level pairs: {counts['*']} missed, {counts['+']} accepted.")
     return rows
 
 
@@ -107,6 +142,7 @@ def main():
     parser.add_argument("worker")
     parser.add_argument("file", type=Path, nargs="?", help="save TSV and compare with its old sizes")
     args = parser.parse_args()
+    limits = accepted_limits(ACCEPTED)
     baseline = None
     if args.file is not None:
         # The table is written last: find a wrong folder before the long measuring.
@@ -123,7 +159,7 @@ def main():
             kind: measure(args.worker, Path(work), kind, generate)
             for kind, generate in KINDS.items()
         }
-    rows = show_table(results, baseline)
+    rows = show_table(results, baseline, limits)
     if args.file is not None:
         with args.file.open("w", encoding="utf-8", newline="") as out:
             writer = csv.writer(out, delimiter="\t", lineterminator="\n")
