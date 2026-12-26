@@ -71,12 +71,15 @@ proc initDeflater*(
   ## Starts a stream in `format`, with the levels of `deflate`. Allocates nothing; the
   ## first `feed` or `flush` does. For another stream assign a new value. A `level` that is
   ## not 0 to 9 stops the program as in `deflate`.
-  result = Deflater(format: format, levelBits: level xor DefaultLevel)
-  # Asked after the value is set: before it, the C compiler clears all of `result` twice.
-  checkLevel(level)
+  result = Deflater(format: format)
   # Adler-32 starts at 1, CRC-32 at 0.
   if format == dfZlib:
     result.checksum = 1
+  # The level is set only once it is checked: `result` may be the caller's variable, which
+  # keeps what is in it when the `RangeDefect` is caught. A check before `result` has a
+  # value would make the C compiler clear all of it twice.
+  checkLevel(level)
+  result.levelBits = level xor DefaultLevel
 
 proc allocate(s: var Deflater) =
   s.buffer = newSeq[byte](BufferSize)

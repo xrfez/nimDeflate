@@ -40,6 +40,9 @@
 ## A `level` that reads zeros as level 0 failed "var is not `initDeflater(dfRaw)`". A field
 ## that holds the level itself, with a default of 6, fails for `var`, a field, an array
 ## element and a moved-from value, and in a `const` for `newSeq` and `setLen` too.
+## In `initDeflater`, setting the level before `checkLevel` failed "dfRaw after level -1"
+## with -d:danger (an IndexDefect without it),
+## and setting the Adler-32 after it "dfZlib after level -1".
 ## In deflatekernel.nim, `rebase` without `max` raised an IndexDefect at -7.
 ##
 ## `slide` keeps the start of an open block that may still go out stored. Without that
@@ -375,6 +378,29 @@ proc checkUnmade() =
     let wantConst = initDeflater(dfRaw).results(mixed(2000))
     for (way, got) in inConst:
       doAssert got == wantConst, way & " in a const is not `initDeflater(dfRaw)`"
+
+proc checkSurvivor(format: DeflateFormat, level: int, data: seq[byte]) =
+  ## A program that catches the `RangeDefect` of a build without range checks must not be
+  ## left with a `Deflater` that holds the wrong level. It takes this form, a local set
+  ## inside the `try`, for the C code to write the result straight into `s`.
+  var s: Deflater
+  var stopped = false
+  {.push rangeChecks: off.}
+  try:
+    s = initDeflater(format, level)
+  except RangeDefect:
+    stopped = true
+  {.pop.}
+  doAssert stopped, "level " & $level & " went on"
+  # A stream of `format` at level 6: level and checksum are both in order.
+  doAssert s.packedBytes(data) == data.packed(format, 6),
+    $format & " after level " & $level
+
+proc checkWrongLevel() =
+  let data = mixed(20_000)
+  for format in DeflateFormat:
+    for level in [-1, 10, 1_000_000]:
+      checkSurvivor(format, level, data)
 
 proc checkValue() =
   block pausedResult:
@@ -834,6 +860,7 @@ proc main() =
   checkEnd()
   checkValue()
   checkUnmade()
+  checkWrongLevel()
   checkRebase()
   checkMemory()
   checkRoundTrip()
