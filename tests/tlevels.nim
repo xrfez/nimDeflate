@@ -16,19 +16,33 @@
 ## why a `const` is only asked for the compiler's error.
 ##
 ## With -d:danger, leaving out `checkLevel` failed "deflateBytes went on at level 10" for
-## `appendZlib`, and the same for `deflateRawBytes`, `gzipBytes` and `startDeflater` for
-## `appendRaw`, `appendGzip` and `initDeflater`. In a debug build the first three raised an
-## IndexDefect instead. `checkLevel` without `value < 0` let level -1 through, without
-## `value > 9` level 10. Asking after the gzip header was written failed "addGzipBytes wrote
-## before it stopped at level 10". With `checkWrongLevels` left out as well, the programs of
+## `deflate`, and the same for the other five calls and `initDeflater`, each with its name.
+## `checkLevel` without `value < 0` let level -1 through, without `value > 9` level 10.
+## Asking after the gzip header was written failed "addGzipBytes wrote before it stopped at
+## level 10". Under `nim asan`, asking after the result was reserved, or after overlapping
+## input was copied, ended the run with leaks.
+## With `checkWrongLevels` left out as well, the programs of
 ## `checkLevelsInBuilds` printed "deflateRawBytes: went on" and "startDeflater: went on".
 ## Each of the two `when` lines above around the condition in `checkLevel` failed its own
 ## program with "deflateBytes: went on".
 
 import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
+import nimDeflate
 import utils/levelprobe
 
 const WrongLevels = [10, -1, high(int), low(int)]
+
+proc checkOverlapping(level: Level) =
+  ## Input that is part of the target is copied first. `nim asan` sees a copy that leaks.
+  template stops(append: untyped) =
+    var target = "kept"
+    doAssertRaises RangeDefect:
+      target.append(target, level)
+    doAssert target == "kept"
+
+  stops addDeflate
+  stops addDeflateRaw
+  stops addGzip
 
 proc checkWrongLevels() =
   ## A level that no range check has seen, in this build, whatever it is.
@@ -43,6 +57,7 @@ proc checkWrongLevels() =
       doAssert message.len > 0, $call & " went on at level " & $level
       doAssert message == "level is " & $level & ", not 0 to 9", $call & ": " & message
       doAssert target == "kept", $call & " wrote before it stopped at level " & $level
+    checkOverlapping(cast[Level](level))
 
 proc compilerFlags(): seq[string] =
   ## The flags of this test run that choose the C compiler. The builds below set their
