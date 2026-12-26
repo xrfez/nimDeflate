@@ -137,12 +137,22 @@ and 4 (Paeth). Where you cannot tell, compress your picture each way and compare
 
 `IDAT` may be several chunks in a row: together they hold one zlib stream, cut at any byte.
 Make one `Deflater` with `initDeflater(dfZlib)` and [feed it](compress-large.md) each filtered row
-as you make it. A row may pack into more than the buffer holds: while the state is
-`fsNeedOutput`, call `feed` again with fresh room and the rest of the row, from `consumed` on,
-until the state is `fsNeedInput`. Write the bytes each call gives, if any, as an `IDAT` chunk with
-its own length and CRC-32. After the last row, call `feed` with no input and `final = true`, with
-fresh room while the state is `fsNeedOutput`, until it is `fsDone`; only then write `IEND`.
-Keep the row above for filter 2.
+as you make it. A row may pack into more than the buffer holds, so feed each one in a loop.
+`consumed` counts one call: the place in the row grows by each of them.
+
+```nim fragment
+var at = 0 # row[at .. ^1] is still to be fed
+var state = fsNeedOutput
+while state == fsNeedOutput:
+  let r = s.feed(row.toOpenArray(at, row.high), buffer)
+  at += r.consumed
+  state = r.state # write the r.written bytes of buffer, if any, as an IDAT chunk
+```
+
+Each chunk has its own length and CRC-32. After the last row, call `feed` with no input and
+`final = true`, writing what it gives, while the state is `fsNeedOutput`, until it is `fsDone`.
+There `used` must be height * (1 + 3 * width) for this RGB picture: a row fed short or twice
+raises nothing and every CRC holds. Only then write `IEND`. Keep the row above for filter 2.
 
 ## A compressed stream in a PDF
 
