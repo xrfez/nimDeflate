@@ -18,8 +18,10 @@ proc stopAtLevel(level: int) {.noinline, noreturn.} =
 
 proc checkLevel*(level: range[0 .. 9]) {.inline.} =
   ## Stops the program with a `RangeDefect` when `level` is not 0 to 9. Every call that
-  ## compresses asks here before it writes anything. The range type alone does not do it:
-  ## without range checks, as with `-d:danger`, an `int` of any value becomes a `level`.
+  ## compresses asks here before it allocates or writes anything: Nim runs no destructors on a
+  ## defect's way through a proc that is `raises: []`, so what the call holds by then would
+  ## be leaked when a program catches it. The range type alone does not do it: without range
+  ## checks, as with `-d:danger`, an `int` of any value becomes a `level`.
   # As an `int`, so that no compiler can take the answer from the type.
   let value = int(level)
   if value < 0 or value > 9:
@@ -75,16 +77,9 @@ proc appendBlocks(
   else:
     encodeBlocks[int32, typeof(dst)](dst, src, level)
 
-proc appendRaw(
-    dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
-) =
-  checkLevel(level)
-  appendBlocks(dst, src, level)
-
 proc appendZlib(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
-  checkLevel(level)
   dst.addByte 0x78
   dst.addByte byte(Flags[level])
   appendBlocks(dst, src, level)
@@ -96,7 +91,6 @@ proc appendGzip(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
   const Header = [0x1f'u8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
-  checkLevel(level)
   for b in Header:
     dst.addByte b
   appendBlocks(dst, src, level)
@@ -111,16 +105,18 @@ proc addDeflateRaw*(
   ## Appends a raw Deflate stream (RFC 1951) for `src` to `dst` and pads it to
   ## a byte boundary. Uses the same levels as `deflate`. `src` may be `dst` or a
   ## slice of it. Its bytes as they were at the call are then copied first.
+  checkLevel(level)
   if src.sharesStorage(dst):
-    appendRaw(dst, @src, level)
+    appendBlocks(dst, @src, level)
   else:
-    appendRaw(dst, src, level)
+    appendBlocks(dst, src, level)
 
 proc addDeflate*(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9] = 6
 ) {.raises: [].} =
   ## Appends a zlib stream for `src` to `dst`, with the same levels as `deflate`.
   ## `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+  checkLevel(level)
   if src.sharesStorage(dst):
     appendZlib(dst, @src, level)
   else:
@@ -131,6 +127,7 @@ proc addGzip*(
 ) {.raises: [].} =
   ## Appends one gzip member (RFC 1952) to `dst`, using the levels of `deflate`.
   ## `src` may be `dst` or a slice of it, as with `addDeflateRaw`.
+  checkLevel(level)
   if src.sharesStorage(dst):
     appendGzip(dst, @src, level)
   else:
@@ -146,6 +143,7 @@ proc deflate*(
   ## growth is five bytes per 16,383 input bytes (65,535 at level 0),
   ## rounding up to at least one block. A `level` that is not 0 to 9 stops the program
   ## with a `RangeDefect` in every build, before anything is written.
+  checkLevel(level)
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
   appendZlib(result, src, level)
 
@@ -154,12 +152,14 @@ proc deflateRaw*(
 ): seq[byte] {.raises: [].} =
   ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
   ## Uses the same levels as `deflate`.
+  checkLevel(level)
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 5)
-  appendRaw(result, src, level)
+  appendBlocks(result, src, level)
 
 proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] {.raises: [].} =
   ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
   ## Uses the same levels as `deflate`.
+  checkLevel(level)
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)
   appendGzip(result, src, level)
 
