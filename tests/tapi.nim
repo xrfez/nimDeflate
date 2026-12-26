@@ -26,7 +26,10 @@
 ## Without the export of the byte form or of the text form of `crc32`, its call was a "type
 ## mismatch". Passing no `previous` on from a text form failed "crc32 going on, text" and
 ## "adler32 going on, text"; starting anew in a byte form whatever `previous` is failed
-## "crc32 going on, bytes" and "adler32 going on, bytes".
+## "crc32 going on, bytes" and "adler32 going on, bytes". With `crc32` XORing its start with 1,
+## `gzip` wrote a trailer that the `Deflater` did not, and the file failed "with `final`".
+## The 610 and 6010 byte checksums are compared with the same calls at run time, so a fault
+## in the code both use is not seen there.
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
@@ -131,6 +134,11 @@ const
   DigitSums =
     (crc32(Digits), adler32(Digits), crc32(Digits.bytes), adler32(Digits.bytes))
   DigitsOn = (crc32("6789", crc32("12345")), adler32("6789", adler32("12345")))
+  # Longer than the blocks the checksum loops take (16 and 8 bytes), in a `const` too.
+  LongText = "0123456789".repeat(61)
+  HugeText = "0123456789".repeat(601)
+  LongSums = (crc32(LongText), adler32(LongText))
+  HugeSums = (crc32(HugeText), adler32(HugeText))
 
 # Decoding or a `Deflater` in a `const` needs Nim 2.4: the compile-time interpreter of 2.2
 # has no `copyMem`.
@@ -387,6 +395,12 @@ proc checkChecksums() =
   doAssert sums(@[]) == none, "checksums of @[]"
   doAssert DigitSums == (Known[0], Known[1], Known[0], Known[1]), "checksums in a const"
   doAssert DigitsOn == Known, "going on in a const"
+  let long = LongText
+  doAssert (crc32(long), adler32(long)) == LongSums,
+    "checksums of 610 bytes, against a const"
+  let huge = HugeText
+  doAssert (crc32(huge), adler32(huge)) == HugeSums,
+    "checksums of 6010 bytes, against a const"
   # The empty IEND chunk, whose checksum every PNG file ends with.
   doAssert crc32("", crc32("IEND")) == 0xAE426082'u32, "a PNG chunk without data"
 
