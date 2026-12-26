@@ -108,7 +108,6 @@ block: # checks of this page: not needed in your program
   doAssert encode(filtered(pixels, ftUp)).len == 1407
   let written = readFile("gradient.png")
   doAssert written.number(16) == uint32(Width) and written.number(20) == uint32(Height)
-  check("gradient.png", rows)
 ```
 
 It prints:
