@@ -11,9 +11,14 @@
 ##
 ## No file and no content may be larger than 1 GiB, or than a twelfth of the memory that Linux
 ## says is free at the start when that is less. Other systems are not asked: 12 GiB free are
-## enough there. A file over this limit is named as not checked, and the last lines count such
-## files. They leave the exit code as it is: their size says nothing about the library, and one
-## large file in a folder would otherwise fail every run and hide a real failure.
+## enough there. No system is asked for the address space of a 32-bit program or a container's
+## memory cap: under these a large file can still end the run.
+##
+## A file over the limit is named as not checked, and the last lines count such files. They
+## leave the exit code as it is: one large file in a folder would otherwise fail every run and
+## hide a real failure. Look at each file named so: a decoder with a fault that runs on until
+## the limit reads the same. Content is at most 1,032 times the size of its file, so with the
+## limit at 1 GiB a file of less than about 1 MiB named for its content shows such a fault.
 
 import std/[cmdline, os, strutils]
 import nimDeflate
@@ -53,8 +58,8 @@ const
     ## where Linux says how much memory is free; the test gives a file of its own
 
 proc sizeLimit(): int =
-  ## The most bytes a file or its content may have, so that checking it cannot run out of
-  ## memory. Nim ends the program then, and no `except` can prevent that.
+  ## The most bytes a file or its content may have, so that checking it does not use up the
+  ## memory that is free. Nim ends the program then, and no `except` can prevent that.
   var limit = MaxSize.int64
   if fileExists(MemInfo):
     for line in lines(MemInfo):
