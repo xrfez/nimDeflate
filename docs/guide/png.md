@@ -12,7 +12,7 @@ letters, the data, and the [CRC-32](../api.md#crc32) of type and data. Numbers a
 The data of `IDAT` is one zlib stream of the rows, top to bottom. Each row begins with a byte
 that names its filter: what was subtracted from the row's bytes before compression.
 
-The program writes an RGB picture of 256 by 256 pixels, a colour gradient, to `gradient.png`,
+The program writes an RGB picture of 256 by 192 pixels, a colour gradient, to `gradient.png`,
 and reads the file back.
 
 ```nim
@@ -22,7 +22,7 @@ import nimDeflate
 const
   Signature = "\x89PNG\r\n\x1a\n"
   Width = 256
-  Height = 256
+  Height = 192
 
 type Filter = enum
   ftNone ## 0: the bytes as they are
@@ -103,21 +103,20 @@ writeFile("gradient.png", encode(rows))
 check("gradient.png", rows)
 
 block: # checks of this page: not needed in your program
-  doAssert readFile("gradient.png").len == 1429
-  doAssert encode(filtered(pixels, ftNone)).len == 181_267
-  doAssert encode(filtered(pixels, ftUp)).len == 1623
+  doAssert readFile("gradient.png").len == 1078
+  doAssert encode(filtered(pixels, ftNone)).len == 135_933
+  doAssert encode(filtered(pixels, ftUp)).len == 1407
   let written = readFile("gradient.png")
   doAssert written.number(16) == uint32(Width) and written.number(20) == uint32(Height)
-  check("gradient.png", rows)
 ```
 
 It prints:
 
 ```text
 IHDR: 13 bytes of data
-IDAT: 1372 bytes of data
+IDAT: 1021 bytes of data
 IEND: 0 bytes of data
-gradient.png: 1429 bytes, IDAT unpacks to the 196864 bytes of the rows
+gradient.png: 1078 bytes, IDAT unpacks to the 147648 bytes of the rows
 ```
 
 ## Which filter byte
@@ -126,33 +125,104 @@ The filter changes the size, never the picture. This gradient, at the default le
 
 | Filter byte on every row | Good for | Size of this file |
 |---|---|---|
-| 0, none | flat colours, text, patterns that repeat exactly | 181267 bytes |
-| 1, left | colours that change little from left to right | 1429 bytes |
-| 2, above | rows much like the row above | 1623 bytes |
+| 0, none | flat colours, text, patterns that repeat exactly | 135933 bytes |
+| 1, left | colours that change little from left to right | 1078 bytes |
+| 2, above | rows much like the row above | 1407 bytes |
 
 Each row may name a filter of its own, and there are two more: 3 (the average of left and above)
 and 4 (Paeth). Where you cannot tell, compress your picture each way and compare.
 
 ## A picture larger than memory
 
-`IDAT` may be several chunks in a row: together they hold one zlib stream, cut at any byte.
-Make one `Deflater` with `initDeflater(dfZlib)` and [feed it](compress-large.md) each filtered row
-as you make it. A row may pack into more than the buffer holds, so feed each one in a loop.
-`consumed` counts one call: the place in the row grows by each of them.
+`IDAT` may be several chunks in a row: together they hold one zlib stream, cut at any byte. So a
+[`Deflater`](compress-large.md) can take the picture a row at a time, and what comes out goes to
+the file at once. This program writes 200 by 150 pixels of noise, which does not pack, to
+`noise.png`.
 
-```nim fragment
-var at = 0 # row[at .. ^1] is still to be fed
-var state = fsNeedOutput
-while state == fsNeedOutput:
-  let r = s.feed(row.toOpenArray(at, row.high), buffer)
-  at += r.consumed
-  state = r.state # write the r.written bytes of buffer, if any, as an IDAT chunk
+```nim
+import std/[random, syncio]
+import nimDeflate
+
+const
+  Signature = "\x89PNG\r\n\x1a\n"
+  Width = 200
+  Height = 150
+  Unpacked = Height * (1 + 3 * Width) # the rows, each behind its filter byte
+
+proc addNumber(dst: var string, n: uint32) =
+  ## Appends `n` in 4 bytes, big-endian.
+  for shift in [24, 16, 8, 0]:
+    dst.add char((n shr shift) and 0xFF)
+
+proc writeChunk(png: File, kind: string, data: openArray[byte]) =
+  var chunk = ""
+  chunk.addNumber uint32(data.len)
+  chunk.add kind
+  for value in data:
+    chunk.add char(value)
+  chunk.addNumber crc32(chunk.toOpenArrayByte(4, chunk.high)) # type and data
+  png.write chunk
+
+proc pack(s: var Deflater, png: File, src: openArray[byte], final = false): FeedResult =
+  ## Feeds all of `src` and writes what comes out as `IDAT` chunks.
+  var buffer: array[256, byte]
+  var at = 0 # src[at .. ^1] is still to be fed
+  while true:
+    result = s.feed(src.toOpenArray(at, src.high), buffer, final)
+    at += result.consumed
+    if result.written > 0:
+      png.writeChunk("IDAT", buffer.toOpenArray(0, result.written - 1))
+    if result.state != fsNeedOutput:
+      break
+
+proc nextRow(noise: var Rand): seq[byte] =
+  result = newSeq[byte](1 + 3 * Width) # the first byte stays 0: no filter
+  for i in 1 ..< result.len:
+    result[i] = byte(noise.rand(255))
+
+let png = open("noise.png", fmWrite)
+png.write Signature
+var header = ""
+header.addNumber Width
+header.addNumber Height
+header.add "\x08\x02\x00\x00\x00" # 8 bits a sample, RGB, no interlace
+png.writeChunk("IHDR", header.toOpenArrayByte(0, header.high))
+var s = initDeflater(dfZlib)
+var noise = initRand(1)
+for y in 0 ..< Height:
+  discard s.pack(png, nextRow(noise))
+let last = s.pack(png, [], final = true)
+doAssert last.used == Unpacked, "a row was fed short or twice"
+png.writeChunk("IEND", [])
+png.close()
+
+block: # checks of this page: not needed in your program
+  proc number(s: string, at: int): uint32 =
+    for i in at ..< at + 4:
+      result = result shl 8 or uint32(ord(s[i]))
+
+  let written = readFile("noise.png")
+  doAssert written[0 ..< Signature.len] == Signature
+  doAssert written.number(16) == uint32(Width) and written.number(20) == uint32(Height)
+  var at = Signature.len
+  var packed = ""
+  while at < written.len:
+    let length = int(written.number(at))
+    let body = written[at + 4 ..< at + 8 + length] # type and data
+    doAssert written.number(at + 8 + length) == crc32(body)
+    if body[0 ..< 4] == "IDAT":
+      packed.add body[4 .. ^1]
+    at += 12 + length
+  let got = inflate(packed, limit = Unpacked)
+  var again = initRand(1)
+  var rows: seq[byte] = @[]
+  for y in 0 ..< Height:
+    rows.add nextRow(again)
+  doAssert got.ok and got.data == rows
 ```
 
-Each chunk has its own length and CRC-32. After the last row, call `feed` with no input and
-`final = true`, writing what it gives, while the state is `fsNeedOutput`, until it is `fsDone`.
-There `used` must be height * (1 + 3 * width) for this RGB picture: a row fed short or twice
-raises nothing and every CRC holds. Only then write `IEND`. Keep the row above for filter 2.
+`used` counts the bytes the stream has taken. A row fed short or twice raises nothing and every
+CRC holds, so compare it with the size of the rows. For filter 2, keep the row above.
 
 ## A compressed stream in a PDF
 
