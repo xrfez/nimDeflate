@@ -373,6 +373,7 @@ proc checkUnmade() =
   for (way, got) in unmade(data):
     doAssert got == want, way & " is not `initDeflater(dfRaw)`"
 
+  # Nim 2.2 cannot run `feed` in a `const`: its compile-time interpreter has no `copyMem`.
   when (NimMajor, NimMinor) >= (2, 4):
     const inConst = unmade(mixed(2000))
     let wantConst = initDeflater(dfRaw).results(mixed(2000))
