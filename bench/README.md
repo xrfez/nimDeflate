@@ -122,9 +122,16 @@ both.
 
 At level 3 these kinds are accepted so that the level stays fast: searching
 further would cure them and slow other data. Where the size matters, a higher
-level gives a smaller output. The float32 columns, the float64 table and the STL
-triangles are accepted because the changes that would shrink them make other
-data larger or compression slower.
+level gives a smaller output.
+
+The float32 columns and the STL triangles have a limit because they were about
+that much larger than zlib's when it was set, and the change tried against it
+made other data larger: noisy 8-bit images for the columns, some other 3D models
+and tables of decimal numbers for the triangles. On these inputs both are within
+0.5% today.
+
+The float64 table is over 0.5% at some levels, and a change that would shrink it
+makes other data larger or compression slower.
 
 The list is `ACCEPTED` in `bench/sizes.py`; an entry naming a kind or level that
 the table does not have is an error.
@@ -140,16 +147,16 @@ nim bench -- --sizes .scratch/sizes.tsv
 When the TSV exists, each level gains a change column relative to nimDeflate's
 previous byte count. A positive change means the new stream total is larger.
 The TSV records both encoders' byte totals, the size percentage, the target
-mark (0 within 0.5%, 1 a miss, 2 accepted) and any change percentage. Each successful run replaces the TSV with
-the current measurements. Keep a copy if you want to compare several builds
-against the same baseline. The TSV's folder must already exist, and each
-nimDeflate byte count in an existing TSV must be positive. A TSV without one of
-the measured levels is refused.
+mark (0 within 0.5%, 1 a miss, 2 accepted) and any change percentage. Each
+successful run replaces the TSV with the current measurements. Keep a copy if
+you want to compare several builds against the same baseline. The TSV's folder
+must already exist, and each nimDeflate byte count in an existing TSV must be
+positive. A TSV without one of the measured levels is refused, and the message
+names the first missing column.
 
 `python3 bench/test_sizes.py` checks the size script itself: the 0.5% mark, the
 accepted limits, the round trip of each stream, and how a table is read or
-refused. Run it after
-changing `bench/sizes.py`; it needs no Nim build.
+refused. Run it after changing `bench/sizes.py`; it needs no Nim build.
 
 | Kind | Generated input |
 | --- | --- |

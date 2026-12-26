@@ -68,10 +68,21 @@ def measure(worker, directory, kind, generate):
     return totals
 
 
+def missing_column(columns):
+    # Only a size table can lack a level: one written when LEVELS was another list.
+    if "kind" not in columns or not any(name.startswith("nim_bytes_") for name in columns):
+        return None
+    needed = (f"nim_bytes_{level}" for level in LEVELS)
+    return next((name for name in needed if name not in columns), None)
+
+
 def read_baseline(path):
+    missing = None
     try:
         with path.open(encoding="utf-8", newline="") as source:
-            rows = {row["kind"]: row for row in csv.DictReader(source, delimiter="\t")}
+            reader = csv.DictReader(source, delimiter="\t")
+            missing = missing_column(reader.fieldnames or [])
+            rows = {row["kind"]: row for row in reader}
         sizes = {
             (kind, level): int(rows[kind][f"nim_bytes_{level}"])
             for kind in KINDS for level in LEVELS
@@ -80,6 +91,11 @@ def read_baseline(path):
             raise ValueError("byte counts must be positive")
         return sizes
     except (csv.Error, KeyError, TypeError, ValueError) as err:
+        if missing is not None:
+            raise ValueError(
+                f"{path}: no column {missing}; "
+                "the table is from another version of bench/sizes.py"
+            ) from err
         # Missing or invalid byte counts, short lines, and non-text input.
         raise ValueError(f"{path}: not a size table") from err
 

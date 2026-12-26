@@ -3,9 +3,13 @@
 The regression checks fail when the strict size boundary or the decoded byte,
 end-of-stream, or trailing-data checks are removed. The file checks fail when
 the folder check, positive byte-count check, or "not a size table" message in
-sizes.py is removed. The level check fails when a level is left out of LEVELS.
-The accepted checks fail when the kind check, either level check, the limit, the
-call of accepted_limits in main or its limits' way to show_table is removed.
+sizes.py is removed, or when a file without the column kind or without any
+nim_bytes_ column is taken for a table of another version. The old-table checks
+fail when such a table is called "not a size table". The level check fails when a
+level is left out of LEVELS. The accepted checks fail when the kind check, either
+level check, the limit, the call of accepted_limits in main or its limits' way to
+show_table is removed. The entry check fails when an entry of ACCEPTED is changed
+or lost.
 """
 
 import subprocess
@@ -70,6 +74,23 @@ class SizesTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 with self.assertRaisesRegex(ValueError, message):
                     accepted_limits((entry,))
+
+    def test_accepted_entries(self):
+        # A change to an entry needs a decision, not only a new number here.
+        held = (
+            ("float32 columns", (6, 9), 59),
+            ("float64 table", (4, 5), 400),
+            ("float64 table", (6,), 59),
+            ("float64 table", (8,), 123),
+            ("float64 table", (9,), 85),
+            ("STL triangles", (6, 8), 150),
+            ("CSV", (3,), 400),
+            ("integers as text", (3,), 400),
+            ("DNA random", (3,), 400),
+            ("DNA repeats", (3,), 400),
+            ("records 24B", (3,), 400),
+        )
+        self.assertEqual(ACCEPTED, held)
 
     def test_main_uses_list(self):
         totals = {level: (10_300, 10_000) for level in LEVELS}
@@ -139,11 +160,48 @@ class SizesTest(unittest.TestCase):
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as work:
             file = Path(work) / "other.tsv"
-            for content in (b"", b"name\tbytes\nText\t1\n", b"kind\nText\n", b"\xff\xfe"):
+            for content in (
+                b"",
+                b"name\tbytes\nText\t1\n",
+                b"kind\nText\n",
+                b"name\tnim_bytes_1\nText\t1\n",
+                b"\xff\xfe",
+            ):
                 with self.subTest(content=content):
                     file.write_bytes(content)
-                    with self.assertRaisesRegex(ValueError, "other.tsv: not a size table"):
+                    with self.assertRaisesRegex(ValueError, "other.tsv: not a size table$"):
                         read_baseline(file)
+
+    def test_old_table(self):
+        # A table from before levels 2 to 5 were added has no columns for them.
+        totals = {kind: {level: (100 + level, 100) for level in LEVELS} for kind in KINDS}
+        with redirect_stdout(StringIO()):
+            rows = show_table(totals, None, {})
+        keep = [i for i, name in enumerate(HEADER) if name[-2:] not in ("_2", "_3", "_4", "_5")]
+        lines = [[HEADER[i] for i in keep], *([row[i] for i in keep] for row in rows)]
+        scratch = Path(__file__).resolve().parent.parent / ".scratch"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as work:
+            file = Path(work) / "old.tsv"
+            file.write_text(
+                "\n".join("\t".join(map(str, line)) for line in lines) + "\n",
+                encoding="utf-8",
+            )
+            message = (
+                f"{file}: no column nim_bytes_2; "
+                "the table is from another version of bench/sizes.py"
+            )
+            with self.assertRaises(ValueError) as caught:
+                read_baseline(file)
+            self.assertEqual(str(caught.exception), message)
+            # The command line reaches the same message, before any measuring.
+            result = subprocess.run(
+                [sys.executable, "-B", str(Path(sizes.__file__)), "no-such-worker", str(file)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stderr, f"sizes: {message}\n")
 
     def test_wrong_folder(self):
         # The worker does not exist: reaching a measurement would give another message.
