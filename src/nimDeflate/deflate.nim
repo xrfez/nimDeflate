@@ -162,3 +162,17 @@ proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] {.raises: 
   ## Uses the same levels as `deflate`.
   result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)
   appendGzip(result, src, level)
+
+proc useBothTargets() {.used.} =
+  # Never called. Nim compiles a generic call once for each type of `dst`, with the names
+  # known where it is first used. That is here, not in a program, whose own `add` or `len`
+  # the calls above would otherwise take.
+  template useAll(dst: typed) =
+    addDeflateRaw(dst, [])
+    addDeflate(dst, [])
+    addGzip(dst, [])
+
+  var text = ""
+  var data: seq[byte] = @[]
+  useAll(text)
+  useAll(data)

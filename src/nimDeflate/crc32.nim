@@ -59,9 +59,6 @@ func accumulate(data: openArray[byte], seed: uint32): uint32 {.inline.} =
     i = i +% 1
   result = not c
 
-func crc32Whole(data: openArray[byte]): uint32 =
-  accumulate(data, uint32.high)
-
 func crc32Update*(data: openArray[byte], checksum: uint32): uint32 =
   ## Extends the checksum of the preceding bytes with `data`. Start at 0.
   accumulate(data, not checksum)
@@ -71,9 +68,4 @@ func crc32*(data: openArray[byte], previous = 0'u32): uint32 {.inline, raises: [
   ## earlier bytes, pass their checksum as `previous`: `crc32(b, crc32(a))` is the
   ## checksum of `a` followed by `b`. In PNG it covers the type and the data of a chunk,
   ## not the length: `crc32(data, crc32("IDAT"))`.
-  # A start that is given no seed takes fewer instructions on a short input. The C
-  # compiler drops this test where `previous` is left out.
-  if previous == 0:
-    crc32Whole(data)
-  else:
-    crc32Update(data, previous)
+  crc32Update(data, previous)
