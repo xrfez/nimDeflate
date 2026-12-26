@@ -30,9 +30,14 @@
 ## `gzip` wrote a trailer that the `Deflater` did not, and the file failed "with `final`".
 ## The 610 and 6010 byte checksums are compared with the same calls at run time, so a fault
 ## in the code both use is not seen there.
+## Without its `bind` each text form called the function of the same name in `owncalls`, and
+## "own functions called" named it. The same with a name left out of the `bind` in
+## `withBytes`. Without `useBothTargets` in deflate.nim it named `add`, `@` and
+## "len of bytes".
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
+import ./utils/owncalls
 
 const
   Text = "hello, hello"
@@ -428,6 +433,12 @@ proc checkChecksumCuts() =
       adler = adler32(data.toOpenArray(first, last), adler)
     doAssert (crc, adler) == expected, "pieces of " & $size
 
+proc checkOwnFunctions() =
+  ## A program may have a `crc32` for bytes, or any other of these names, of its own. This
+  ## module calls the forms as `owncalls` compiled them, so the other checks hold for them.
+  let called = ownCalls()
+  doAssert called.len == 0, "own functions called: " & $called.deduplicate
+
 proc checkToString() =
   let packed = gzip(Text)
   doAssert gunzip(packed, Limit).toString == Text, "good stream"
@@ -475,6 +486,8 @@ proc checkNames() =
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
   doAssert not ok(Inflated(status: isTruncated))
 
+# First: with a call of a program's own in a text form the other checks fail too.
+checkOwnFunctions()
 when declared(checkSeparateStorage):
   checkSeparateStorage()
 checkWriters()
