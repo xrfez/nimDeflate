@@ -1,8 +1,10 @@
 # Deflate benchmark
 
 From the checkout root, run `nim bench` with Python 3.9 or newer available as
-`python3`. Nim builds in release mode. To include zippy, supply its source path.
-With Valgrind installed, `--ir` adds a Cachegrind instruction count for nimDeflate.
+`python3`. Nim builds in release mode. The benchmark loads C zlib at run time
+(`libz.so.1` on Linux, `libz.1.dylib` or `libz.dylib` on macOS, `zlib1.dll` or
+`zlib.dll` on Windows). To include zippy, supply its source path.
+With Valgrind installed, `--ir` adds Cachegrind instruction counts for both sides.
 
 ```sh
 nim bench
@@ -14,19 +16,17 @@ The `--` separator forwards `--ir` past Nim's compiler option parser.
 
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
-128-byte text records and 64 KiB of text. Both Nim decoders use the same zlib
-level-6 streams. `inflateInto` reuses a preallocated buffer and `inflate`
-receives an exact output limit. `zlib.decompress` gives a fresh `bytes` for every
-call, while `inflateInto` fills a buffer that is reused; the `inflate` row
-allocates its output for each record, like zlib's row. Compression rows report
+128-byte text records and 64 KiB of text. Python generates the original records
+and level-6 streams. Both sides decode the same streams. For `inflateInto` and
+`gunzipInto`, zlib writes into the same reusable buffer as nimDeflate. For
+`inflate` and `gunzip`, zlib allocates a fresh buffer for each record, sized to
+the same output limit. Compression rows allocate output per record and report
 total zlib-format bytes and time at levels 1, 6 and 9.
 
-The `gunzip`, `gunzipInto` and `gzip` rows are the gzip format, whose checksum
-is CRC-32 where zlib's is Adler-32. Each record is one gzip member, which Python
-handles with `wbits=31`. The two decoding rows read Python's level-6 members,
-and `gzip` compresses at level 6. They have the same targets as the rows for
-`inflate`, `inflateInto` and `deflate-6`. Python's side of the `gzip` row goes
-through `zlib.compressobj`, which adds some call overhead on the tiny records.
+The `gunzip`, `gunzipInto` and `gzip` rows use the gzip format, whose checksum
+is CRC-32 where zlib's is Adler-32. Each record is one gzip member, and `gzip`
+compresses at level 6. The targets match those of `inflate`, `inflateInto` and
+`deflate-6`.
 
 Before timing a row, the benchmark checks every side's output against the
 original records, length included. Every stream decoded by nimDeflate during
@@ -36,9 +36,9 @@ and names the row, the side, and the cause. A failed decode names the record and
 status, for example `check failed: text64 gzip, zlib side: record 0 returned isBadChecksum`.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
-fastest of ten rounds per implementation, alternating the order of nimDeflate
-and zlib. The tiny-stream zlib times include Python calls and subtract the fastest
-matching loop over record lengths. Ratios divide nimDeflate by zlib. The target
+fastest of ten rounds per implementation. nimDeflate and C zlib take turns
+in the same process. C zlib resets one stream between records using
+`inflateReset` or `deflateReset`. Ratios divide nimDeflate by zlib. The target
 is the time and size, beside zlib's, that this library aims for. It allows
 up to 1.2× for decode (1.0× for tiny parity) and up to 1.5× in time and 1.005×
 in output size for encode. A target column marks each row met or missed, and one
@@ -46,12 +46,9 @@ line under the table says how many rows miss it. Misses are reported without
 affecting the exit code.
 
 On a busy machine, rerun close ratios before reading them as changes.
-`--ir` runs more slowly and subtracts a setup-only run from a one-batch run.
-Compare instruction counts on the same toolchain and input. Copy and clear
+`--ir` runs more slowly. For each side, it subtracts a setup-only run from
+a one-batch run and reports the ratio as `Ir x`. Compare instruction counts on the same toolchain and input. Copy and clear
 instructions can contribute many counted iterations per machine instruction.
-
-Tried on Linux x86-64 with Nim 2.4.2, Python 3.11.2, zlib 1.2.13,
-zippy 0.10.20 and Valgrind 3.19.0.
 
 ## Compressing in pieces
 
@@ -74,8 +71,9 @@ level 1 (2.24 at level 6), so compress small inputs with the whole-buffer calls.
 its output buffer. These are the middle two of four runs, each the fastest of ten rounds, on
 the machine below at a load average of 67 to 88: 1.39 at level 1 and 1.41 at level 6.
 
-Measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 cores, 32 threads) under Linux,
-with Nim 2.4.4, while other programs kept the machine busy: the load average was 88 at the
+The figures below and the tiny-record figures above come from the benchmark
+with Python zlib in its first table. They were measured with `nim bench -- --ir` on
+a Ryzen 9 3950X (16 cores, 32 threads) under Linux with Nim 2.4.4. The load average was 88 at the
 start and 108 at the end. Read the times as rough. The instruction counts do not depend on
 the load.
 
