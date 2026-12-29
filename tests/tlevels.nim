@@ -82,6 +82,7 @@ proc checkLevelsInBuilds() =
   proc nim(command, name: string, args: varargs[string]): string =
     quoteShellCommand(
       @[getCurrentCompilerExe(), command, "--hints:off", "--warnings:off"] &
+        # Several compiles run at once (execProcesses, NIM_TEST_JOBS); caps each one's C compilers.
         @["--parallelBuild:2"] & compilerFlags() &
         @["--path:" & utils.parentDir.parentDir / "src"] &
         @["--path:" & utils, "--nimcache:" & dir / name & "-cache"] & @args
