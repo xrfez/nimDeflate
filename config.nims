@@ -165,6 +165,12 @@ task realfiles,
   selfExec "r -d:release --hints:off --warnings:off tools/realfiles.nim" & folders
   quit 0 # with "--" for the project, Nim would go on to read a program from the terminal
 
+task big, "Before a release: send 4.5 GiB through the calls that work in pieces":
+  var size = namesAfter("big")
+  size.removePrefix(" --")
+  selfExec "r -d:release --hints:off --warnings:off tools/big.nim" & size
+  quit 0 # as in `realfiles`: with "--", Nim would go on to read a program
+
 task fmt, "Format every Nim file with nph (only when no one is editing them)":
   needCheckout()
   exec "nph src tests tools"

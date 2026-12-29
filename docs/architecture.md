@@ -67,6 +67,10 @@
   the `.gz` and PNG files in the folders with every reading call, writes each content back and
   reads it again. A file over 1 GiB, or too large for the free memory, is named, not
   checked. `tests/trealfiles.nim` checks the program on files it makes itself.
+- `tools/big.nim` is `nim big`, run by hand before a release: 4.5 GiB of made-up data in each
+  format go through a `Deflater` straight into an `Inflater`, so that the counts pass 2^32: all
+  of them for raw Deflate, whose data does not pack; for zlib and gzip only those of the
+  unpacked bytes. It takes minutes and no test runs it.
 
 ## Layers and import rules
 
