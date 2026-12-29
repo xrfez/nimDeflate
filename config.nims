@@ -50,7 +50,7 @@ proc testerHash(): string =
   ## Of everything that the program of tests/tester.nim is made of. It keeps the paths of its
   ## checkout and of its compiler: in a copied checkout it would run the tests of the original.
   ## Not in it: settings from outside the checkout (a config.nims or nim.cfg in a folder above, the
-  ## user's own). After a change there clear bin/.
+  ## user's own). After a change there clear bin/, when no test runs.
   let tests = getCurrentDir() / "tests"
   var source = [NimVersion, hostOS, hostCPU, selfExe(), tests].join("\n")
   for file in [
@@ -73,7 +73,7 @@ proc newFolder(prefix: string): string =
     result = prefix & $i
     if gorgeEx(mkdir & quoteShell(result)).exitCode == 0:
       return
-  quit "cannot make a folder " & prefix & "<n>: clear bin/"
+  quit "cannot make a folder " & prefix & "<n>: clear bin/, when no test runs"
 
 proc needCheckout() =
   ## Ends the task in a folder within the checkout: nim has found the config.nims above it.
@@ -85,7 +85,8 @@ proc builtTester(): string =
   ## replace it under each other, nor under a run that uses it, so it is never written twice: its
   ## name holds a hash of what it is made of, and it is built in a folder of this build's own.
   ## A changed tester gets a new name; the old programs stay in bin/ until somebody clears it, and
-  ## so does the folder of a build that was killed.
+  ## so does the folder of a build that was killed. Clear it only when no test runs: a run starts
+  ## its own program again for each test file.
   needCheckout()
   # Whole paths: `gorgeEx` works in the folder of this file, `selfExec` in the current one. They
   # differ in a checkout inside another, where nim runs the task of the outer config.nims.
@@ -105,7 +106,8 @@ proc builtTester(): string =
       # A source that changed meanwhile: nobody knows which one this is, so it is built again.
       if testerHash() == source:
         # `ln` fails when another build was first. Without links (Windows, some mounts) the
-        # program is moved, when no other is there.
+        # program is moved, when no other is there. A gap is left there: two builds that end
+        # between that look and the move, and the second replaces the program of the first.
         let linked =
           not defined(windows) and
           gorgeEx("ln " & quoteShell(built) & " " & quoteShell(result)).exitCode == 0

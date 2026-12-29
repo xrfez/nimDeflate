@@ -6,7 +6,8 @@
 ## other; one that does not compile leaves nothing behind, and a checkout inside another one
 ## builds in its own bin/; called in a folder within the checkout `nim test` says so and makes
 ## nothing there; a copied checkout, a changed tests/config.nims or tests/tester.nim.cfg and
-## another compiler each get a tester of their own; `nim testRelease` runs the named file as
+## another compiler each get a tester of their own; a tester that changes while it compiles is
+## built again; `nim testRelease` runs the named file as
 ## release and as danger, each from a program and a cache folder of its own, with the caller's
 ## --flags before the task's; so does `nim asan`; the log that a failed `nim test` names is there
 ## afterwards. The tester itself is guarded by ttester.nim.
@@ -20,7 +21,8 @@
 ## tester built as bin/tester; with the task's --flags before the caller's, in `testRelease` and
 ## in `asan`; with old logs removed before --check-args leaves; with a task's name compared
 ## letter by letter; with NIM_DEV_MIN_GB read when the first file starts; with the error of the
-## last removal not caught, which hid the check that failed.
+## last removal not caught, which hid the check that failed; with the second look at the hash,
+## after the build, taken out.
 
 import std/[os, osproc, sequtils, streams, strutils, times]
 
@@ -206,6 +208,31 @@ echo "noted ", defined(noted)
     doAssert other.has("compiler", "moved" / "bin" / "nim"),
       "the other compiler is not used: " & $other
 
+proc checkChangedMeanwhile(checkout: string) =
+  ## A tester whose source changes while it compiles is built again: a program kept under the
+  ## name of the old source would be made of the new one, or the other way round.
+  createDir(checkout / "tests")
+  copyFile(
+    currentSourcePath().parentDir.parentDir / "config.nims", checkout / "config.nims"
+  )
+  # Its own compilation adds a last line `#`, once.
+  writeFile(
+    checkout / "tests" / "tester.nim",
+    """
+const old = readFile(currentSourcePath())[^2] != '#'
+static:
+  if old: writeFile(currentSourcePath(), readFile(currentSourcePath()) & "#\n")
+echo "built from the old source: ", old
+""",
+  )
+  for _ in 1 .. 2:
+    let (o, code) = execCmdEx(
+      quoteShell(getCurrentCompilerExe()) & " --skipParentCfg test",
+      workingDir = checkout,
+    )
+    doAssert code == 0 and "built from the old source: false" in o, o
+    doAssert testerPrograms(checkout).len == 1, $testerPrograms(checkout)
+
 proc removeAtEnd(dir: string) =
   ## Removes `dir` in the `finally` of a check. What stays is named in one line: an error raised
   ## there would take the place of the one that says what failed.
@@ -302,6 +329,7 @@ doAssert defined(extra)
     checkAtOnce(fx / "at once")
     checkBroken(outer)
     checkHashed(fx / "hashed")
+    checkChangedMeanwhile(fx / "changed meanwhile")
     putEnv("NIM_DEV_MIN_GB", "many")
     let (wrong, wrongCode) = task("test tquoted")
     doAssert wrongCode == 2 and "NIM_DEV_MIN_GB needs a whole number" in wrong,
