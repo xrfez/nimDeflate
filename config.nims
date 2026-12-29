@@ -191,7 +191,7 @@ task depsSync, "Check out every unmounted dependency at its locked commit":
 task depsCheck, "nim.cfg, atlas.lock, the nimble file and deps/ agree":
   selfExec "r --hints:off --warnings:off tools/deps.nim check"
 
-task bench, "Compare deflate and inflate with Python zlib":
+task bench, "Compare deflate and inflate with C zlib":
   var flags, args = ""
   var seen, sizes = false
   for i in 1 .. paramCount():

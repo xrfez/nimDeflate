@@ -147,11 +147,16 @@ proc initZlib(z: var ZlibRow, op: Operation, size: int, context: string) =
 proc zlibRecord(
     z: var ZlibRow, record: string, output: var openArray[byte], context: string, i: int
 ): int =
+  var unused: byte # zlib refuses a nil output, also where it has nothing to write
   let s = addr z.stream
   checkZlib(z.reset(s), ZOk, context, &"record {i} reset")
   s.nextIn = cast[ptr byte](record.cstring)
   s.availIn = record.len.cuint
-  s.nextOut = addr output[0]
+  s.nextOut =
+    if output.len > 0:
+      addr output[0]
+    else:
+      addr unused
   s.availOut = output.len.cuint
   checkZlib(z.step(s, ZFinish), ZStreamEnd, context, &"record {i} finish")
   result = s.totalOut.int
@@ -608,23 +613,23 @@ proc worker(dir: string, op: Operation, reps: int, side: string) =
 
 when isMainModule:
   let args = commandLineParams()
-  if args.len == 5 and args[0] == "--worker":
-    worker(args[1], parseEnum[Operation](args[2]), args[3].parseInt, args[4])
-  elif args.len == 3 and args[0] == "--size-worker":
-    sizeWorker(args[1], args[2])
-  elif args.len > 0 and args[0] == "--sizes":
-    let p = startProcess(
-      "python3",
-      args =
-        @["-B", "-E", "-s", BenchDir / "sizes.py", getAppFilename()] & args[1 .. ^1],
-      options = {poUsePath, poParentStreams},
-    )
-    let code = p.waitForExit()
-    p.close()
-    quit code
-  else:
-    try:
+  try:
+    if args.len == 5 and args[0] == "--worker":
+      worker(args[1], parseEnum[Operation](args[2]), args[3].parseInt, args[4])
+    elif args.len == 3 and args[0] == "--size-worker":
+      sizeWorker(args[1], args[2])
+    elif args.len > 0 and args[0] == "--sizes":
+      let p = startProcess(
+        "python3",
+        args =
+          @["-B", "-E", "-s", BenchDir / "sizes.py", getAppFilename()] & args[1 .. ^1],
+        options = {poUsePath, poParentStreams},
+      )
+      let code = p.waitForExit()
+      p.close()
+      quit code
+    else:
       benchmark("--ir" in args)
-    except CheckError, LibraryError:
-      echo getCurrentExceptionMsg()
-      quit 1
+  except CheckError, LibraryError:
+    echo getCurrentExceptionMsg()
+    quit 1
