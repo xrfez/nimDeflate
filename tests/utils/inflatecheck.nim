@@ -15,6 +15,8 @@ static:
     "put -d:nimDeflateSanitize back into the flags of task asan (config.nims)"
 
 const Guard* = 64
+  ## 64 bytes stand after the output buffer. A write into them shows a decoder that
+  ## wrote past its end.
 
 proc dynamicHeader*(w: var BitWriter, litLens, distLens: openArray[int], final = true) =
   ## A dynamic block header writing every length with a 4-bit code for 0..15.

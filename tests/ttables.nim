@@ -4,11 +4,11 @@
 ## count of bits in hand. The other checks of the decoder are in `tinflate`.
 ##
 ## The first-level tables hold as many entries as the longest code needs. With their size
-## not capped at 10 bits, an index defect. With all 1024 entries filled under the right
-## mask in `build` or `buildWide`, "build filled past the mask" or "buildWide filled past
-## the mask". With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
-## against the `isOk` of the reference. That comparison in `sameResults` guards the refill
-## bounds too: `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed alike.
+## not capped at 10 bits, `index 1024 not in 0 .. 1023` in `tinflate` and `ttables`. With all
+## 1024 entries filled under the right mask in `build` or `buildWide`, `ttables` failed "build
+## filled past the mask" or "buildWide filled past the mask". With `SymbolBits` one bit
+## smaller, `longestSymbols` (`ttables`) failed: `isTruncated` against the `isOk` of the reference.
+## `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed `tinflate` alike.
 ##
 ## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
 ## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
