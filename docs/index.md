@@ -8,6 +8,7 @@
 | Decode zlib or raw Deflate when the output size is unknown | [Decode with a size limit](guide/unknown-size.md) |
 | Decode directly into a buffer you already have | [Decode into a buffer](guide/into-a-buffer.md) |
 | Write gzip or read a file with several gzip members | [Write and read gzip](guide/gzip.md) |
+| Read a .gz file line by line | [Read a .gz file line by line](guide/gz-lines.md) |
 | Unpack a file or stream that does not fit in memory | [Unpack a large file](guide/large-files.md) |
 | Take a gzip upload from strangers | [Unpack an upload under a cap](guide/uploads.md) |
 | Decode a whole HTTP body or read it in chunks | [Decode an HTTP body](guide/http.md) |
