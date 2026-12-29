@@ -53,7 +53,10 @@
   an input asks for, output room that shows a write past its end, and the checks on one call.
 - `tests/tester.nim` is the test runner behind `nim test`, `nim testRelease` (release and danger
   builds) and `nim asan`. It compiles and runs every `tests/t*.nim` in a process of its own; its
-  header lists the options. `tests/tester.nims` keeps its compiler cache in the checkout.
+  header lists the options. The tasks build the tester in separate `bin/tester-build-<n>` folders
+  and publish the finished executable as `bin/tester-task-<hash>`. The hash includes the tester's
+  source, settings, compiler and checkout. `tests/tester.nims` sets the compiler cache for manual
+  builds.
 - `tests/ttester.nim` tests one runner at a time, `tests/ttesterpairs.nim` runners side by side,
   `tests/ttesterprocs.nim` how a runner starts and ends processes, and `tests/ttasks.nim` the
   three tasks of `config.nims`.
