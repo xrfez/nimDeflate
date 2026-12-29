@@ -10,7 +10,8 @@
 | Write gzip or read a file with several gzip members | [Write and read gzip](guide/gzip.md) |
 | Unpack a file or stream that does not fit in memory | [Unpack a large file](guide/large-files.md) |
 | Take a gzip upload from strangers | [Unpack an upload under a cap](guide/uploads.md) |
-| Decode an HTTP body by its `Content-Encoding` | [Decode an HTTP body](guide/http.md) |
+| Decode a whole HTTP body or read it in chunks | [Decode an HTTP body](guide/http.md) |
+| Send a gzip response when the client accepts it | [Answer with a compressed body](guide/http-response.md) |
 | Write a PNG file, or a compressed stream in a PDF | [Write a PNG file or a PDF stream](guide/png.md) |
 | Compute the CRC-32 of a PNG chunk or zip entry, or an Adler-32 | [`crc32`](api.md#crc32) and [`adler32`](api.md#adler32) |
 | Move a program from zippy or qippy | [Move from zippy or qippy](guide/from-zippy.md) |
