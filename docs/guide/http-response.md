@@ -1,124 +1,84 @@
 # Answer with a compressed body
 
-Pass the request's `Accept-Encoding` value, the body and its content type. Use an empty
-string if the header is missing. This example sends a plain body when the value is empty.
-An explicit `gzip` entry controls gzip even when `*` is also present. An explicit zero
-weight rules out that choice. If the client rules out both gzip and a plain body, the
-response is `406 Not Acceptable`.
+Pass the request's `Accept-Encoding`, the body and its content type. A missing
+or empty header gets a plain body. An explicit `gzip` entry takes priority over
+`*`, and a zero weight rules out the entry. The example falls back to a plain
+body when it skips gzip.
 [RFC 9110, section 12.5.3](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.3)
 
-When a plain body is acceptable, the example compresses only text, JSON and XML. Formats
-such as JPEG, PNG and zip already use compression. For bodies under 256 bytes, the gzip
-wrapper, extra header and time spent compressing often outweigh the savings. Adjust the
-cutoff for your responses. Use level 1 when compressing for each request and level 6 when
-you compress once and keep the result. When only gzip is acceptable, the example uses it
-even for a small body. This example offers gzip because HTTP implementations disagree
-about the `deflate` wrapper.
+Start with a cutoff of a few hundred bytes. For small bodies, the gzip wrapper,
+extra header and time spent compressing can outweigh the savings. Text, JSON,
+JavaScript, XML and SVG are good candidates. JPEG, PNG and zip already use
+compression. Use level 1 per request and level 6 when you keep the result.
+Use gzip because some HTTP senders omit the zlib wrapper required for `deflate`.
 [RFC 9110, section 8.4.1](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1)
 
-The length counts the bytes you actually send. Include `Vary: Accept-Encoding` even for a
-plain reply so a cache can keep the two forms apart. If you already set `Vary`, add
-`Accept-Encoding` to its list.
+Include `Vary: Accept-Encoding` even for a plain body so caches keep the two
+forms apart. Add `Accept-Encoding` to any existing `Vary` list. `Content-Length` counts the
+bytes you send.
 
 ```nim
-import std/[assertions, asyncdispatch, asynchttpserver, strutils, tables]
+import std/[assertions, asyncdispatch, asynchttpserver, strutils]
 import nimDeflate
 
-const MinGzipSize = 256
-
-type Reply = object
-  code: HttpCode
-  body: string
-  headers: HttpHeaders
-
-proc quality(parameter: string): float =
-  let parts = parameter.split('=', maxsplit = 1)
-  if parts.len == 2 and parts[0].strip == "q":
-    let digits = parts[1].strip.split('.', maxsplit = 1)
-    let whole = digits[0]
-    let fraction =
-      if digits.len == 2:
-        digits[1]
+proc acceptsGzip(acceptEncoding: string): bool =
+  for entry in acceptEncoding.toLowerAscii.split(','):
+    let parts = entry.split(';', maxsplit = 1)
+    let coding = parts[0].strip
+    let weight =
+      if parts.len == 2:
+        parts[1].splitWhitespace.join
       else:
         ""
-    # HTTP weights are 0 or 1, with up to three decimal places.
-    if whole in ["0", "1"] and fraction.len <= 3 and fraction.allCharsInSet(
-      {'0' .. '9'}
-    ) and (whole == "0" or fraction.allCharsInSet({'0'})):
-      result = parseFloat(whole & "." & fraction & "0")
+    let allowed = weight notin ["q=0", "q=0.", "q=0.0", "q=0.00", "q=0.000"]
+    case coding
+    of "gzip":
+      return allowed
+    of "*":
+      result = allowed
+    else:
+      discard
 
-proc prepareReply(acceptEncoding, body, contentType: string): Reply =
-  var weights: Table[string, float]
-  for member in acceptEncoding.toLowerAscii.split(','):
-    let parts = member.split(';', maxsplit = 1)
-    weights[parts[0].strip] =
-      if parts.len == 1:
-        1.0
-      else:
-        quality(parts[1])
-
-  let wildcard = weights.getOrDefault("*", -1.0)
-  let gzipWeight = weights.getOrDefault("gzip", wildcard)
-  let identityDefault = if wildcard == 0: 0.0 else: -1.0
-  let identityWeight = weights.getOrDefault("identity", identityDefault)
+proc prepareBody(
+    acceptEncoding, body, contentType: string
+): tuple[body: string, gzipped: bool] =
   let mediaType = contentType.split(';', maxsplit = 1)[0].strip.toLowerAscii
   let compressible =
-    mediaType.startsWith("text/") or mediaType in [
-      "application/json", "application/xml"
-    ]
-
-  result = Reply(
-    code: Http200,
-    headers: newHttpHeaders({"Content-Type": contentType, "Vary": "Accept-Encoding"}),
-  )
-  if gzipWeight > 0 and (
-    identityWeight == 0 or
-    (gzipWeight >= identityWeight and body.len >= MinGzipSize and compressible)
-  ):
+    mediaType.startsWith("text/") or
+    mediaType in ["application/json", "application/javascript", "application/xml"] or
+    mediaType.endsWith("+json") or mediaType.endsWith("+xml")
+  if body.len >= 300 and compressible and acceptsGzip(acceptEncoding):
     result.body.addGzip(body, level = 1)
-    result.headers["Content-Encoding"] = "gzip"
-  elif identityWeight == 0:
-    result.code = Http406
+    result.gzipped = true
   else:
     result.body = body
-  result.headers["Content-Length"] = $result.body.len
 
 # Call this from your asynchttpserver handler.
 proc sendBody(req: Request, body, contentType: string) {.async.} =
   let accepted = seq[string](req.headers.getOrDefault("Accept-Encoding")).join(",")
-  let reply = prepareReply(accepted, body, contentType)
-  await req.respond(reply.code, reply.body, reply.headers)
+  let reply = prepareBody(accepted, body, contentType)
+  let headers = newHttpHeaders({"Content-Type": contentType, "Vary": "Accept-Encoding"})
+  if reply.gzipped:
+    headers["Content-Encoding"] = "gzip"
+  headers["Content-Length"] = $reply.body.len
+  await req.respond(Http200, reply.body, headers)
 
-# Allowing a zero gzip weight makes the plain-body check below fail.
+# Ignoring zero weights or letting '*' win makes these checks fail.
+for weight in ["0", "0.", "0.0", "0.00", "0.000"]:
+  doAssert not acceptsGzip("gzip;q=" & weight), "zero gzip weight was ignored"
+doAssert not acceptsGzip("*, GZip ; Q = 0.0"), "explicit gzip must override wildcard"
+doAssert acceptsGzip("gzip, *;q=0") and not acceptsGzip("*;q=0")
 let body = "one line of a response\n".repeat(100)
-for accepted in [" GZip ; Q = 0.5 ", "br, *;q=0.25", "gzip"]:
-  let reply = prepareReply(accepted, body, "Text/Plain; charset=utf-8")
-  doAssert reply.code == Http200 and reply.headers["Content-Encoding"] == "gzip"
-  doAssert reply.headers["Content-Length"] == $reply.body.len
-  doAssert reply.headers["Vary"] == "Accept-Encoding"
-  let decoded = gunzip(reply.body, limit = body.len)
-  doAssert decoded.ok and decoded.toString == body
-
-for accepted in [
-  "", "br", "gzip;q=0, *", "gzip;q=0.000", "gzip;q=2", "gzip;q=1.001", "gzip;q=0.0001",
-  "gzip;q=0.1e0", "gzip;x=1", "gzip;q=0.5, identity;q=1", "*;q=0, identity",
+for mediaType in [
+  "Text/Plain; charset=utf-8", "application/json", "application/javascript",
+  "application/xml", "image/svg+xml", "application/problem+json",
 ]:
-  let reply = prepareReply(accepted, body, "text/plain")
-  doAssert reply.code == Http200 and reply.body == body,
-    "expected plain body for " & accepted
-  doAssert not reply.headers.hasKey("Content-Encoding"),
-    "plain body was labelled as gzip"
-  doAssert reply.headers["Vary"] == "Accept-Encoding"
-  doAssert reply.headers["Content-Length"] == $body.len
-
-for (text, contentType) in {
-  "short": "text/plain", body: "image/png", body: "application/zip"
-}:
-  let reply = prepareReply("gzip", text, contentType)
-  doAssert reply.body == text and not reply.headers.hasKey("Content-Encoding"),
-    "expected plain body for " & contentType & " of " & $text.len & " bytes"
-
-doAssert prepareReply("*;q=0", body, "text/plain").code == Http406
-let forced = prepareReply("gzip, identity;q=0", "short", "text/plain")
-doAssert forced.code == Http200 and forced.headers["Content-Encoding"] == "gzip"
+  let reply = prepareBody("br, *;q=0.5", body, mediaType)
+  let decoded = gunzip(reply.body, limit = body.len)
+  doAssert reply.gzipped and decoded.ok and decoded.toString == body, mediaType
+doAssert prepareBody("", body, "text/plain") == (body, false),
+  "missing encoding must stay plain"
+doAssert prepareBody("gzip", "short", "text/plain") == ("short", false),
+  "small body must stay plain"
+doAssert prepareBody("gzip", body, "image/png") == (body, false), "PNG must stay plain"
 ```
