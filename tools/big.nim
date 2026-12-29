@@ -1,7 +1,8 @@
 ## `nim big`: sends 4.5 GiB of made-up data in each format through a `Deflater` at level 1
 ## straight into an `Inflater`, with buffers of 64 KiB. Run it before a release: the counts
 ## pass 2^32 only with this much data. `nim big -- 512` takes 512 MiB instead, for a short try
-## in which no count gets that far.
+## in which no count gets that far. A count that is not a positive whole number, or that does
+## not fit, prints the usage line.
 ##
 ## The data is made as it goes and never held whole. Raw Deflate gets random bytes, which do
 ## not pack, so the packed stream passes 2^32 too, and with it every count of both sides. zlib
@@ -10,8 +11,9 @@
 ##
 ## The three formats run side by side, and each prints one line at its end. A format fails when
 ## what comes out has another CRC-32 than what went in, when a count of bytes is wrong on
-## either side, when a status is not `isOk`, or when the size field of gzip is not the length
-## modulo 2^32. Each failure is named, and the exit code is then 1.
+## either side, when `consumed` or `written` is not what that call was offered, when packed
+## or plain bytes are left over, when a status is not `isOk`, or when the size field of gzip
+## is not the length modulo 2^32. Each failure is named, and the exit code is then 1.
 
 import std/[cmdline, monotimes, strutils, times]
 import nimDeflate
@@ -19,6 +21,7 @@ import nimDeflate
 const
   BufferSize = 64 * 1024
   DefaultMiB = 4608 ## 4.5 GiB
+  BytesPerMiB = 1024'i64 * 1024
 
 type
   Source = object ## The made-up data, picked by xorshift64.
@@ -61,8 +64,45 @@ proc fill(source: var Source, buffer: var seq[byte]) =
   source.left -= size
   source.crc = crc32(buffer, source.crc)
 
+proc confirm(what: string, got, want: int64) =
+  if got != want:
+    raise newException(ValueError, what & " is " & $got & ", not " & $want)
+
+proc confirmCall(side: string, got: FeedResult, offeredIn, offeredOut: int) =
+  ## A call's counts stay within what it was offered, and a pause uses that side up.
+  ## `used` is counted apart, so a short `consumed` would otherwise pass.
+  if got.consumed notin 0 .. offeredIn:
+    raise newException(
+      ValueError,
+      "consumed of the " & side & " is " & $got.consumed & ", not within the " &
+        $offeredIn & " offered",
+    )
+  if got.written notin 0 .. offeredOut:
+    raise newException(
+      ValueError,
+      "written of the " & side & " is " & $got.written & ", not within the " &
+        $offeredOut & " offered",
+    )
+  if got.state == fsNeedInput and got.consumed != offeredIn:
+    raise newException(
+      ValueError,
+      "consumed of the " & side & " is " & $got.consumed & ", not the " & $offeredIn &
+        " offered",
+    )
+  if got.state == fsNeedOutput and got.written != offeredOut:
+    raise newException(
+      ValueError,
+      "written of the " & side & " is " & $got.written & ", not the " & $offeredOut &
+        " offered",
+    )
+
+proc confirmUsed(what: string, left, total: int) =
+  if left != 0:
+    raise newException(ValueError, what & " left " & $left & " of " & $total & " bytes")
+
 proc take(sink: var Sink, packed: openArray[byte], final: bool) =
-  ## Decodes the next part of the packed stream.
+  ## Decodes the next part of the packed stream. All of `packed` is used unless the
+  ## `Inflater` fails: `used` is counted apart from `consumed`.
   for i in max(0, packed.len - 4) ..< packed.len:
     sink.tail = sink.tail shr 8 or packed[i].uint32 shl 24
   sink.packed += packed.len
@@ -70,9 +110,11 @@ proc take(sink: var Sink, packed: openArray[byte], final: bool) =
     pos = 0
     more = true
   while more:
+    let offered = packed.len - pos
     sink.last = sink.inflater.feed(
       packed.toOpenArray(pos, packed.high), sink.buffer, final = final
     )
+    confirmCall("Inflater", sink.last, offered, sink.buffer.len)
     pos += sink.last.consumed
     sink.bytes += sink.last.written
     sink.crc =
@@ -80,10 +122,8 @@ proc take(sink: var Sink, packed: openArray[byte], final: bool) =
     # A call that neither takes nor gives a byte would be repeated forever.
     more =
       sink.last.state == fsNeedOutput and sink.last.consumed + sink.last.written > 0
-
-proc confirm(what: string, got, want: int64) =
-  if got != want:
-    raise newException(ValueError, what & " is " & $got & ", not " & $want)
+  if not (sink.last.state == fsDone and sink.last.status != isOk):
+    confirmUsed("take", packed.len - pos, packed.len)
 
 proc confirmRun(
     format: DeflateFormat, size: int64, source: Source, packer: FeedResult, sink: Sink
@@ -124,12 +164,16 @@ proc run(format: DeflateFormat, size: int64): int64 =
     if pos == plain.len:
       source.fill(plain)
       pos = 0
+    let offered = plain.len - pos
     last = deflater.feed(
       plain.toOpenArray(pos, plain.high), packed, final = source.left == 0
     )
+    confirmCall("Deflater", last, offered, packed.len)
     pos += last.consumed
     sink.take(packed.toOpenArray(0, last.written - 1), final = last.state == fsDone)
     more = last.state != fsDone and last.consumed + last.written > 0
+  if last.state == fsDone:
+    confirmUsed("the Deflater", plain.len - pos, plain.len)
   confirmRun(format, size, source, last, sink)
   result = sink.packed
 
@@ -159,14 +203,15 @@ proc main() =
       mib = parseInt(paramStr(1))
   except ValueError:
     mib = 0
-  if mib <= 0 or paramCount() > 1:
+  let fits = mib > 0 and mib.int64 <= high(int64) div BytesPerMiB
+  if not fits or paramCount() > 1:
     quit "usage: nim big [-- MiB]"
+  let size = mib.int64 * BytesPerMiB
   var
     threads: array[DeflateFormat, Thread[Job]]
     failed: array[DeflateFormat, bool]
   for format in DeflateFormat:
-    let job =
-      Job(format: format, size: mib.int64 * 1024 * 1024, failed: addr failed[format])
+    let job = Job(format: format, size: size, failed: addr failed[format])
     createThread(threads[format], report, job)
   joinThreads(threads)
   if true in failed:
