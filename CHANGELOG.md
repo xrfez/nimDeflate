@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
+  that the input may be in another format than the call reads: raw Deflate, zlib or gzip.
+
 ## 0.7.1 (2026-12-29)
 
 Fixes calls with text that could run a function of your own program, and adds the

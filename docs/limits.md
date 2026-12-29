@@ -114,6 +114,9 @@ A zlib stream can pass the raw decoder's stored block length check by chance, an
 Deflate can resemble a zlib header. Use the enclosing format to choose the decoder,
 since the status alone cannot identify the input.
 
+A program can tell gzip by its first two bytes, `1f 8b`, and then call `gunzip`.
+Raw Deflate has no header, so no look at its bytes tells it for certain.
+
 ## Common mistakes
 
 - Relying on `sizeHint` for a cap only sets the initial allocation. Set `limit`
