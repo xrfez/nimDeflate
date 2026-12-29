@@ -8,7 +8,7 @@ or `dfRaw`) and the largest output you accept. The other direction is
 
 This program unpacks a gzip file through two buffers of 64 KiB. It writes to a second file
 and gives that file the result's name only after `isOk`. It first writes a small input of
-its own.
+its own. To work with the lines directly, see [Read a .gz file line by line](gz-lines.md).
 
 ```nim
 import std/[os, strutils, syncio]
