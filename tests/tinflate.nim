@@ -10,14 +10,16 @@
 ## 286 and 30, a distance before the start, input cut at every byte, a wrong
 ## Adler-32, output one byte too long and one too short, bytes after the
 ## checksum, a stream decoding to 100 MB into a 1 KB buffer (refused with no
-## allocation), and many thousands of random and damaged streams.
+## allocation), and many thousands of random and damaged streams. The checks of the
+## decoder's tables are in `ttables`.
 ##
-## A differential test (`sameResults`) sets the decoder against `utils/inflateref`, a frozen
-## copy of the byte-at-a-time decoder: streams of every block type over random, repetitive,
-## text-like and long-run data, then damaged, cut and random streams, as zlib and as raw
-## deflate, into buffers smaller, equal and larger than the true size. Status, both counts
-## and every byte must be equal. The growing form decodes each input again, limited to the
-## buffer's size. `-d:inflateDiffInputs=N` runs N inputs (the suite: a few seconds' worth).
+## A differential test (`sameResults`, in `utils/inflatecheck`) sets the decoder against
+## `utils/inflateref`, a frozen copy of the byte-at-a-time decoder: streams of every block
+## type over random, repetitive, text-like and long-run data, then damaged, cut and random
+## streams, as zlib and as raw deflate, into buffers smaller, equal and larger than the true
+## size. Status, both counts and every byte must be equal. The growing form decodes each
+## input again, limited to the buffer's size. `-d:inflateDiffInputs=N` runs N inputs (the
+## suite: a few seconds' worth).
 ##
 ## Seen to fail: with the over-subscription test in `build` taken out, the three sets of ones
 ## were taken ("over-subscribed code lengths: isOk"); with the end of `inflateCodes` allowing a
@@ -30,45 +32,12 @@
 ## `describe(isNoChecksum)` and `describe(isBadChecksum)` fail to compile with the old status
 ## names. The zlib-only header message also failed the description check.
 ##
-## The first-level tables hold as many entries as the longest code needs. With their size
-## not capped at 10 bits, an index defect. With all 1024 entries filled under the right
-## mask in `build` or `buildWide`, "build filled past the mask" or "buildWide filled past
-## the mask". With `SymbolBits` one bit smaller, `longestSymbols` failed: `isTruncated`
-## against the `isOk` of the reference. That comparison in `sameResults` guards the refill
-## bounds too: `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed alike.
-##
-## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
-## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
-## Thirteen faults, each planted alone. An ordinary run fails `reusedTables` for six: `build`
-## without `reset h.count`, the loop that clears `fast`, `h.fast[0] = 0` or `h.mask = 0`,
-## with a mask of 1023 whatever the set, `buildWide` one entry short; an expected `isBadCode`
-## without `h.sparse = true`; `roundTrip` for that mask in `decodeSym`, as `litMask` and as
-## `distMask`, and for a block refused when `fast[mask + 1]` is not 0 after the literal or
-## the code-length table (in the decoder in pieces: tpieceblocks alone). `nim asan` does not
-## compile the first, misses `h.sparse` (the wrong entry is right there), and fails
-## `sameResults`, `roundTrip` or "distance mask is not its longest code" for ten; the read
-## in pieces fails tpieces, tpieceblocks and tpiecegzip.
-##
-## With the define taken out of task asan (config.nims), `nim asan` stops at compile time.
-##
 ## Runs alone: one check measures time
 
 import nimDeflate
-import std/[assertions, compilesettings, sequtils, strutils, times]
+import std/[assertions, times]
 from nimDeflate/deflate import deflate
-import nimDeflate/hufftables
-import nimDeflate/inflate {.all.}
-from nimDeflate/private/inflatekernel import Reader, getBits
-import utils/[bytefixtures, deflatewrite, inflateprobe]
-from utils/inflateref import nil
-
-static:
-  # without the define, `nim asan` passes and misses a read of an unset table entry
-  doAssert defined(nimDeflateSanitize) or
-    "-fsanitize=address" notin querySetting(commandLine),
-    "put -d:nimDeflateSanitize back into the flags of task asan (config.nims)"
-
-const Guard = 64
+import utils/[bytefixtures, deflatewrite, inflatecheck]
 
 proc decode(
     z: openArray[byte], size: int, guardOk: var bool
@@ -122,21 +91,6 @@ proc roundTrip(data: seq[byte]) =
       let raw = z.toOpenArray(2, z.len - 5).inflateRaw(int.high)
       doAssert raw.status == isOk and raw.used == z.len - 6 and raw.data == back,
         "growing raw differs from fixed"
-
-proc dynamicHeader(w: var BitWriter, litLens, distLens: openArray[int], final = true) =
-  ## A dynamic block header writing every length with a 4-bit code for 0..15.
-  w.put(ord(final), 1)
-  w.put(2, 2)
-  w.put(litLens.len - 257, 5)
-  w.put(distLens.len - 1, 5)
-  w.put(19 - 4, 4)
-  for k in 0 ..< 19:
-    let sym = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15][k]
-    w.put((if sym < 16: 4 else: 0), 3)
-  for l in litLens:
-    w.putCode(l, 4)
-  for l in distLens:
-    w.putCode(l, 4)
 
 proc litLens(special: openArray[(int, int)], n = 259): seq[int] =
   result = newSeq[int](n)
@@ -228,43 +182,6 @@ proc makeStream(rng: var Lcg, data: var seq[byte]): seq[byte] =
       )
   result = w.finish()
 
-proc filled(size, seed: int, guard: int): seq[byte] =
-  ## `newSeq` allocates exactly `size + guard` bytes (no spare capacity), so that the
-  ## address sanitizer sees a read or write one byte past it when `guard` is 0.
-  result = newSeq[byte](size + guard)
-  for i in 0 ..< result.len:
-    result[i] = byte((i * 131 + seed) and 0xFF)
-
-proc sameResults(z: openArray[byte], size, seed: int, raw: bool): InflateStatus =
-  ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
-  ## bytes behind them, otherwise exactly `size`), the same pattern in each:
-  ## everything must come out equal. The input is copied to
-  ## exactly its length: `nim asan` then sees a read past it.
-  var zs = newSeq[byte](z.len)
-  for i in 0 ..< z.len:
-    zs[i] = z[i]
-  let guard = if seed mod 3 == 0: Guard else: 0
-  var a = filled(size, seed, guard)
-  var b = filled(size, seed, guard)
-  let ra =
-    if raw:
-      inflateRawInto(zs, a.toOpenArray(0, size - 1))
-    else:
-      inflateInto(zs, a.toOpenArray(0, size - 1))
-  let rb =
-    if raw:
-      inflateref.inflateRawInto(zs, b.toOpenArray(0, size - 1))
-    else:
-      inflateref.inflateInto(zs, b.toOpenArray(0, size - 1))
-  doAssert ord(ra.status) == ord(rb.status) and ra.written == rb.written and
-    ra.used == rb.used,
-    "raw " & $raw & " size " & $size & ": " & $ra & " against " & $rb
-  doAssert a == b,
-    "raw " & $raw & " size " & $size & " status " & $ra.status & " written " &
-      $ra.written & ": the buffers differ"
-  checkGrowing(zs, ra, a.toOpenArray(0, size - 1), not raw)
-  result = ra.status
-
 proc differential(inputs: int): int =
   ## Runs `inputs` comparisons; returns how many different statuses were seen.
   var rng = Lcg(s: 20261129)
@@ -303,159 +220,6 @@ proc differential(inputs: int): int =
           inc done
   result = seen.card
 
-proc chainLens(symbols: openArray[int], longest, n: int): seq[int] =
-  ## Code lengths 1, 2, 3 .. `longest`, `longest` for the first `longest + 1` symbols: a
-  ## complete set whose longest code has exactly `longest` bits.
-  result = newSeq[int](n)
-  for i in 0 .. longest:
-    result[symbols[i]] = min(i + 1, longest)
-
-func longestCode(lens: openArray[int]): int =
-  ## The longest code in `lens`, or 0 when the set has none.
-  result = 0
-  for length in lens:
-    if length > result:
-      result = length
-
-proc chainStream(
-    rng: var Lcg, longest: int, distLens: seq[int]
-): tuple[raw: seq[byte], litLongest, distLongest: int] =
-  ## A raw dynamic block with literal and length codes of up to `longest` bits and the
-  ## distance codes `distLens`, using each code it has. Matches use the distances there
-  ## are only when there is a length code; with a longest code of 1 bit the stream has
-  ## one literal and the end. Hands back the longest code made for each set, 0 for none.
-  const symbols =
-    [97, 256, 257, 98, 270, 99, 265, 100, 284, 101, 0, 258, 102, 255, 285, 103]
-  let lens = chainLens(symbols, longest, 286)
-  let codes = codesOf(lens)
-  let distCodes = codesOf(distLens)
-  let distances = toSeq(0 ..< distLens.len).filterIt(distLens[it] > 0)
-  let usable =
-    symbols[0 .. longest].filterIt(it < 256 or (it > 256 and distances.len > 0))
-  var w = BitWriter()
-  w.dynamicHeader(lens, distLens)
-  for i in 0 ..< 556:
-    # 256 literals first: then no distance used here reaches before the start
-    let sym =
-      if i < 256:
-        97
-      else:
-        usable[rng.next() mod usable.len]
-    w.putCode(codes[sym], lens[sym])
-    if sym > 256:
-      let lenBits = LenExtra[sym - 257].int
-      w.put(rng.next() mod (1 shl lenBits), lenBits)
-      let d = distances[rng.next() mod distances.len]
-      w.putCode(distCodes[d], distLens[d])
-      w.put(rng.next() mod (1 shl DistExtra[d].int), DistExtra[d].int)
-  w.putCode(codes[256], lens[256])
-  result =
-    (raw: w.finish(), litLongest: longestCode(lens), distLongest: longestCode(distLens))
-
-proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
-  ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
-  ## overwritten by a valid one of one bit: the output shows if one is ever read.
-  ## The longest codes are the generator's, not the decoder's masks: a table filled out
-  ## to 10 bits would otherwise poison nothing and still pass.
-  proc checkUnfilled(h: var Huff, isDist: bool) =
-    const sanitized = defined(nimDeflateSanitize) # `build` starts from wrong entries
-    for j in h.mask.int + 1 ..< h.fast.len:
-      doAssert h.fast[j] == (if sanitized: 1 else: 0), "build filled past the mask"
-      h.fast[j] = 1 # a valid code so an extra iteration of buildWide leaves a trace
-    h.buildWide(isDist)
-    for j in h.mask.int + 1 ..< h.wide.len:
-      doAssert h.wide[j] == (if sanitized: 0xAA0101 else: 0),
-        "buildWide filled past the mask"
-
-  var rd = Reader()
-  var lit, dist: Huff
-  var header: int
-  doAssert rd.getBits(raw, 3, header)
-  doAssert readDynamic(raw, rd, lit, dist) == isOk
-  doAssert lit.mask.int == (1 shl min(litLongest, 10)) - 1,
-    "literal mask is not its longest code"
-  doAssert dist.mask.int == (1 shl min(distLongest, 10)) - 1,
-    "distance mask is not its longest code"
-  checkUnfilled(lit, false)
-  checkUnfilled(dist, true)
-  for j in lit.mask.int + 1 ..< lit.fast.len:
-    lit.fast[j] = (90 shl 4) or 1
-    lit.wide[j] = (90 shl 16) or KindLiteral or 1
-  for j in dist.mask.int + 1 ..< dist.fast.len:
-    dist.fast[j] = 1
-    dist.wide[j] = (1 shl 16) or 1
-  var dst = newSeq[byte](want.len + 300)
-  var o = 0
-  let st = inflateCodes(raw, rd, dst.toOpenArray(0, dst.high), dst.len, o, 0, lit, dist)
-  doAssert st == isOk and dst.toOpenArray(0, o - 1) == want,
-    "an unfilled entry was read"
-
-proc reusedTables() =
-  ## A table that held anything before gives the lookups of a new one.
-  const Garbage = 0xFFFF'u16
-  let sets = {
-    "short codes": chainLens(toSeq(0 .. 7), 7, 30),
-    "long codes": chainLens(toSeq(0 .. 15), 15, 30),
-    "one code": @[0, 1, 0],
-    "no code": @[0, 0, 0],
-  }
-  for (name, lens) in sets:
-    for isDist in [false, true]:
-      var fresh = Huff()
-      var used = Huff(mask: 1023, sparse: lens.countIt(it > 0) > 1)
-      for entry in used.count.mitems:
-        entry = Garbage
-      for entry in used.symbol.mitems:
-        entry = Garbage
-      for j in 0 ..< used.fast.len:
-        used.fast[j] = 1
-        used.wide[j] = 1
-      let bytes = lens.mapIt(it.uint8)
-      doAssert fresh.build(bytes, true), name & ": a new table is refused"
-      doAssert used.build(bytes, true), name & ": a used table is refused"
-      fresh.buildWide(isDist)
-      used.buildWide(isDist)
-      let last = fresh.mask.int
-      let codes = lens.countIt(it > 0)
-      doAssert used.mask == fresh.mask, name & ": mask differs in a used table"
-      doAssert used.count == fresh.count and used.sparse == fresh.sparse and
-        used.symbol[0 ..< codes] == fresh.symbol[0 ..< codes] and
-        used.fast[0 .. last] == fresh.fast[0 .. last] and
-        used.wide[0 .. last] == fresh.wide[0 .. last],
-        name & ": an entry differs in a used table"
-
-proc longestSymbols() =
-  ## A match of 48 bits, the most there can be, met with every count of bits that the
-  ## careful loop can hold: each literal of one bit before it takes one more away.
-  let lens = chainLens(
-    [97, 285, 256, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 284],
-    MaxBits,
-    286,
-  )
-  let distLens =
-    chainLens([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 29], MaxBits, 30)
-  let codes = codesOf(lens)
-  let distCodes = codesOf(distLens)
-  for literals in 0 .. 63:
-    var w = BitWriter()
-    w.dynamicHeader(lens, distLens)
-    w.putCode(codes[97], lens[97])
-    for _ in 0 ..< 128: # so far that the longest distance is valid
-      w.putCode(codes[285], lens[285])
-      w.putCode(distCodes[0], distLens[0])
-    # less than 258 bytes of room from here on: the fast loop does not run
-    for _ in 0 ..< literals:
-      w.putCode(codes[97], lens[97])
-    w.putCode(codes[284], lens[284])
-    w.put(0, 5) # 227 bytes
-    w.putCode(distCodes[29], distLens[29])
-    w.put(8191, 13)
-    w.putCode(codes[256], lens[256])
-    let size = 1 + 128 * 258 + literals + 227
-    let status = sameResults(w.finish(), size, literals, raw = true)
-    doAssert status == isOk,
-      "a match of 48 bits after " & $literals & " literals: " & $status
-
 proc checkDecoders() =
   ## The wrong decoder table in docs/limits.md rests on these results.
   ## Expecting isBadHeader for zlib in the raw column breaks the fixed-buffer check.
@@ -481,8 +245,6 @@ proc checkDecoders() =
         doAssert gunzipInto(stream, dst).status == want[row][2]
 
 proc main*() =
-  reusedTables()
-  longestSymbols()
   block round_trips:
     roundTrip(@[])
     roundTrip(@[42'u8])
@@ -538,32 +300,6 @@ proc main*() =
     var g = true
     let (r, b) = decode(z, 4, g)
     doAssert r.status == isOk and b == bytesOf("aaaa"), $r.status
-  block longest_code_of_each_length:
-    var rng = Lcg(s: 15)
-    # no distance code, the lone one of one bit, then a longest one of 1 to 15 bits
-    var distSets = @[@[0], @[1]]
-    for longest in 1 .. 15:
-      distSets.add chainLens(toSeq(0 .. 15), longest, 16)
-    for longest in 1 .. 15:
-      for distLens in distSets:
-        let (raw, litLongest, distLongest) = chainStream(rng, longest, distLens)
-        var data = newSeq[byte](100_000)
-        data.setLen inflateref.inflateRawInto(raw, data).written
-        for size in [data.len, data.len - 1, data.len + 300]:
-          let expected =
-            if size < data.len:
-              isTooLong
-            elif size > data.len:
-              isTooShort
-            else:
-              isOk
-          doAssert sameResults(raw, size, size, true) == expected
-          doAssert sameResults(zlibWrap(raw, data), size, size, false) == expected
-          var bad = raw
-          bad[rng.next() mod bad.len] = byte(rng.next())
-          discard sameResults(bad, size, size, true)
-          discard sameResults(raw[0 ..< rng.next() mod raw.len], size, size, true)
-        poisoned(raw, data, litLongest, distLongest)
   block rfc_corners:
     # distance 32768, length 258 and 3, empty blocks, many blocks
     let far = randomBytes(32768, 9) & randomBytes(5, 9)
