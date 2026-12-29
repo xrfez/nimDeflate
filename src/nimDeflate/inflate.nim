@@ -83,21 +83,37 @@ const
 func describe*(s: InflateStatus): string {.raises: [].} =
   ## Returns a short English description of `s`, to show a person or write to a
   ## log. The words may change in any release, so to choose what the program does,
-  ## compare the status, not this text.
+  ## compare the status, not this text. For `isBadHeader`, `isBadBlockType` and
+  ## `isBadStored` they also say that this may be the wrong decoder for the data.
+  const OrFormat =
+    ", or this is the wrong decoder for the data (raw Deflate, zlib or gzip)"
   case s
-  of isOk: "no problem"
-  of isBadHeader: "the stream header is not valid"
-  of isBadBlockType: "a block has the reserved type"
-  of isBadStored: "a stored block's length does not match its check"
-  of isBadTable: "a Huffman table is not valid"
-  of isBadCode: "a Huffman code is not valid"
-  of isBadDistance: "a match reaches before the start of the data"
-  of isTruncated: "the compressed data ends too soon"
-  of isNoChecksum: "the checksum trailer is missing or incomplete"
-  of isBadChecksum: "the checksum or decoded size does not match"
-  of isTooLong: "the data is longer than it should be"
-  of isTooShort: "the data is shorter than it should be"
-  of isTrailing: "there are bytes after the end of the data"
+  of isOk:
+    "no problem"
+  of isBadHeader:
+    "the stream header is not valid" & OrFormat
+  of isBadBlockType:
+    "a block has the reserved type" & OrFormat
+  of isBadStored:
+    "a stored block's length does not match its check" & OrFormat
+  of isBadTable:
+    "a Huffman table is not valid"
+  of isBadCode:
+    "a Huffman code is not valid"
+  of isBadDistance:
+    "a match reaches before the start of the data"
+  of isTruncated:
+    "the compressed data ends too soon"
+  of isNoChecksum:
+    "the checksum trailer is missing or incomplete"
+  of isBadChecksum:
+    "the checksum or decoded size does not match"
+  of isTooLong:
+    "the data is longer than it should be"
+  of isTooShort:
+    "the data is shorter than it should be"
+  of isTrailing:
+    "there are bytes after the end of the data"
 
 func ok*(r: InflateResult): bool {.inline, raises: [].} =
   ## Returns true when the status is `isOk`: the stream is complete, it filled the
