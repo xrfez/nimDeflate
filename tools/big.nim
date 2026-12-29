@@ -1,10 +1,14 @@
 ## `nim big`: sends 4.5 GiB of made-up data in each format through a `Deflater` at level 1
-## straight into an `Inflater`, with buffers of 64 KiB. Run it before a release: the counts of
-## both sides pass 2^32 only with this much data. `nim big -- 512` takes 512 MiB instead, for
-## a short try in which no count gets that far.
+## straight into an `Inflater`, with buffers of 64 KiB. Run it before a release: the counts
+## pass 2^32 only with this much data. `nim big -- 512` takes 512 MiB instead, for a short try
+## in which no count gets that far.
 ##
-## The data is made as it goes and never held whole, and packs to less than half its size. The
-## three formats run side by side, and each prints one line at its end. A format fails when
+## The data is made as it goes and never held whole. Raw Deflate gets random bytes, which do
+## not pack, so the packed stream passes 2^32 too, and with it every count of both sides. zlib
+## and gzip get data that packs to less than half its size, so that dynamic blocks are tried;
+## their packed stream stays under 2^32.
+##
+## The three formats run side by side, and each prints one line at its end. A format fails when
 ## what comes out has another CRC-32 than what went in, when a count of bytes is wrong on
 ## either side, when a status is not `isOk`, or when the size field of gzip is not the length
 ## modulo 2^32. Each failure is named, and the exit code is then 1.
@@ -17,8 +21,9 @@ const
   DefaultMiB = 4608 ## 4.5 GiB
 
 type
-  Source = object ## The made-up data: letters from `a` to `h`, picked by xorshift64.
+  Source = object ## The made-up data, picked by xorshift64.
     state: uint64
+    anyByte: bool ## random bytes, not only the letters from `a` to `h`
     left: int64 ## bytes still to make
     crc: uint32 ## of the bytes made
 
@@ -47,9 +52,11 @@ proc fill(source: var Source, buffer: var seq[byte]) =
     x = x xor (x shr 7)
     x = x xor (x shl 17)
     source.state = x
-    # 3 random bits in each of 8 bytes, on top of `a`.
-    var letters = (x and 0x0707070707070707'u64) + 0x6161616161616161'u64
-    copyMem(addr buffer[pos], addr letters, min(8, size - pos))
+    var bytes = x
+    if not source.anyByte:
+      # 3 random bits in each of 8 bytes, on top of `a`.
+      bytes = (x and 0x0707070707070707'u64) + 0x6161616161616161'u64
+    copyMem(addr buffer[pos], addr bytes, min(8, size - pos))
     pos += 8
   source.left -= size
   source.crc = crc32(buffer, source.crc)
@@ -105,7 +112,7 @@ proc run(format: DeflateFormat, size: int64): int64 =
   ## Sends `size` bytes through both sides and returns the size of the packed stream.
   ## Raises `ValueError` at a failure.
   var
-    source = Source(state: 0x9e3779b97f4a7c15'u64, left: size)
+    source = Source(state: 0x9e3779b97f4a7c15'u64, anyByte: format == dfRaw, left: size)
     deflater = initDeflater(format, level = 1)
     sink = Sink(inflater: initInflater(format, size), buffer: newSeq[byte](BufferSize))
     plain = newSeqOfCap[byte](BufferSize)

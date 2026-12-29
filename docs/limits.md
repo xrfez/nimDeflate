@@ -7,6 +7,9 @@ fit in memory; see [Unpack a large file](guide/large-files.md). `initDeflater` a
 `feed` compress one the same way; see [Compress a large file](guide/compress-large.md).
 Every other call but `flush` takes its whole input at once. Preset dictionaries are
 unsupported: a zlib stream that needs one cannot be decoded.
+More than 4 GiB in one stream has been tried in pieces, on 64-bit Linux: `nim big` sends
+4.5 GiB of made-up data through a `Deflater` at level 1 straight into an `Inflater`, as raw
+Deflate, zlib and gzip.
 The decoders read stored, fixed-Huffman and dynamic-Huffman blocks.
 There are and will be no calls for ZIP or tar archives (use an archive library), none that
 guess the format ([choose the decoder](#the-wrong-decoder)) and none that read or write a

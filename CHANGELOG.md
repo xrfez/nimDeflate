@@ -5,6 +5,8 @@
 - The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
   that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.
 - Added guides for decoding a whole HTTP body and sending a gzip response.
+- More than 4 GiB in one stream has now been tried with the calls that work in pieces, on
+  64-bit Linux.
 
 ## 0.7.1 (2026-12-29)
 
