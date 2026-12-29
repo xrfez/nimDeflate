@@ -217,7 +217,7 @@ The result of `inflate`, `inflateRaw` or `gunzip`. When `ok` is false, treat `da
 func describe(s: InflateStatus): string
 ```
 
-Returns a short English description of `s`, to show a person or write to a log. The words may change in any release, so to choose what the program does, compare the status, not this text. For `isBadHeader`, `isBadBlockType` and `isBadStored` they also say that the input may be in another format.
+Returns a short English description of `s`, to show a person or write to a log. The words may change in any release, so to choose what the program does, compare the status, not this text. For `isBadHeader`, `isBadBlockType` and `isBadStored` they also say that this may be the wrong decoder for the data.
 
 Raises nothing.
 

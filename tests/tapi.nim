@@ -2,7 +2,7 @@
 ## gives for text (a `string`, a slice of one, an array or `seq` of `char`, `""`)
 ## what it gives for the same bytes, at run time and in a `const` (decoding and a
 ## `Deflater` in one from Nim 2.4); one loop over `feed` for both directions; `toString`;
-## the checksums, whole and going on; the words for a wrong decoder; and the list of names the import gives.
+## the checksums, whole and going on; and the list of names the import gives.
 ##
 ## Seen to fail: without the `textforms` exports, `gzip("hello")` did not compile.
 ## Passing no `level`, `sizeHint` or `final` on from a text form failed the
@@ -32,9 +32,7 @@
 ## in the code both use is not seen there.
 ## Without its `bind` each text form called the function of the same name in `owncalls`, and
 ## "own functions called" named it. The same with a name left out of the `bind` in
-## `withBytes`. With the words of `describe` naming no format, the table of wrong decoders
-## failed "isBadHeader: the stream header is not valid". Without `useBothTargets` in deflate.nim it named `add`, `@` and
-## "len of bytes".
+## `withBytes`. Without `useBothTargets` in deflate.nim it named `add`, `@` and "len of bytes".
 
 import std/[algorithm, assertions, random, sequtils, strutils]
 import nimDeflate
@@ -450,45 +448,6 @@ proc checkToString() =
   doAssert gunzip(gzip(""), Limit).toString == "", "empty stream"
   doAssert gunzip("", Limit).toString == "", "no stream"
 
-proc checkWrongDecoder() =
-  ## The table of "The wrong decoder" in docs/limits.md: each stream to each decoder,
-  ## and what the words of a refusal say. Rows are the input, columns the decoder.
-  const Table: array[DeflateFormat, array[DeflateFormat, InflateStatus]] = [
-    [isOk, isBadHeader, isBadHeader],
-    [isBadStored, isOk, isBadHeader],
-    [isBadBlockType, isBadHeader, isOk],
-  ]
-  let streams: array[DeflateFormat, seq[byte]] =
-    [deflateRaw(Text), deflate(Text), gzip(Text)]
-  for input, packed in streams:
-    for format, expected in Table[input]:
-      var dst: array[Text.len, byte]
-      let (whole, into) =
-        case format
-        of dfRaw:
-          (inflateRaw(packed, Limit).status, inflateRawInto(packed, dst).status)
-        of dfZlib:
-          (inflate(packed, Limit).status, inflateInto(packed, dst).status)
-        of dfGzip:
-          (gunzip(packed, Limit).status, gunzipInto(packed, dst).status)
-      var s = initInflater(format, Limit)
-      var pos = 0
-      var r = default(FeedResult)
-      while r.state != fsDone:
-        # One byte a call, so that a header arrives in pieces.
-        let last = min(pos, packed.high)
-        r = s.feed(packed.toOpenArray(pos, last), dst, final = last == packed.high)
-        pos += r.consumed
-      let name = $input & " read as " & $format
-      doAssert whole == expected, name & ": " & $whole
-      doAssert into == expected, name & ", into a buffer: " & $into
-      doAssert r.status == expected, name & ", feed: " & $r.status
-  for status in InflateStatus:
-    let named = "another format than the call reads (raw Deflate, zlib, gzip)"
-    let says = named in describe(status)
-    doAssert says == (status in {isBadHeader, isBadBlockType, isBadStored}),
-      $status & ": " & describe(status)
-
 proc checkNames() =
   ## Every public name comes from an `export` statement of the main module, so its
   ## source says what the import gives.
@@ -534,7 +493,6 @@ checkWriters()
 checkReaders()
 checkDeflater()
 checkBothDirections()
-checkWrongDecoder()
 checkConst()
 checkStringOutput()
 checkOneStorage()

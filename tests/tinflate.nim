@@ -485,7 +485,8 @@ proc main*() =
         doAssert st == isTruncated, "cut at " & $cut & " of " & $z.len & ": " & $st
   block missing_checksum:
     doAssert describe(isBadHeader) ==
-      "the stream header is not valid, or the input may be in another format than the call reads (raw Deflate, zlib, gzip)"
+      "the stream header is not valid, or this is the wrong decoder " &
+      "for the data (raw Deflate, zlib or gzip)"
     doAssert describe(isBadChecksum) == "the checksum or decoded size does not match"
     doAssert describe(isNoChecksum) == "the checksum trailer is missing or incomplete"
     for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:

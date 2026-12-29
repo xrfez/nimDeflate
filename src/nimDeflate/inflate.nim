@@ -84,9 +84,9 @@ func describe*(s: InflateStatus): string {.raises: [].} =
   ## Returns a short English description of `s`, to show a person or write to a
   ## log. The words may change in any release, so to choose what the program does,
   ## compare the status, not this text. For `isBadHeader`, `isBadBlockType` and
-  ## `isBadStored` they also say that the input may be in another format.
+  ## `isBadStored` they also say that this may be the wrong decoder for the data.
   const OrFormat =
-    ", or the input may be in another format than the call reads (raw Deflate, zlib, gzip)"
+    ", or this is the wrong decoder for the data (raw Deflate, zlib or gzip)"
   case s
   of isOk:
     "no problem"

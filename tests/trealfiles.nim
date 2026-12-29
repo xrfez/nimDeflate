@@ -217,8 +217,8 @@ block bad_files:
     bad /
       "flipped.gz: refused: isBadChecksum (the checksum or decoded size does not match), ",
     bad / "no-idat.png: a PNG file without image data (IDAT)",
-    bad /
-      "text.gz: refused: isBadHeader (the stream header is not valid, or the input may be in another format than the call reads (raw Deflate, zlib, gzip)), ",
+    bad / "text.gz: refused: isBadHeader (the stream header is not valid, " &
+      "or this is the wrong decoder for the data (raw Deflate, zlib or gzip)), ",
     bad / "text.png: not a PNG file",
     ".gz files confirmed: 1, " & $content.len & " bytes",
     "failed: 6, named above",
