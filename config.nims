@@ -141,7 +141,7 @@ task asan,
   "Run the tests under AddressSanitizer and UndefinedBehaviorSanitizer (clang; names narrow it)":
   # Without -fno-sanitize-recover an undefined behaviour is printed and the run still passes.
   # nimDeflateSanitize names this run. useMalloc and noSignalHandler alone do not.
-  # tests/tinflate.nim looks for -fsanitize=address, so address stays first.
+  # tests/utils/inflatecheck.nim looks for -fsanitize=address, so address stays first.
   runTests namesAfter("asan") & " " &
     quoteShell(
       "--flags:--cc:clang -d:useMalloc -d:noSignalHandler -d:nimDeflateSanitize " &
