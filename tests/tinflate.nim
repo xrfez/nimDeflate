@@ -31,11 +31,13 @@
 ## `r.status == isNoChecksum` ("cut checksum gave isTruncated for buffer size 0").
 ## `describe(isNoChecksum)` and `describe(isBadChecksum)` fail to compile with the old status
 ## names. The zlib-only header message also failed the description check.
+## Dropping the format words from `describe(isBadStored)` failed
+## "isBadStored: a stored block's length does not match its check".
 ##
 ## Runs alone: one check measures time
 
 import nimDeflate
-import std/[assertions, times]
+import std/[assertions, strutils, times]
 from nimDeflate/deflate import deflate
 import utils/[bytefixtures, deflatewrite, inflatecheck]
 
@@ -489,6 +491,12 @@ proc main*() =
       "for the data (raw Deflate, zlib or gzip)"
     doAssert describe(isBadChecksum) == "the checksum or decoded size does not match"
     doAssert describe(isNoChecksum) == "the checksum trailer is missing or incomplete"
+    const Suffix =
+      ", or this is the wrong decoder for the data (raw Deflate, zlib or gzip)"
+    for status in InflateStatus:
+      let says = Suffix in describe(status)
+      doAssert says == (status in {isBadHeader, isBadBlockType, isBadStored}),
+        $status & ": " & describe(status)
     for data in [newSeq[byte](), bytesOf("abcabcabcabc")]:
       for z in [zlibStored(data), zlibFixed(data), zlibDynamic(data)]:
         let blockEnd = z.len - 4

@@ -32,9 +32,17 @@
 ## in the code both use is not seen there.
 ## Without its `bind` each text form called the function of the same name in `owncalls`, and
 ## "own functions called" named it. The same with a name left out of the `bind` in
-## `withBytes`. Without `useBothTargets` in deflate.nim it named `add`, `@` and "len of bytes".
+## `withBytes`. Without `useBothTargets` in deflate.nim it named `add`, `@` and
+## "len of bytes".
+## The table under "## The wrong decoder" in docs/limits.md is worked out from the
+## decoders and compared as text. Changing the zlib row's raw cell from `isBadStored`
+## to `isBadHeader` failed "zlib: page ["decodes", "`isBadHeader`", "`isBadHeader`"],
+## worked out ["decodes", "`isBadStored`", "`isBadHeader`"]". Swapping that row's
+## inflate and inflateRaw cells failed "zlib: page ["`isBadStored`", "decodes",
+## "`isBadHeader`"], worked out ["decodes", "`isBadStored`", "`isBadHeader`"]".
+## Taking out the zlib row failed "`found == 1` zlib".
 
-import std/[algorithm, assertions, random, sequtils, strutils]
+import std/[algorithm, assertions, os, random, sequtils, strutils]
 import nimDeflate
 import ./utils/owncalls
 
@@ -485,6 +493,64 @@ proc checkNames() =
   doAssert not ok(default(FeedResult)) and not ok(InflateResult(status: isTruncated))
   doAssert not ok(Inflated(status: isTruncated))
 
+proc checkWrongDecoder() =
+  ## The table under "## The wrong decoder", worked out from the decoders.
+  ## A cell is "decodes" when the status is `isOk`, otherwise the status in backticks.
+  const Head =
+    "| The input is | `inflate`, `inflateInto` | `inflateRaw`, `inflateRawInto` | " &
+    "`gunzip`, `gunzipInto` |"
+  let page = readFile(currentSourcePath().parentDir.parentDir / "docs" / "limits.md")
+  var lines: seq[string] = @[]
+  var after = false
+  for line in page.splitLines:
+    if after:
+      lines.add line
+    elif line == "## The wrong decoder":
+      after = true
+  var head = ""
+  for line in lines:
+    if head.len == 0 and line.startsWith("|"):
+      head = line
+  doAssert head == Head, head
+  let packed = [deflateRaw(Text), deflate(Text), gzip(Text)]
+  for i, name in ["raw", "zlib", "gzip"]:
+    var worked: array[3, string]
+    # The head row names inflate, then inflateRaw, then gunzip.
+    for j, format in [dfZlib, dfRaw, dfGzip]:
+      var dst: array[Text.len, byte]
+      let (whole, into) =
+        case format
+        of dfRaw:
+          (inflateRaw(packed[i], Limit).status, inflateRawInto(packed[i], dst).status)
+        of dfZlib:
+          (inflate(packed[i], Limit).status, inflateInto(packed[i], dst).status)
+        of dfGzip:
+          (gunzip(packed[i], Limit).status, gunzipInto(packed[i], dst).status)
+      var s = initInflater(format, Limit)
+      var pos = 0
+      var fed = default(FeedResult)
+      while fed.state != fsDone:
+        let last = min(pos, packed[i].high)
+        fed =
+          s.feed(packed[i].toOpenArray(pos, last), dst, final = last == packed[i].high)
+        pos += fed.consumed
+      doAssert whole == into and into == fed.status, name & " " & $format
+      worked[j] =
+        if whole == isOk:
+          "decodes"
+        else:
+          "`" & $whole & "`"
+    var found = 0
+    var got: array[3, string]
+    for line in lines:
+      if line.startsWith("| " & name):
+        inc found
+        let cells = line.split('|').mapIt(it.strip).filterIt(it.len > 0)
+        if cells.len >= 3:
+          got = [cells[^3], cells[^2], cells[^1]]
+    doAssert found == 1, name
+    doAssert got == worked, name & ": page " & $got & ", worked out " & $worked
+
 # First: with a call of a program's own in a text form the other checks fail too.
 checkOwnFunctions()
 when declared(checkSeparateStorage):
@@ -502,3 +568,4 @@ checkChecksums()
 checkChecksumCuts()
 checkToString()
 checkNames()
+checkWrongDecoder()
