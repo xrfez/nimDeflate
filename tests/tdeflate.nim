@@ -62,7 +62,7 @@
 ## "boundPastTheSource" expects the assertion. A chain of 249 literals failed "the
 ## step must begin with 250 literals".
 
-import std/[assertions, importutils, os, random, sequtils, sets, strutils]
+import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
