@@ -1,6 +1,70 @@
-# Decode an HTTP body as it arrives
+# Decode an HTTP body
 
-A whole, small gzip body needs only `gunzip(body, limit = n)`; check the `status` it returns.
+## When the whole body is in memory
+
+Pass the value of `Content-Encoding`, or `""` if the header is missing. The cap counts output bytes,
+including when the body is plain. `deflate` means zlib, but some senders leave out the zlib wrapper.
+[RFC 9110, section 8.4.1](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1)
+
+```nim
+import std/[assertions, strutils]
+import nimDeflate
+
+proc decodeBody(contentEncoding, body: string, cap: Natural): string =
+  let coding = contentEncoding.strip.toLowerAscii
+  if coding in ["", "identity"]:
+    if body.len > cap:
+      raise newException(ValueError, "HTTP body exceeds the output cap")
+    result = body
+  else:
+    let decoded =
+      case coding
+      of "gzip", "x-gzip":
+        gunzip(body, limit = cap)
+      of "deflate":
+        let wrapped = inflate(body, limit = cap)
+        if wrapped.status == isBadHeader:
+          inflateRaw(body, limit = cap)
+        else:
+          wrapped
+      else:
+        raise
+          newException(ValueError, "unsupported Content-Encoding: " & contentEncoding)
+    if not decoded.ok or decoded.used != body.len:
+      let status = if decoded.ok: isTrailing else: decoded.status
+      raise newException(
+        ValueError, "cannot decode " & coding & " body: " & status.describe
+      )
+    result = decoded.toString
+
+# Without the raw retry, the raw Deflate round trip below fails.
+const message = "hello, world"
+var gz, zl, raw = ""
+gz.addGzip(message)
+zl.addDeflate(message)
+raw.addDeflateRaw(message)
+for (coding, wire) in {
+  "": message,
+  " identity ": message,
+  "gzip": gz,
+  " X-GZip ": gz,
+  "deflate": zl,
+  "deflate": raw,
+}:
+  doAssert decodeBody(coding, wire, message.len) == message
+  doAssertRaises(ValueError):
+    discard decodeBody(coding, wire, message.len - 1)
+doAssertRaises(ValueError):
+  discard decodeBody("deflate", raw & "x", 100)
+try:
+  discard decodeBody("br", message, 100)
+  doAssert false, "unsupported coding was accepted"
+except ValueError as error:
+  doAssert error.msg == "unsupported Content-Encoding: br"
+```
+
+## When the body arrives in chunks
+
 For chunks, use `Body` below: `add` each one, then `finish`. The callback gets at most `cap` bytes.
 `Content-Encoding: identity` means not compressed, like a missing header: pass neither here.
 Any coding but `gzip`, `x-gzip` and `deflate`, or a list such as `gzip, gzip`, raises `ValueError`.
@@ -109,10 +173,7 @@ block: # checks of this page: not needed in your program
 
 ## Why it is read this way
 
-The header decides the format; nimDeflate does not guess it from the bytes. `deflate` means zlib
-([RFC 9110, 8.4.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1.2)), but the RFC notes
-that some senders leave out the wrapper. A raw stream has no checksum: damage that decodes ends
-in `isOk`.
+A raw stream has no checksum, so a decoder can return `isOk` even if the bytes were damaged.
 
 Raw Deflate can begin like a zlib header, though not as zlib writes it. It is then read as zlib
 and fails, unless that header names a dictionary: then it is tried again as raw. So a zlib body
