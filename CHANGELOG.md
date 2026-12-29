@@ -4,6 +4,7 @@
 
 - The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
   that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.
+- Added guides for decoding a whole HTTP body and sending a gzip response.
 
 ## 0.7.1 (2026-12-29)
 
