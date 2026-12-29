@@ -51,8 +51,5 @@ Needs a checkout of the repository.
 
     nim test
 
-Each test task builds the tester in a private folder and reuses the finished executable
-when its inputs match. Concurrent runs can use the same finished tester.
-
 Without Nim on your machine: [contrib/devcontainer](contrib/devcontainer/README.md) is a
 small container that has what is needed, for your editor or for Docker alone.
