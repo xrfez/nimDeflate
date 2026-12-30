@@ -1,8 +1,7 @@
-"""Generate the corpus and time batches of Python's standard zlib."""
+"""Generate the raw records and level-6 streams for the benchmark."""
 import random
 import struct
 import sys
-import time
 import zlib
 from pathlib import Path
 
@@ -48,35 +47,9 @@ def compress(record, level, wbits):
     packer = zlib.compressobj(level, zlib.DEFLATED, wbits)
     return packer.compress(record) + packer.flush()
 
-def outputs(level, wbits, raw, packed, size):
-    """What a row's run produces: the records decoded at level 0, else compressed."""
-    if level:
-        return [compress(record, level, wbits) for record in raw]
-    return [zlib.decompress(record, wbits, size) for record in packed]
-
 raw = corpus(sys.argv[1])
 directory = Path(sys.argv[2])
 encoded = {wbits: [compress(record, 6, wbits) for record in raw] for wbits in (15, 31)}
-size = len(raw[0])
 save(directory / "raw", raw)
 save(directory / "zlib", encoded[15])
 save(directory / "gzip", encoded[31])
-print(sys.version.split()[0], zlib.ZLIB_RUNTIME_VERSION, flush=True)
-for line in sys.stdin:
-    words = line.split()
-    level, wbits = int(words[-2]), int(words[-1])
-    if words[0] == "check":
-        save(directory / "python-out", outputs(level, wbits, raw, encoded[wbits], size))
-        print("saved", flush=True)
-        continue
-    records = raw if level else encoded[wbits]
-    start = time.perf_counter_ns()
-    if level and wbits == 15:
-        total = sum(len(zlib.compress(record, level)) for record in records)
-    elif level:
-        total = sum(len(compress(record, level, wbits)) for record in records)
-    else:
-        total = sum(len(zlib.decompress(record, wbits, size)) for record in records)
-    end = time.perf_counter_ns()
-    sum(len(r) for r in records)
-    print(end - start, total, time.perf_counter_ns() - end, flush=True)
