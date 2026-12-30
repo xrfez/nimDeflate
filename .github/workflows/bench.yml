@@ -1,0 +1,51 @@
+name: Deflate benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nim
+      - name: Install Cachegrind and system zlib
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind zlib1g
+      - name: Measure both builds
+        shell: bash
+        run: |
+          run_bench() {
+            local output=$1
+            shift
+            nim bench "$@" -- --ir | tee "$output"
+            if ! grep -q '^Input .*outside %' "$output"; then
+              echo "::error::Missing benchmark table with instruction counts in $output"
+              return 1
+            fi
+          }
+          run_bench bench-ordinary.txt
+          run_bench bench-avx2.txt -d:avx2
+
+          {
+            printf '## Ordinary build\n\n```text\n'
+            cat bench-ordinary.txt
+            printf '```\n\n## x86-64-v3 (AVX2) build\n\n```text\n'
+            cat bench-avx2.txt
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deflate-benchmark
+          path: |
+            bench-ordinary.txt
+            bench-avx2.txt
+          if-no-files-found: error
