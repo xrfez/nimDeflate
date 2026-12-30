@@ -28,8 +28,8 @@
 ## "applying zero offset to null pointer", and so did `readPieces` without `taken < stop`.
 ## Accepted means, for zlib and gzip, that the whole input is one stream and nothing is
 ## left over (the script checks that beside zlib). For raw Deflate the first stream is
-## whole, and what follows is the caller's. Streams that only `checkReaders` reads are
-## not counted; those zlib made and we then changed are. The numbers belong to this zlib:
+## whole, and what follows is the caller's. Streams that only `checkReaders` or
+## `checkFlushed` handles are not counted; those zlib made and we then changed are. The numbers belong to this zlib:
 ## another build may make other bytes. Counting one accepted stream as refused too failed
 ## "accepted 509 + refused 1863 = 2372, not all 2371".
 
