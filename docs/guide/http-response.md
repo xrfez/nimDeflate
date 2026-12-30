@@ -17,8 +17,8 @@ size can reveal the secret (BREACH). Give the gzip form its own ETag, and leave
 a body alone that already has a `Content-Encoding`.
 
 Include `Vary: Accept-Encoding` even for a plain body so caches keep the two
-forms apart. Add `Accept-Encoding` to any existing `Vary` list. `Content-Length` counts the
-bytes you send.
+forms apart. Add `Accept-Encoding` to any existing `Vary` list.
+`Content-Length` counts the bytes a GET would send, for HEAD too.
 
 ```nim
 import std/[assertions, asyncdispatch, asynchttpserver, strutils]

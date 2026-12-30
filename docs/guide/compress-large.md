@@ -1,11 +1,12 @@
 # Compress a file larger than memory
 
 `initDeflater` starts a stream in a format (`dfGzip`, `dfZlib` or `dfRaw`) and `feed` compresses
-it a buffer at a time. This program compresses a file to a second one through two buffers of
-64 KiB, and gives that file the result's name only when it is whole.
+it a buffer at a time. Save this program as `pack.nim`, build with `nim c -d:release pack.nim`,
+and run `./pack my.txt my.txt.gz`. It uses two 64 KiB buffers. Choose a target whose name
+and `.part` name are both free.
 
 ```nim
-import std/[os, strutils, syncio]
+import std/[os, syncio]
 import nimDeflate
 
 proc copyCompressed(src, dst: File) =
@@ -33,32 +34,32 @@ proc copyCompressed(src, dst: File) =
       break
 
 proc pack(source, target: string) =
+  let part = target & ".part"
+  for path in [target, part]:
+    if fileExists(path) or dirExists(path):
+      raise newException(IOError, "output already exists: " & path)
   let src = open(source)
   defer: src.close()
-  let part = target & ".part"
-  defer: removeFile(part) # nothing is left of it after the move
+  defer: removeFile(part)
   block:
     # Unbuffered, so that a failed write raises here and is not lost at close.
     let dst = open(part, fmWrite, bufSize = 0)
     defer: dst.close()
     copyCompressed(src, dst)
-  moveFile(part, target) # not reached when anything above raised
+  moveFile(part, target)
 
-let text = "one line of a large file\n".repeat(10_000)
-writeFile("big.txt", text)
-pack("big.txt", "big.txt.gz")
-
-block: # checks of this page: not needed in your program
-  doAssert gunzip(readFile("big.txt.gz"), limit = text.len).toString == text
-  createDir("taken") # the move fails: no file can have this name
-  doAssertRaises(OSError): pack("big.txt", "taken")
-  doAssert not fileExists("taken.part")
+if paramCount() != 2:
+  echo "Usage: pack source target.gz"
+else:
+  try:
+    pack(paramStr(1), paramStr(2))
+  except IOError, OSError:
+    quit(getCurrentExceptionMsg(), QuitFailure)
 ```
 
-Compressing cannot fail: only reading, writing and the move can raise. But `final` said too
-early, or input skipped after `fsNeedOutput`, gives a valid stream of less than you meant, so
-compare `used` at `fsDone` with the bytes you read. That misses bytes you never read: where you
-know the length, compare `used` with that.
+The program writes to `.part`, gives it the target name once complete, and removes it on failure.
+Passing `final` too early or skipping input after `fsNeedOutput` can produce a valid, shorter
+stream. Compare `used` at `fsDone` with the bytes you read or with the input length if known.
 
 Each open stream holds about 560 KB; the [API](../api.md#nimdeflatedeflater) has level 0, the
 bytes written and the cost of flushes. One stream is one [gzip member](gzip.md).
