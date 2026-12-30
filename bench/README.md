@@ -19,7 +19,7 @@ C compiler and report a message if the CPU lacks the required features. The
 build label follows the C compiler's `__AVX2__` macro. Both builds use the system
 zlib. The benchmark prints its toolchain, CPU, logical processor count, UTC
 date, source commit and starting load before the rows. It prints the ending
-load last. The commit gets a `(modified)` suffix when the checkout has local changes.
+load last. The commit gets a `(modified)` suffix when tracked files have changes.
 
 In a public repository on GitHub, open **Actions → Deflate benchmark → Run
 workflow**, select a branch, and start the run. Open the run's **Summary** to
@@ -60,8 +60,9 @@ Before timing a row, the benchmark checks each side's output against the
 original records, including length and decode status. A failed check exits
 with code 1 and names the row, side and cause. Completed rows stay in the output.
 
-Times are milliseconds for one pass over a batch. Each timed sample repeats the
-pass for about 20 ms, as often for one implementation of a row in every round.
+Times are milliseconds for one pass over a batch. Each side runs a fixed count
+of passes per sample, found so that a sample takes about 20 ms, with at least one
+pass. A sample with zero passes or zero elapsed time fails the run.
 Each row discards a warmup and keeps ten rounds per implementation, with
 nimDeflate and C zlib taking turns in the same process. The time columns show the
 fastest round. `Time x` divides nimDeflate's fastest by C zlib's and `Med x` its
@@ -99,10 +100,11 @@ between records. Output is checked before timing and the timed loop counts
 bytes written without keeping them.
 
 `Whole x` divides nimDeflate's piece decode time by its whole-buffer `inflate`
-time for the same batch, and the `Med x` beside it does so with the medians. That ratio sets the 64 KiB target at 1.2× for
-compressed data and 1.5× for `noise`, which uses stored blocks. The 4 KiB
-rows report the ratio without a target. `Time x` and `Ir x` compare the two
-piece decoders, and `outside %` uses the 1% reused-buffer limit.
+time for the same batch, and the `Med x` beside it does so with the medians.
+That ratio sets the 64 KiB target at 1.2× for compressed data and 1.5× for
+`noise`, which uses stored blocks. The 4 KiB rows report the ratio without a
+target. `Time x` and `Ir x` compare the two piece decoders, and `outside %`
+uses the 1% reused-buffer limit.
 
 ## Compressing in pieces
 

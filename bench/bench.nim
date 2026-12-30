@@ -1,10 +1,7 @@
 import
-  std/[
-    algorithm, cpuinfo, monotimes, os, osproc, streams, strformat, strutils, tempfiles,
-    times,
-  ]
+  std/[cpuinfo, monotimes, os, osproc, streams, strformat, strutils, tempfiles, times]
 import nimDeflate
-import ./zlibbench
+import ./[benchrows, zlibbench]
 
 when defined(zippy):
   import zippy
@@ -65,35 +62,11 @@ const
   SampleNs = 20_000_000
 
 type
-  TargetMark {.pure.} = enum
-    NoTarget = "none"
-    Met = "met"
-    NotDecided = "not decided"
-    Missed = "missed"
-
-  Operation {.pure.} = enum
-    Into = "inflateInto"
-    Limited = "inflate"
-    Level1 = "deflate-1"
-    Level6 = "deflate-6"
-    Level9 = "deflate-9"
-    Gunzip = "gunzip"
-    GunzipInto = "gunzipInto"
-    Gzip = "gzip"
-    InflateLarge = "inflate 64K"
-    InflateSmall = "inflate 4K"
-    Pieces1Large = "pieces-1"
-    Pieces1Small = "pieces-1 4K"
-    Pieces6Large = "pieces-6"
-    Pieces6Small = "pieces-6 4K"
-
-  PieceOperation = range[Pieces1Large .. Pieces6Small]
   Side = object ## What the rounds of one row measured for one implementation.
     passes: int # how often one sample repeats the row's work, the same in every round
     ns: array[Rounds, float] # the time of one pass, per round
     bytes: int # the bytes one pass wrote
 
-  Ratios = tuple[fastest, median: float] ## One side's time over the other's.
   Timings = object
     ours, baseline: Side
     when defined(zippy):
@@ -105,11 +78,6 @@ type
 
 const
   Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6, 0, 0, 1, 1, 6, 6]
-  LargeBuffer = 65536
-  SmallBuffer = 4096
-  # The size of the input and of the output buffer.
-  PieceSizes: array[PieceOperation, int] =
-    [LargeBuffer, SmallBuffer, LargeBuffer, SmallBuffer]
   # `deflate` at a level and the same in pieces, for one set of rows each.
   PieceGroups =
     [[Level1, Pieces1Large, Pieces1Small], [Level6, Pieces6Large, Pieces6Small]]
@@ -430,118 +398,56 @@ proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
     )
   result = &" {nimIr:>14} {zlibIr:>14} {nimIr / zlibIr:>7.3f} {outside:>9.3f}"
 
-func median(ns: openArray[float]): float =
-  let ordered = sorted(ns)
-  result = (ordered[ordered.high div 2] + ordered[ordered.len div 2]) / 2
-
-func ratios(ours, theirs: openArray[float]): Ratios =
-  (min(ours) / min(theirs), median(ours) / median(theirs))
-
-func timeMark(ratio: Ratios, target: float): TargetMark =
-  if ratio.fastest <= target and ratio.median <= target:
-    result = Met
-  elif ratio.fastest > target and ratio.median > target:
-    result = Missed
-  else:
-    result = NotDecided
-
-func rowMark(
-    op: Operation, name: string, time: Ratios, sizeRatio: float, whole: Ratios
-): TargetMark =
-  case op
-  of InflateLarge:
-    result = timeMark(whole, if name == "noise": 1.5 else: 1.2)
-  of InflateSmall:
-    result = NoTarget
-  of Into, Limited, Gunzip, GunzipInto:
-    result = timeMark(time, if name == "tiny": 1.0 else: 1.2)
-  else:
-    result =
-      if sizeRatio > 1.005:
-        Missed
-      else:
-        timeMark(time, 1.5)
-
-func pieceMark(op: PieceOperation, name: string, ratio: Ratios): TargetMark =
-  if PieceSizes[op] == LargeBuffer:
-    result = timeMark(ratio, if name == "zeros": 1.5 else: 1.1)
-  else:
-    result = NoTarget
-
-static:
-  # Seen to fail with either ratio left out of `timeMark`, the fastest round or the
-  # median taken for the other, and the size limit removed.
-  const
-    theirs = [100.0, 100, 100, 100]
-    under = [110.0, 115, 115, 119]
-    split = [110.0, 115, 135, 140] # fastest 1.10, median 1.25
-    over = [125.0, 130, 135, 140]
-  doAssert ratios(split, theirs) == (1.1, 1.25), "the two ratios of made-up rounds"
-  doAssert rowMark(Into, "text64", ratios(under, theirs), 1, (0.0, 0.0)) == Met,
-    "both under the target meet it"
-  doAssert rowMark(Into, "text64", ratios(split, theirs), 1, (0.0, 0.0)) == NotDecided,
-    "fastest under and median over is not decided"
-  doAssert rowMark(Into, "text64", ratios(over, theirs), 1, (0.0, 0.0)) == Missed,
-    "both over miss"
-  doAssert timeMark((1.3, 1.1), 1.2) == NotDecided, "only the fastest is over"
-  doAssert timeMark((1.2, 1.2), 1.2) == Met, "the target itself meets"
-  doAssert rowMark(Level6, "text64", (1.0, 1.0), 1.006, (0.0, 0.0)) == Missed,
-    "size misses are exact"
-  doAssert rowMark(Level6, "text64", (1.0, 1.0), 1.005, (0.0, 0.0)) == Met,
-    "size may meet exactly"
-  doAssert rowMark(Into, "tiny", (1.15, 1.15), 1, (0.0, 0.0)) == Missed,
-    "tiny decode targets parity"
-  doAssert rowMark(InflateLarge, "noise", (1.0, 1.0), 1, (1.45, 1.55)) == NotDecided,
-    "noise uses its own target on the whole-buffer ratios"
-  doAssert rowMark(InflateSmall, "text64", (1.0, 1.0), 1, (2.0, 2.0)) == NoTarget,
-    "4 KiB decode has no target"
-  doAssert pieceMark(Pieces1Small, "text", (2.0, 2.0)) == NoTarget,
-    "4 KiB encode has no target"
-  doAssert pieceMark(Pieces1Large, "text", (1.05, 1.15)) == NotDecided,
-    "64 KiB encode targets 1.1"
-  doAssert pieceMark(Pieces1Large, "zeros", (1.35, 1.35)) == Met,
-    "zeros use their own target"
-
 template passesIn(work: untyped): int =
-  ## Runs `work` until `SampleNs` have gone by and counts the runs.
-  var passes = 0
+  ## Runs `work` at least once and counts the runs in a `SampleNs` window.
   let start = getMonoTime()
+  # A pause after starting the clock can use up the window before the first check.
+  discard work
+  var passes = 1
   while (getMonoTime() - start).inNanoseconds < SampleNs:
     discard work
     inc passes
   passes
 
-template sample(side: var Side, round: int, work: untyped) =
+template sample(side: var Side, round: int, context: string, work: untyped) =
   ## Times `side.passes` runs of `work`. Round 0 is the warmup and is not kept.
+  ## A nonpositive pass count or duration fails the check.
   let start = getMonoTime()
   for _ in 1 .. side.passes:
     side.bytes = work
+  let elapsed = (getMonoTime() - start).inNanoseconds
+  if side.passes <= 0 or elapsed <= 0:
+    raise newException(
+      CheckError,
+      context & ": " & $side.passes & " timing passes in " & $elapsed & " ns",
+    )
   if round > 0:
-    side.ns[round - 1] = (getMonoTime() - start).inNanoseconds / side.passes
+    side.ns[round - 1] = elapsed / side.passes
 
 proc timings(
     batch: var Batch, z: var ZlibRow, op: Operation, context: string
 ): Timings =
   result = Timings()
+  let zlibCheck = context & ", zlib side"
   result.ours.passes = passesIn(batch.run(op))
-  result.baseline.passes = passesIn(batch.runZlib(z, op, context))
+  result.baseline.passes = passesIn(batch.runZlib(z, op, zlibCheck))
   when defined(zippy):
     if op notin DecodePieces:
       result.other.passes = passesIn(batch.runZippy(op))
   for round in 0 .. Rounds:
     # Reverse order each round.
     if round mod 2 == 0:
-      result.ours.sample(round, batch.run(op))
-      result.baseline.sample(round, batch.runZlib(z, op, context))
+      result.ours.sample(round, context & ", nimDeflate side", batch.run(op))
+      result.baseline.sample(round, zlibCheck, batch.runZlib(z, op, zlibCheck))
       when defined(zippy):
         if op notin DecodePieces:
-          result.other.sample(round, batch.runZippy(op))
+          result.other.sample(round, context & ", zippy side", batch.runZippy(op))
     else:
       when defined(zippy):
         if op notin DecodePieces:
-          result.other.sample(round, batch.runZippy(op))
-      result.baseline.sample(round, batch.runZlib(z, op, context))
-      result.ours.sample(round, batch.run(op))
+          result.other.sample(round, context & ", zippy side", batch.runZippy(op))
+      result.baseline.sample(round, zlibCheck, batch.runZlib(z, op, zlibCheck))
+      result.ours.sample(round, context & ", nimDeflate side", batch.run(op))
 
 proc row(
     batch: var Batch,
@@ -549,9 +455,9 @@ proc row(
     op: Operation,
     wholeNs: var array[Rounds, float],
 ): bool =
-  let context = &"check failed: {name} {$op}, zlib side"
+  let context = &"check failed: {name} {$op}"
   var z: ZlibRow
-  z.initZlib(Levels[op], op in GzipOps, batch.buffer.len, context)
+  z.initZlib(Levels[op], op in GzipOps, batch.buffer.len, context & ", zlib side")
   defer:
     z.close()
   verifyRow(batch, z, name, op)
@@ -609,7 +515,9 @@ proc verifyPieces(batch: var Batch, name: string, op: PieceOperation) =
   let whole = deflated(batch.raw, Levels[op])
   verify(context, deflatedInPieces(batch.raw, op), whole, "the bytes of deflate")
 
-proc pieceTimings(batch: var Batch, ops: array[3, Operation]): array[3, Side] =
+proc pieceTimings(
+    batch: var Batch, name: string, ops: array[3, Operation]
+): array[3, Side] =
   result = default(array[3, Side])
   for i, op in ops:
     result[i].passes = passesIn(batch.run(op))
@@ -621,7 +529,10 @@ proc pieceTimings(batch: var Batch, ops: array[3, Operation]): array[3, Side] =
           i
         else:
           ops.high - i
-      result[at].sample(round, batch.run(ops[at]))
+      let op = ops[at]
+      result[at].sample(
+        round, &"check failed: {name} {$op}, nimDeflate side", batch.run(op)
+      )
 
 proc pieceRows(
     batch: var Batch, dir, name, valgrind: string, ops: array[3, Operation]
@@ -631,7 +542,7 @@ proc pieceRows(
   for op in ops[1 .. ^1]:
     verifyPieces(batch, name, op)
   let
-    best = batch.pieceTimings(ops)
+    best = batch.pieceTimings(name, ops)
     whole = best[0].ns
   var wholeIr = 0'i64
   if valgrind.len != 0:
