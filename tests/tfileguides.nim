@@ -1,8 +1,9 @@
 ## Run the large-file programs from their Markdown pages.
 ## The old programs created samples without arguments. Removing the usage check
-## failed without arguments. Skipping either output name lost its refusal, sending
-## final on the first read cut the input, ignoring the decoder status published a
-## cut stream, and removing cleanup left temporary output behind.
+## failed without arguments, and one name exited 0. Skipping either output name lost
+## its refusal, sending final on the first read cut the input, ignoring the decoder
+## status published a cut stream, and removing cleanup left temporary output behind,
+## also for an empty target, where `.part` is written and the move fails.
 
 import std/[assertions, os, osproc, sets, strutils, tempfiles]
 import nimDeflate
@@ -44,6 +45,12 @@ proc checkUsage(program, dir: string) =
   doAssert lines.len == 2 and lines[1] == "" and
     lines[0].startsWith("Usage: " & name & " "),
     name & " did not print one line of usage"
+  let (one, oneCode) = run(program, dir, "one")
+  doAssert oneCode == 1 and one.startsWith("Usage: " & name & " "),
+    name & " did not exit 1 with one name\n" & one
+  let (three, threeCode) = run(program, dir, "a", "b", "c")
+  doAssert threeCode == 1 and three.startsWith("Usage: " & name & " "),
+    name & " did not exit 1 with three names\n" & three
 
 proc checkRefusals(program, dir, source: string) =
   let original = readFile(dir / source)
@@ -59,6 +66,10 @@ proc checkRefusals(program, dir, source: string) =
     doAssert code != 0 and ("output already exists: " & occupied) in output,
       program.splitFile.name & " did not refuse existing path " & occupied & "\n" &
         output
+  block emptyTarget:
+    let (output, code) = run(program, dir, source, "")
+    doAssert code != 0 and entries(dir) == before,
+      program.splitFile.name & " left files behind for an empty target\n" & output
   let (output, code) = run(program, dir, source, "missing" / "output")
   doAssert code != 0 and "missing" in output,
     "expected a target creation error\n" & output
