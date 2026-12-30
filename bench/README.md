@@ -16,48 +16,40 @@ The `--` separator forwards `--ir` past Nim's compiler option parser.
 
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
-128-byte text records and 64 KiB of text. Python generates the original records
-and level-6 streams. Both sides decode the same streams. For `inflateInto` and
-`gunzipInto`, zlib writes into the same reusable buffer as nimDeflate. For
-`inflate` and `gunzip`, zlib allocates a fresh buffer for each record, sized to
-the same output limit. Compression rows allocate output per record and report
-total zlib-format bytes and time at levels 1, 6 and 9.
+128-byte text records and 64 KiB of text. Python generates the records and
+level-6 streams. Both sides decode those same streams. Compression reports
+total bytes and time at levels 1, 6 and 9 for zlib and level 6 for gzip.
+Each gzip record is one member.
 
-The `gunzip`, `gunzipInto` and `gzip` rows use the gzip format, whose checksum
-is CRC-32 where zlib's is Adler-32. Each record is one gzip member, and `gzip`
-compresses at level 6. The targets match those of `inflate`, `inflateInto` and
-`deflate-6`.
+For each row, C zlib initializes one stream before timing and frees it after
+the last round. Timing includes `inflateReset` or `deflateReset` per record,
+processing, and any per-record output allocation. nimDeflate initializes
+its state per record inside the clock. The whole-buffer C zlib rows make
+one `Z_FINISH` call per record. Compression uses memory level 8 and the
+default strategy.
 
-For each row, one zlib stream is made before the clock starts and freed after
-the last round. Between records it is only reset, with `inflateReset` or
-`deflateReset`, as a careful C program does. The clock counts that reset, the
-work on the record and, where a row has one, the fresh output buffer.
-nimDeflate's calls keep nothing between records: each sets up its tables, and
-allocates its output unless the caller gives a buffer, inside the clock.
-The rows where zlib gains by this:
+- `inflateInto` and `gunzipInto` reuse an output buffer on both sides.
+- For `inflate` and `gunzip`, C zlib allocates the exact decoded size each time.
+  nimDeflate grows its output without a `sizeHint`. On `text64`, growth accounts
+  for about 10% of nimDeflate's `inflate` instructions and 8% of `gunzip`'s.
+- Compression allocates output per record. C zlib sizes its buffer with
+  `deflateBound`. nimDeflate starts with room for up to 65,535 input bytes
+  plus framing overhead and grows its buffer as needed.
 
-- Tiny compression (`deflate-1`, `deflate-6`, `deflate-9` and `gzip`) gains most.
-  A program that calls zlib's `compress` for each record pays for a new stream
-  each time, a cost these rows leave out. It shows in time far more than in
-  instructions.
-- In `inflate` and `gunzip`, zlib also gets a buffer of the exact decoded size,
-  while nimDeflate grows its buffer without a `sizeHint`. On `text64` that
-  growth accounts for about 10% of nimDeflate's instructions in `inflate`
-  and 8% in `gunzip`.
-- In `inflateInto` and `gunzipInto`, both sides reuse one buffer, and the kept
-  stream saves zlib little.
+In a Cachegrind run on 1,000 of the fixed-seed 128-byte `tiny` records,
+initializing and freeing a C zlib stream for each record increased zlib's
+instruction count by 61% for `deflate-6`, 62% for `deflate-1`, and 3% for
+`inflate`, compared with resetting one stream. The whole-buffer calls and
+output buffer sizing were the same in both runs.
 
-Before timing a row, the benchmark checks every side's output against the
-original records, length included. Every stream decoded by nimDeflate during
-these checks must return `isOk` and give back the original bytes. The zippy
-column is checked the same way. A failed check stops the run with exit code 1
-and names the row, the side, and the cause. A failed decode names the record and
-status, for example `check failed: text64 gzip, zlib side: record 0 returned isBadChecksum`.
+Before timing a row, the benchmark checks each side's output against the
+original records, including length and decode status. A failed check exits
+with code 1 and names the row, side and cause.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation. nimDeflate and C zlib take turns
-in the same process. Ratios divide nimDeflate by zlib. The target is the time
-and size, beside zlib's, that this library aims for. It allows up to 1.2× for
+in the same process. `Time x` divides nimDeflate's time by C zlib's. For the
+whole-buffer rows, the target allows up to 1.2× for
 decode (1.0× for tiny parity) and up to 1.5× in time and 1.005× in output size
 for encode. A target column marks each row met or missed, and one line under the
 table says how many rows miss it. Misses are reported without affecting the exit
@@ -69,16 +61,28 @@ a one-batch run and reports the ratio as `Ir x`. Compare instruction counts on
 the same toolchain and input. Copy and clear instructions can contribute many
 counted iterations per machine instruction.
 
-`outside %` estimates the share of zlib's instruction count spent outside
-zlib. A third worker runs the same loop with stubs for reset and compression
-or decompression. The column gives 100 times that worker's count divided by
-the zlib worker's count. The benchmark names the row and exits with code 1
-if the share exceeds 1% for `inflateInto` or `gunzipInto` (reused buffer)
-or 2% for the other rows (fresh buffer).
+`outside %` is 100 times the instruction count of the `runZlib` loop with
+stubbed calls, divided by the count with real calls. For piece decode, the
+stubs replay the real calls' input and output progress. The estimate covers
+the loop and misses work inside the bound reset and step calls, work around
+`runZlib`, and loop work that depends on bytes the stubs leave unwritten.
+The benchmark names the row and exits with code 1 above 1% for rows that reuse
+an output buffer or above 2% for rows that allocate output per record.
 
-On the tiny compression rows, clearing one table per 128-byte record accounts
-for over half of each side's instructions. Cachegrind counts each byte cleared,
-so the table sizes strongly influence `Ir x`.
+## Decompressing in pieces
+
+`inflate 64K` and `inflate 4K` run `initInflater` and `feed` beside C zlib's
+`inflate`. Both decoders receive the same zlib streams in pieces of the named
+size and reuse an output buffer of that size. Each offers more input after
+consuming the current piece. C zlib uses `Z_NO_FLUSH` and resets its stream
+between records. Output is checked before timing and the timed loop counts
+bytes written without keeping them.
+
+`Whole x` divides nimDeflate's piece decode time by its whole-buffer `inflate`
+time for the same batch. That ratio sets the 64 KiB target at 1.2× for
+compressed data and 1.5× for `noise`, which uses stored blocks. The 4 KiB
+rows report the ratio without a target. `Time x` and `Ir x` compare the two
+piece decoders, and `outside %` uses the 1% reused-buffer limit.
 
 ## Compressing in pieces
 
