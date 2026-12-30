@@ -41,7 +41,9 @@ The rows where zlib gains by this:
   each time, a cost these rows leave out. It shows in time far more than in
   instructions.
 - In `inflate` and `gunzip`, zlib also gets a buffer of the exact decoded size,
-  while nimDeflate starts with an empty one and grows it up to the limit.
+  while nimDeflate grows its buffer without a `sizeHint`. On `text64` that
+  growth accounts for about 10% of nimDeflate's instructions in `inflate`
+  and 8% in `gunzip`.
 - In `inflateInto` and `gunzipInto`, both sides reuse one buffer, and the kept
   stream saves zlib little.
 
@@ -66,6 +68,17 @@ On a busy machine, rerun close ratios before reading them as changes.
 a one-batch run and reports the ratio as `Ir x`. Compare instruction counts on
 the same toolchain and input. Copy and clear instructions can contribute many
 counted iterations per machine instruction.
+
+`outside %` estimates the share of zlib's instruction count spent outside
+zlib. A third worker runs the same loop with stubs for reset and compression
+or decompression. The column gives 100 times that worker's count divided by
+the zlib worker's count. The benchmark names the row and exits with code 1
+if the share exceeds 1% for `inflateInto` or `gunzipInto` (reused buffer)
+or 2% for the other rows (fresh buffer).
+
+On the tiny compression rows, clearing one table per 128-byte record accounts
+for over half of each side's instructions. Cachegrind counts each byte cleared,
+so the table sizes strongly influence `Ir x`.
 
 ## Compressing in pieces
 
@@ -118,6 +131,7 @@ Run `nim bench -- --sizes` with Python 3.8 or newer to compare compression
 sizes at levels 1 to 6, 8 and 9. Each cell is 100 times nimDeflate's total bytes
 divided by Python zlib's total bytes over the same three fixed seeds. For both
 encoders, Python zlib must decode each stream to its original bytes.
+If `python3` is missing, the benchmark prints a message and exits with code 1.
 
 A total more than 0.5% larger than zlib's carries a mark. `+` means that it is
 within the limit accepted for that kind at that level. `*` is a miss: the total

@@ -63,6 +63,7 @@ const
   PieceGroups =
     [[Level1, Pieces1Large, Pieces1Small], [Level6, Pieces6Large, Pieces6Small]]
   GzipOps = {Gunzip, GunzipInto, Gzip}
+  ReuseBuffer = {Into, GunzipInto}
   Rounds = 10
   BenchDir = currentSourcePath.parentDir
 
@@ -161,28 +162,22 @@ proc zlibRecord(
   checkZlib(z.step(s, ZFinish), ZStreamEnd, context, &"record {i} finish")
   result = s.totalOut.int
 
-iterator zlibRecords(
-    batch: var Batch, z: var ZlibRow, op: Operation, context: string
-): tuple[output: ptr seq[byte], written: int] =
-  let records =
-    if Levels[op] != 0:
-      batch.raw
-    elif op in GzipOps:
-      batch.members
-    else:
-      batch.encoded
-  for i, record in records:
-    if op in {Into, GunzipInto}:
-      let written = z.zlibRecord(record, batch.buffer, context, i)
-      yield (addr batch.buffer, written)
-    else:
-      var output = newSeqUninit[byte](z.capacity)
-      let written = z.zlibRecord(record, output, context, i)
-      yield (addr output, written)
+proc zlibInput(batch: var Batch, op: Operation): ptr seq[string] =
+  if Levels[op] != 0:
+    result = addr batch.raw
+  elif op in GzipOps:
+    result = addr batch.members
+  else:
+    result = addr batch.encoded
 
 proc runZlib(batch: var Batch, z: var ZlibRow, op: Operation, context: string): int =
-  for item in batch.zlibRecords(z, op, context):
-    result += item.written
+  let records = batch.zlibInput(op)
+  for i in 0 ..< records[].len:
+    if op in ReuseBuffer:
+      result += z.zlibRecord(records[][i], batch.buffer, context, i)
+    else:
+      var output = newSeqUninit[byte](z.capacity)
+      result += z.zlibRecord(records[][i], output, context, i)
 
 proc load(path: string): seq[string] =
   let stream = openFileStream(path, fmRead)
@@ -332,8 +327,11 @@ proc nimOutput(batch: var Batch, op: Operation, context: string): seq[string] =
 proc zlibOutput(
     batch: var Batch, z: var ZlibRow, op: Operation, context: string
 ): seq[string] =
-  for item in batch.zlibRecords(z, op, context):
-    result.add toText(item.output[].toOpenArray(0, item.written - 1))
+  let records = batch.zlibInput(op)
+  var output = newSeqUninit[byte](z.capacity)
+  for i in 0 ..< records[].len:
+    let written = z.zlibRecord(records[][i], output, context, i)
+    result.add toText(output.toOpenArray(0, written - 1))
   if Levels[op] != 0:
     result = decoded(result, batch.raw, op, context)
 
@@ -404,6 +402,20 @@ proc instructions(valgrind, dir: string, op: Operation, side = "nim"): int64 =
         counts[reps] = parseBiggestInt(line.substr(9).strip())
   result = counts[1] - counts[0]
 
+proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
+  let
+    nimIr = instructions(valgrind, dir, op)
+    zlibIr = instructions(valgrind, dir, op, "zlib")
+    glueIr = instructions(valgrind, dir, op, "glue")
+    outside = 100 * glueIr / zlibIr
+    limit = if op in ReuseBuffer: 1 else: 2
+  if outside > limit.float:
+    raise newException(
+      CheckError,
+      &"check failed: {name} {$op}, outside zlib: {outside:.3f}% exceeds {limit}%",
+    )
+  result = &" {nimIr:>14} {zlibIr:>14} {nimIr / zlibIr:>7.3f} {outside:>9.3f}"
+
 proc meetsBar(op: Operation, tiny: bool, timeRatio, sizeRatio: float): bool =
   if Levels[op] == 0:
     result = timeRatio <= (if tiny: 1.0 else: 1.2)
@@ -464,10 +476,7 @@ proc row(batch: var Batch, dir, name, valgrind: string, op: Operation): bool =
     else:
       line.add " ".repeat(11)
   if valgrind.len != 0:
-    let
-      nimIr = instructions(valgrind, dir, op)
-      zlibIr = instructions(valgrind, dir, op, "zlib")
-    line.add &" {nimIr:>14} {zlibIr:>14} {nimIr / zlibIr:>7.3f}"
+    line.add instructionColumns(valgrind, dir, name, op)
   echo line
   result = not met
 
@@ -553,7 +562,7 @@ proc printHeader(withIr: bool) =
   when defined(zippy):
     header.add "  zippy ms    zippy B"
   if withIr:
-    header.add "         Nim Ir        zlib Ir    Ir x"
+    header.add "         Nim Ir        zlib Ir    Ir x outside %"
   echo header
 
 proc benchmark(wantIr: bool) =
@@ -594,14 +603,24 @@ proc sizeWorker(dir, level: string) =
   for i, packed in deflated(raw, range[0 .. 9](level.parseInt)):
     writeFile(dir / ("nim-" & $i), packed)
 
+proc glueReset(s: ptr ZStream): cint {.cdecl.} =
+  ZOk
+
+proc glueStep(s: ptr ZStream, flush: cint): cint {.cdecl.} =
+  s.totalOut = s.availOut
+  result = ZStreamEnd
+
 proc worker(dir: string, op: Operation, reps: int, side: string) =
   var batch = loadBatch(dir)
   var bytes = 0
-  if side == "zlib":
+  if side in ["zlib", "glue"]:
     loadZlib()
     let context = &"check failed: {$op}, zlib side"
     var z: ZlibRow
     z.initZlib(op, batch.buffer.len, context)
+    if side == "glue":
+      z.reset = glueReset
+      z.step = glueStep
     defer:
       discard z.finish(addr z.stream)
     for _ in 0 ..< reps:
@@ -619,6 +638,10 @@ when isMainModule:
     elif args.len == 3 and args[0] == "--size-worker":
       sizeWorker(args[1], args[2])
     elif args.len > 0 and args[0] == "--sizes":
+      if findExe("python3").len == 0:
+        raise newException(
+          CheckError, "The benchmark requires python3 to compare compression sizes."
+        )
       let p = startProcess(
         "python3",
         args =
