@@ -84,27 +84,7 @@ proc signature(entry: JsonNode): (string, string) =
       code = code[0 ..< pragma].strip
   result[0] = code
 
-proc commentInSource(source: seq[string], first: int): string =
-  ## The doc comment below the declaration that begins at line `first`. `nim jsondoc` (2.4.4) has none
-  ## for a routine that returns `lent` or `var` and whose body is one expression.
-  for i in first - 1 ..< source.high:
-    let line = source[i].strip
-    # A line no deeper than the first is the next declaration, whose comment is not this one's.
-    if i >= first and source[i].indentation <= source[first - 1].indentation and
-        not line.startsWith(")"):
-      return
-    if line.endsWith("="):
-      for next in source[i + 1 .. ^1]:
-        let text = next.strip
-        if not text.startsWith("##") or text.startsWith("##["):
-          break
-        result.add text[(if text.startsWith("## "): 3 else: 2) .. ^1] & "\n"
-      # Only line ends: the first line may be an indented list item.
-      return result.strip(chars = Newlines)
-
-proc section(
-    title: string, entries: seq[JsonNode], source: seq[string], missing: var seq[string]
-): string =
+proc section(title: string, entries: seq[JsonNode], missing: var seq[string]): string =
   if entries.len == 0:
     return
   result = "\n## " & title & "\n"
@@ -112,10 +92,7 @@ proc section(
     let (code, raises) = entry.signature
     let name = entry["name"].getStr.strip(chars = {'`'})
     result.add "\n### `" & name & "`\n\n```nim fragment\n" & code & "\n```\n"
-    var description = entry{"description"}.getStr
-    if description.isEmptyOrWhitespace and
-        entry["type"].getStr notin ["skType", "skConst"]:
-      description = source.commentInSource(entry["line"].getInt)
+    let description = entry{"description"}.getStr
     if description.isEmptyOrWhitespace:
       missing.add title & "." & name
     else:
@@ -125,7 +102,7 @@ proc section(
 
 proc apiText*(root: string): string =
   ## The text of docs/api.md for the project at `root`.
-  ## Raises `ValueError` listing any public symbols that lack doc comments.
+  ## Raises `ValueError` listing public symbols with no doc comment in `nim jsondoc` output.
   let main = root / "src" / Main.addFileExt("nim")
   let source = readFile(main)
   let public = source.exported
@@ -154,9 +131,10 @@ proc apiText*(root: string): string =
 
   result =
     "# " & Main & ": the API\n\nEverything `import " & Main &
-    "` gives you. Run `nim apidoc` to regenerate this page from the doc comments in `src/`.\n" &
-    "The public API is what `import " & Main & "` exposes, and the modules under `" &
-    Main & "/...` can change or move in any release.\n" &
+    "` gives you. Run `nim apidoc` with Nim 2.4 or newer to regenerate this page " &
+    "from the doc comments in `src/`.\n" & "The public API is what `import " & Main &
+    "` exposes, and the modules under `" & Main &
+    "/...` can change or move in any release.\n" &
     "For guides and examples, start at [index.md](index.md).\n"
 
   proc hasSymbol(path, name: string): bool =
@@ -186,16 +164,15 @@ proc apiText*(root: string): string =
       let whole = title in public.modules and name notin public.modules[title]
       if title == Main or whole or single(title, name):
         chosen.add entry
-    let file = root / "src" / title.addFileExt("nim")
-    let source =
-      if chosen.len > 0 and fileExists(file):
-        readFile(file).splitLines
-      else:
-        @[]
-    sections[title] = section(title, chosen, source, missing)
+    sections[title] = section(title, chosen, missing)
   if missing.len > 0:
     missing.sort
-    raise newException(ValueError, "Missing doc comments for:\n" & missing.join("\n"))
+    raise newException(
+      ValueError,
+      "Missing doc comments for:\n" & missing.join("\n") &
+        "\n`nim jsondoc` omits the doc comment when a routine returns `var` or `lent` " &
+        "and its body is a single expression, so use `result = ...` to restore the comment.",
+    )
   var titles = toSeq(sections.keys)
   titles.sort
   for title in titles:

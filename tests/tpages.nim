@@ -17,9 +17,6 @@
 ## Catching the fence's assertion under `nim asan` leaked the strings `blockKind`
 ## built (LeakSanitizer: 608 bytes in 8 objects). A Defect ends the program, so the
 ## check stays for an ordinary run and is left out when `nimDeflateSanitize` is defined.
-## Removing the `commentInSource` call made apiText report `first` and `steps` of the planted module as
-## undocumented. Removing its stop at the next declaration gave `bare` the comment of the routine below,
-## so apiText raised nothing for it. Stripping all of a comment's leading space lost a list's indentation.
 ## Removing the heading assertion made the missing-heading checks fail.
 ## Counting a trailing line end as its own line failed a README of exactly 150 lines.
 
@@ -188,52 +185,6 @@ proc checkExamples(root: string, pages: seq[string]) =
     if page == root / "README.md":
       doAssert number > 0, "README.md has no example"
 
-proc checkSourceComments() =
-  ## Comments `jsondoc` leaves out are read from the source, and only from below their own routine.
-  let root = createTempDir("tpages-apidoc-", "")
-  defer:
-    removeDir(root)
-  createDir(root / "src")
-  let main = root / "src" / "nimDeflate.nim"
-  const documented = """
-func first*(x: var seq[int]): var int =
-  ## Returns the first.
-  x[0]
-
-func steps*(
-    x: var seq[int]
-): var int =
-  ##   1. Takes the first.
-  ##   2. Returns it.
-  x[0]
-"""
-  writeFile(main, documented)
-  let page = apiText(root)
-  doAssert "\nReturns the first.\n\nRaises nothing.\n" in page, page
-  doAssert "\n  1. Takes the first.\n  2. Returns it.\n" in page, page
-
-  writeFile(
-    main,
-    documented & """
-
-func bare*(x: var seq[int]): var int = x[0]
-func next*(x: var seq[int]): var int =
-  ## Returns the next.
-  x[1]
-
-func boxed*(x: var seq[int]): var int =
-  ##[ A block comment is not read. ]##
-  x[0]
-""",
-  )
-  var message = ""
-  try:
-    discard apiText(root)
-  except ValueError as error:
-    message = error.msg
-  doAssert message == "Missing doc comments for:\nnimDeflate.bare\nnimDeflate.boxed",
-    message
-
 proc main*() =
   let root = currentSourcePath().parentDir.parentDir
   let readme = root / "README.md"
@@ -259,7 +210,6 @@ proc main*() =
   when (NimMajor, NimMinor) >= (2, 4) and not defined(windows):
     doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
       "docs/api.md is out of date: run `nim apidoc`"
-    checkSourceComments()
 
   # Catching AssertionDefect does not destroy blockKind's strings. `nim asan`
   # defines nimDeflateSanitize; an ordinary run still checks the refusal.
