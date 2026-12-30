@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.7.1"
+version       = "0.7.2"
 author        = "xrfez"
 description   = "Deflate, zlib and gzip in plain Nim: compress and decompress, safe on input that cannot be trusted"
 license       = "MIT"

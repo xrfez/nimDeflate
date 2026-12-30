@@ -60,7 +60,7 @@ Requires Nim 2.2.0 or newer.
 
 In a project's nimble file:
 
-    requires "https://github.com/xrfez/nimDeflate >= 0.7.1"
+    requires "https://github.com/xrfez/nimDeflate >= 0.7.2"
 
 Before 1.0 a new version [may change calls](docs/stability.md); the [changelog](CHANGELOG.md)
 says how.

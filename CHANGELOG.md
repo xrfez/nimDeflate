@@ -1,36 +1,61 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 (2026-12-30)
 
-- Compressing takes fewer instructions than in 0.7.1: on text about 40% fewer at level 1, 20%
-  at level 3 and 7% at level 6. Data that does not compress takes about 60% fewer at levels 1
-  to 3 and 7% fewer at level 6.
-- Compressing 128 bytes takes about a third fewer instructions than in 0.7.1, at levels 1, 6
-  and 9 alike. The whole-buffer calls now keep smaller tables for inputs up to 65,536 bytes.
+**Faster**
+
+Time on an AMD EPYC 7763, 0.7.1 against this release
+([all figures](bench/README.md#speed-measured)):
+
+| Work | 0.7.1 ms | 0.7.2 ms |
+| --- | ---: | ---: |
+| compress 2 MiB of text, level 1 | 32.2 | 16.7 |
+| compress 64 KiB of text, level 1 | 1.02 | 0.52 |
+| compress 1 MiB of random bytes, level 1 | 33.3 | 13.8 |
+| compress 4 MiB of zeros, level 6 | 18.8 | 8.1 |
+| unpack 20,000 records of 128 bytes | 61.0 | 48.7 |
+| the same with a new `Inflater` each | 105.9 | 80.3 |
+
+- Text at level 6 takes about 3% less time; level 9 and unpacking large text take the same.
+- Compressing takes fewer instructions: on text about 40% fewer at level 1, 20% at level 3 and
+  7% at level 6; data that does not compress about 60% fewer at levels 1 to 3 and 7% fewer at
+  level 6.
+- Compressing 128 bytes takes about a third fewer instructions at levels 1, 6 and 9 alike: the
+  whole-buffer calls now keep smaller tables for inputs up to 65,536 bytes.
+- Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a fifth
+  fewer, a new `Inflater` with `feed` more than a third fewer. Text of 64 KiB takes 4% fewer
+  with `inflateInto`.
+
+**What changes for you**
+
 - Compressed bytes change at levels 1 to 3; those of levels 4 to 9 are the ones of 0.7.1.
   Level 1 remembers only the first and the last byte of a match longer than 4 bytes: text comes
   out about 4% larger than in 0.7.1, still 2% smaller than zlib's. The size of other data at
   level 1 changes by up to 12% either way, and none measured is more than 0.33% larger than
   zlib's. Levels 2 and 3 now index the first position of long runs, and levels 1 to 3 search
   data that does not compress in steps of up to 17 bytes.
+- The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
+  that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.
+
+**Fixed**
+
+- On Nim 2.2, the whole-buffer calls (`deflate`, `deflateRaw`, `gzip` and their `add...` forms)
+  in a `const` could stop with `cannot 'importc' variable at compile time; c_memcpy`.
+
+**Guides and tests**
+
+- New guides: [read a .gz file line by line](docs/guide/gz-lines.md),
+  [compress WebSocket messages](docs/guide/websocket.md) (`permessage-deflate`),
+  [decode a whole HTTP body](docs/guide/http.md) and
+  [send a gzip response](docs/guide/http-response.md).
+- The large-file guide examples take file names from the command line and no longer write
+  samples.
 - The tests now also run with `--mm:arc`, `--mm:atomicArc` and `--mm:refc`, and built for
   `x86-64-v3`. With `--mm:refc`, `inflate`, `inflateRaw` and `gunzip` do not compile in a
   `const`, and a running `Deflater` has to be copied into a `var`, not a `let`
   ([limits](docs/limits.md#systems-and-nim-versions)).
-- The large-file guide examples take file names from the command line and no longer write samples.
-- The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
-  that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.
-- Added guides for decoding a whole HTTP body and sending a gzip response.
 - More than 4 GiB in one stream has now been tried with the calls that work in pieces, on
   64-bit Linux.
-- New guide: [read a .gz file line by line](docs/guide/gz-lines.md).
-- New guide: [compress WebSocket messages](docs/guide/websocket.md) (`permessage-deflate`).
-- Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a fifth
-  fewer, and a new `Inflater` with `feed` more than a third fewer. Text of 64 KiB takes 4%
-  fewer with `inflateInto`.
-- Fixed: on Nim 2.2, the whole-buffer calls (`deflate`, `deflateRaw`, `gzip` and their
-  `add...` forms) in a `const` could stop with
-  `cannot 'importc' variable at compile time; c_memcpy`.
 
 ## 0.7.1 (2026-12-29)
 
