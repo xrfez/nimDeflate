@@ -48,8 +48,10 @@ proc pack(source, target: string) =
     copyCompressed(src, dst)
   moveFile(part, target)
 
-if paramCount() != 2:
+if paramCount() == 0:
   echo "Usage: pack source target.gz"
+elif paramCount() != 2:
+  quit("Usage: pack source target.gz", QuitFailure)
 else:
   try:
     pack(paramStr(1), paramStr(2))
@@ -58,6 +60,7 @@ else:
 ```
 
 The program writes to `.part`, gives it the target name once complete, and removes it on failure.
+A killed run leaves its `.part`; delete it before you try again.
 Passing `final` too early or skipping input after `fsNeedOutput` can produce a valid, shorter
 stream. Compare `used` at `fsDone` with the bytes you read or with the input length if known.
 

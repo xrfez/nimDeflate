@@ -54,8 +54,10 @@ proc unpack(packed, target: string) =
       raise newException(IOError, packed & ": " & describe(status) & " (" & $status & ")")
   moveFile(part, target)
 
-if paramCount() != 2:
+if paramCount() == 0:
   echo "Usage: unpack source.gz target"
+elif paramCount() != 2:
+  quit("Usage: unpack source.gz target", QuitFailure)
 else:
   try:
     unpack(paramStr(1), paramStr(2))
@@ -96,9 +98,11 @@ a size the input claims.
 
 ### Output is unverified until the end
 
-`feed` can write bytes before it checks their checksum. The program writes to `.part`,
-gives it the target name after `isOk`, and removes it on failure. `status` is `isTruncated`
-until `state` is `fsDone`. `ok(r)` is true only for a finished stream with `isOk`.
+`feed` can write bytes before it checks their checksum. Do not use them before the status is
+`isOk` or `isTrailing`. The program writes to `.part`, gives it the target name after `isOk`,
+and removes it on failure. A killed run leaves its `.part`; delete it before you try again.
+`status` is `isTruncated` until `state` is `fsDone`. `ok(r)` is true only for a finished stream
+with `isOk`.
 
 ### A connection that stays open
 
