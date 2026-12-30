@@ -206,7 +206,7 @@ proc readClLengths(s: var BlockState, src: openArray[byte]): Step =
       return bsNeedInput
     s.clLengths[ClOrder[s.lengthIndex]] = bits.uint8
     inc s.lengthIndex
-  if s.lit.build(s.clLengths, false):
+  if s.lit.build(s.clLengths, csLengths):
     s.lengthIndex = 0
     s.phase = bpLengths
     result = bsContinue
@@ -214,12 +214,11 @@ proc readClLengths(s: var BlockState, src: openArray[byte]): Step =
     result = s.finish(isBadTable)
 
 proc buildTables(s: var BlockState): Step =
-  if s.lengths[256] == 0 or not s.lit.build(s.lengths.toOpenArray(0, s.hlit - 1), true) or
-      not s.dist.build(s.lengths.toOpenArray(s.hlit, s.hlit + s.hdist - 1), true):
+  if s.lengths[256] == 0 or
+      not s.lit.build(s.lengths.toOpenArray(0, s.hlit - 1), csLiterals) or
+      not s.dist.build(s.lengths.toOpenArray(s.hlit, s.hlit + s.hdist - 1), csDistances):
     result = s.finish(isBadTable)
   else:
-    s.lit.buildWide(false)
-    s.dist.buildWide(true)
     s.phase = bpSymbol
     result = bsContinue
 

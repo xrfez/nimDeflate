@@ -250,7 +250,7 @@ proc readDynamic(
       return isTruncated
     cl[ClOrder[i]] = v.uint8
   var clh {.noinit.}: Huff
-  if not clh.build(cl, false):
+  if not clh.build(cl, csLengths):
     return isBadTable
   var lens: array[286 + 30, uint8]
   let total = hlit + hdist
@@ -290,11 +290,9 @@ proc readDynamic(
       idx += rep
   if lens[256] == 0:
     return isBadTable
-  if not lit.build(lens.toOpenArray(0, hlit - 1), true) or
-      not dist.build(lens.toOpenArray(hlit, total - 1), true):
+  if not lit.build(lens.toOpenArray(0, hlit - 1), csLiterals) or
+      not dist.build(lens.toOpenArray(hlit, total - 1), csDistances):
     return isBadTable
-  lit.buildWide(false)
-  dist.buildWide(true)
   result = isOk
 
 func storedRun(src: openArray[byte], pos, held, room: int, final: bool): int =

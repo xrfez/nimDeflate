@@ -11,8 +11,9 @@
   64-bit Linux.
 - New guide: [read a .gz file line by line](docs/guide/gz-lines.md).
 - New guide: [compress WebSocket messages](docs/guide/websocket.md) (`permessage-deflate`).
-- Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a tenth
-  fewer, and a new `Inflater` with `feed` more than a third fewer.
+- Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a fifth
+  fewer, and a new `Inflater` with `feed` more than a third fewer. Text of 64 KiB takes 4%
+  fewer with `inflateInto`.
 
 ## 0.7.1 (2026-12-29)
 

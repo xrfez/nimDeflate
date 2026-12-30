@@ -4,24 +4,28 @@
 ## count of bits in hand. The other checks of the decoder are in `tinflate`.
 ##
 ## The first-level tables hold as many entries as the longest code needs. With their size
-## not capped at 10 bits, `index 1024 not in 0 .. 1023` in `tinflate` and `ttables`. With all
-## 1024 entries filled under the right mask in `build` or `buildWide`, `ttables` failed "build
-## filled past the mask" or "buildWide filled past the mask". With `SymbolBits` one bit
+## not capped at 10 bits, `index 1024 not in 0 .. 1023` in `tinflate` and `ttables`. With
+## entries past the right mask written or cleared in `build`, `ttables` failed "fast filled
+## past the mask" or "wide filled past the mask". With `SymbolBits` one bit
 ## smaller, `longestSymbols` (`ttables`) failed: `isTruncated` against the `isOk` of the reference.
 ## `rd.cnt < n - 1` in `getBits` or `rd.cnt < 6` in `readDynamic` failed `tinflate` alike.
 ##
-## `build` clears no table: it sets what a lookup reaches, and under `nim asan` it first
-## fills the table with wrong entries (taken out, "build filled past the mask" fails there).
-## Thirteen faults, each planted alone. An ordinary run fails `reusedTables` here for six:
-## `build` without `reset h.count`, the loop that clears `fast`, `h.fast[0] = 0` or
-## `h.mask = 0`, with a mask of 1023 whatever the set, `buildWide` one entry short. It
-## fails an expected `isBadCode` of `tinflate` without `h.sparse = true`. For that mask in
-## `decodeSym`, as `litMask` and as `distMask`, and for a block refused when
-## `fast[mask + 1]` is not 0 after the literal or the code-length table, it fails
-## `roundTrip` of `tinflate` (in the decoder in pieces: tpieceblocks alone). `nim asan`
-## does not compile the first, misses `h.sparse` (the wrong entry is right there), and
-## fails `sameResults` (both files call it), `roundTrip` or "distance mask is not its longest
-## code" (here) for ten; the read in pieces fails tpieces, tpieceblocks and tpiecegzip.
+## `build` clears a table only where no code writes an entry that a lookup reaches, and under
+## `nim asan` it first fills the table with wrong entries (taken out, "wide filled past the
+## mask" fails there).
+##
+## Faults, each planted alone. An ordinary run fails `reusedTables` here for `build` without
+## `reset h.count`, without the clearing (of `fast`, of `wide`, or for either half of its
+## condition), without `h.fast[0] = 0`, `h.wide[0] = 0` or `h.mask = 0`, with a mask of 1023
+## whatever the set or one bit too large, and with `wide` one entry short. It fails
+## `sameResults` with entries of `wide` one bit longer than their codes, and an expected
+## `isBadCode` of `tinflate` without `h.sparse = true`. For a mask of 1023 in `decodeSym`, as
+## `litMask` and as `distMask`, and for a block refused when `fast[mask + 1]` is not 0 after
+## the literal or the code-length table, it fails `roundTrip` of `tinflate` (in the decoder
+## in pieces: tpieces and tpieceblocks). `nim asan` does not compile the first, misses `h.sparse`
+## (the wrong entry is right there), and fails `sameResults` (both files call it),
+## `roundTrip` or "distance mask is not its longest code" (here) for the others; the read in
+## pieces fails tpieces, tpieceblocks and tpiecegzip.
 
 import std/[assertions, sequtils]
 import nimDeflate/hufftables
@@ -79,21 +83,20 @@ proc chainStream(
   result =
     (raw: w.finish(), litLongest: longestCode(lens), distLongest: longestCode(distLens))
 
+proc checkUnfilled(h: Huff, fast: uint16, wide: uint32) =
+  ## The entries past the mask of a table just built hold what they held before, `fast`
+  ## and `wide`, or in the sanitizer build the wrong entries that `build` starts from.
+  const sanitized = defined(nimDeflateSanitize)
+  for j in h.mask.int + 1 ..< h.fast.len:
+    doAssert h.fast[j] == (if sanitized: 1'u16 else: fast), "fast filled past the mask"
+    doAssert h.wide[j] == (if sanitized: 0xAA0101'u32 else: wide),
+      "wide filled past the mask"
+
 proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
   ## Decodes the dynamic block `raw` with every table entry that `build` left unfilled
   ## overwritten by a valid one of one bit: the output shows if one is ever read.
   ## The longest codes are the generator's, not the decoder's masks: a table filled out
   ## to 10 bits would otherwise poison nothing and still pass.
-  proc checkUnfilled(h: var Huff, isDist: bool) =
-    const sanitized = defined(nimDeflateSanitize) # `build` starts from wrong entries
-    for j in h.mask.int + 1 ..< h.fast.len:
-      doAssert h.fast[j] == (if sanitized: 1 else: 0), "build filled past the mask"
-      h.fast[j] = 1 # a valid code so an extra iteration of buildWide leaves a trace
-    h.buildWide(isDist)
-    for j in h.mask.int + 1 ..< h.wide.len:
-      doAssert h.wide[j] == (if sanitized: 0xAA0101 else: 0),
-        "buildWide filled past the mask"
-
   var rd = Reader()
   var lit, dist: Huff
   var header: int
@@ -103,8 +106,8 @@ proc poisoned(raw, want: openArray[byte], litLongest, distLongest: int) =
     "literal mask is not its longest code"
   doAssert dist.mask.int == (1 shl min(distLongest, 10)) - 1,
     "distance mask is not its longest code"
-  checkUnfilled(lit, false)
-  checkUnfilled(dist, true)
+  lit.checkUnfilled(0, 0)
+  dist.checkUnfilled(0, 0)
   for j in lit.mask.int + 1 ..< lit.fast.len:
     lit.fast[j] = (90 shl 4) or 1
     lit.wide[j] = (90 shl 16) or KindLiteral or 1
@@ -127,7 +130,7 @@ proc reusedTables() =
     "no code": @[0, 0, 0],
   }
   for (name, lens) in sets:
-    for isDist in [false, true]:
+    for codeSet in [csLiterals, csDistances]:
       var fresh = Huff()
       var used = Huff(mask: 1023, sparse: lens.countIt(it > 0) > 1)
       for entry in used.count.mitems:
@@ -138,10 +141,9 @@ proc reusedTables() =
         used.fast[j] = 1
         used.wide[j] = 1
       let bytes = lens.mapIt(it.uint8)
-      doAssert fresh.build(bytes, true), name & ": a new table is refused"
-      doAssert used.build(bytes, true), name & ": a used table is refused"
-      fresh.buildWide(isDist)
-      used.buildWide(isDist)
+      doAssert fresh.build(bytes, codeSet), name & ": a new table is refused"
+      doAssert used.build(bytes, codeSet), name & ": a used table is refused"
+      used.checkUnfilled(1, 1)
       let last = fresh.mask.int
       let codes = lens.countIt(it > 0)
       doAssert used.mask == fresh.mask, name & ": mask differs in a used table"

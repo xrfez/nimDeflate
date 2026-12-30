@@ -9,18 +9,25 @@ const
   KindLiteral* = 0x100'u32
   KindLength* = 0x200'u32
 
-type Huff* = object ## The lookup tables for one Huffman code set.
-  count*: array[MaxBits + 1, uint16] ## how many codes there are of each length
-  symbol*: array[288, uint16]
-    ## the symbols that have a code, in order of code length. Only as many entries
-    ## as there are codes are set.
-  mask*: uint64
-    ## the bits that index `fast` and `wide`: as many as the longest code has,
-    ## `FastBits` at most, none without a code. Only the entries up to `mask` are
-    ## filled. Every lookup is masked with it, so the others are never read.
-  fast*: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
-  sparse*: bool ## no code, or one code of one bit: any other pattern is invalid
-  wide*: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
+type
+  CodeSet* = enum ## Which of a dynamic block's three code sets a table is for.
+    csLengths ## the code lengths of the other two
+    csLiterals ## literals, match lengths and the end of block
+    csDistances
+
+  Huff* = object ## The lookup tables for one Huffman code set.
+    count*: array[MaxBits + 1, uint16] ## how many codes there are of each length
+    symbol*: array[288, uint16]
+      ## the symbols that have a code, in order of code length. Only as many entries
+      ## as there are codes are set.
+    mask*: uint64
+      ## the bits that index `fast` and `wide`: as many as the longest code has,
+      ## `FastBits` at most, none without a code. Only the entries up to `mask` are
+      ## filled. Every lookup is masked with it, so the others are never read.
+    fast*: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
+    sparse*: bool ## no code, or one code of one bit: any other pattern is invalid
+    wide*: array[1 shl FastBits, uint32]
+      ## for the fast loop, see `wideEntry`. Not set in a table for `csLengths`.
 
 const
   LenBase* = [
@@ -43,7 +50,7 @@ const
 when defined(nimDeflateSanitize):
   proc fillWrong(h: var Huff) =
     # The sanitizer run alone starts every table from wrong entries, each one valid to
-    # read: a lookup of an entry that `build` and `buildWide` did not set then gives a
+    # read: a lookup of an entry that `build` did not set then gives a
     # wrong result nearly always (symbol 0 in one bit is right by chance in a few small
     # codes), which the tests see, in any block and in either decoder.
     for entry in h.count.mitems:
@@ -56,10 +63,37 @@ when defined(nimDeflateSanitize):
     h.mask = 1023
     h.sparse = true
 
-proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} =
+func reversedCodes(): array[1 shl FastBits, uint16] =
+  for code in 0 ..< result.len:
+    result[code] = reverseBits(code.uint16) shr (16 - FastBits)
+
+const Reversed = reversedCodes()
+  ## each code of `FastBits` bits with its first bit last, as the stream holds it. A
+  ## shorter code's bits are the upper ones of its entry.
+
+func wideEntry(sym, length: int, codes: CodeSet): uint32 {.inline.} =
+  ## The entry of `wide` for a code of `length` bits, so that the fast loop needs one
+  ## lookup for a symbol and what it means. Bits 0 to 3: the code's length; 4 to 7: the
+  ## extra bits; 8 and 9: the kind (a literal, a match length; for a distance not used);
+  ## 16 to 31: the literal, or the base length or distance.
+  ## An entry of 0 is a pattern the fast loop leaves to the careful loop: no code of
+  ## this table, a long code, the end of block or a symbol that has no meaning.
+  result = 0
+  if codes == csDistances:
+    if sym < DistBase.len:
+      result =
+        length.uint32 or (DistExtra[sym].uint32 shl 4) or (DistBase[sym].uint32 shl 16)
+  elif sym < 256:
+    result = length.uint32 or KindLiteral or (sym.uint32 shl 16)
+  elif sym >= 257 and sym - 257 < LenBase.len:
+    result =
+      length.uint32 or (LenExtra[sym - 257].uint32 shl 4) or KindLength or
+      (LenBase[sym - 257].uint32 shl 16)
+
+proc build*(h: var Huff, lens: openArray[uint8], codes: CodeSet): bool {.inline.} =
   ## Builds the decoding tables for the code lengths `lens`. False when the set
-  ## is over-subscribed or incomplete; `single` lets one code of one bit pass
-  ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
+  ## is over-subscribed or incomplete, but for one code of one bit: the distance code of
+  ## RFC 1951 or a lone end of block. For the code lengths that is refused as well.
   ## What `h` held before does not matter, so it may be uninitialised. After false it
   ## must not be used.
   when defined(nimDeflateSanitize):
@@ -76,13 +110,15 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
     h.sparse = true
     h.mask = 0
     h.fast[0] = 0
+    h.wide[0] = 0
     return true
   var left = 1
   for l in 1 .. MaxBits:
     left = left * 2 - h.count[l].int
     if left < 0:
       return false
-  if left > 0 and not (single and lens.len - h.count[0].int == 1 and h.count[1] == 1):
+  let single = lens.len - h.count[0].int == 1 and h.count[1] == 1
+  if left > 0 and (codes == csLengths or not single):
     return false
   h.sparse = left > 0
   var longest = MaxBits
@@ -90,8 +126,12 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
     dec longest
   let size = 1 shl min(longest, FastBits)
   h.mask = uint64(size - 1)
-  for j in 0 ..< size:
-    h.fast[j] = 0
+  # The codes of a complete set take every pattern. Only a set with a gap, or with codes
+  # too long for this level, leaves entries that no code writes.
+  if h.sparse or longest > FastBits:
+    for j in 0 ..< size:
+      h.fast[j] = 0
+      h.wide[j] = 0
   var offs: array[MaxBits + 2, int]
   var next: array[MaxBits + 2, int] # the first canonical code of each length
   var code = 0
@@ -107,50 +147,26 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
       let c = next[l]
       inc next[l]
       if l <= FastBits:
-        let rev = int(reverseBits(c.uint16) shr (16 - l))
-        let entry = (sym shl 4) or l
-        var j = rev
+        let entry = uint16((sym shl 4) or l)
+        let wide = wideEntry(sym, l, codes)
+        var j = Reversed[c].int shr (FastBits - l)
         while j < size:
-          h.fast[j] = entry.uint16
+          h.fast[j] = entry
+          if codes != csLengths:
+            h.wide[j] = wide
           j += 1 shl l
   result = true
-
-proc buildWide*(h: var Huff, isDist: bool) =
-  ## Fills `wide` from `fast`, one 32-bit entry per first-level pattern, so that the fast
-  ## loop needs one lookup for a symbol and what it means. Bits 0 to 3: the code's
-  ## length; 4 to 7: the extra bits; 8 and 9: the kind (a literal, a match length;
-  ## for a distance not used); 16 to 31: the literal, or the base length or distance.
-  ## An entry of 0 is a pattern the fast loop leaves to the careful loop: no code of
-  ## this table, a long code, the end of block or a symbol that has no meaning.
-  for j in 0 .. h.mask.int:
-    let e = h.fast[j].int
-    var w = 0'u32
-    if e != 0:
-      let l = (e and 15).uint32
-      let sym = e shr 4
-      if isDist:
-        if sym < DistBase.len:
-          w = l or (DistExtra[sym].uint32 shl 4) or (DistBase[sym].uint32 shl 16)
-      elif sym < 256:
-        w = l or KindLiteral or (sym.uint32 shl 16)
-      elif sym >= 257 and sym - 257 < LenBase.len:
-        w =
-          l or (LenExtra[sym - 257].uint32 shl 4) or KindLength or
-          (LenBase[sym - 257].uint32 shl 16)
-    h.wide[j] = w
 
 func fixedSets(): (Huff, Huff) =
   var lens: array[288, uint8]
   for i in 0 ..< 288:
     lens[i] = (if i < 144: 8'u8 elif i < 256: 9 elif i < 280: 7 else: 8)
-  doAssert result[0].build(lens, false)
-  result[0].buildWide(false)
+  doAssert result[0].build(lens, csLiterals)
   # 32 codes of 5 bits, complete; symbols 30 and 31 are refused when they come up
   var dl32: array[32, uint8]
   for i in 0 ..< 32:
     dl32[i] = 5
-  doAssert result[1].build(dl32, false)
-  result[1].buildWide(true)
+  doAssert result[1].build(dl32, csDistances)
 
 const
   FixedSets = fixedSets() ## built once, at compile time
