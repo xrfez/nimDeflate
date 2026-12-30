@@ -5,8 +5,8 @@ From the checkout root, run `nim bench` with Python 3.9 or newer available as
 (`libz.so.1` on Linux, `libz.1.dylib` or `libz.dylib` on macOS, `zlib1.dll` or
 `zlib.dll` on Windows).
 With Valgrind installed, `--ir` adds Cachegrind instruction counts for both sides.
-The optional zippy and qippy columns show times and compressed sizes at each
-package's own defaults for readers choosing a library.
+The optional zippy and qippy columns show times and compressed sizes, with each
+package at the level the row names, for readers choosing a library.
 
 ```sh
 nim bench

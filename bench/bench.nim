@@ -226,7 +226,7 @@ when defined(zippy) or defined(qippy):
           bytes += codec.uncompress(record, format).len
       else:
         for record in batch.raw:
-          bytes += codec.compress(record, dataFormat = format).len
+          bytes += codec.compress(record, Levels[op], format).len
       bytes
 
 proc toText(bytes: openArray[byte]): string =
@@ -347,7 +347,7 @@ when defined(zippy) or defined(qippy):
           output.add codec.uncompress(record, format)
       else:
         for record in batch.raw:
-          let packed = codec.compress(record, dataFormat = format)
+          let packed = codec.compress(record, Levels[op], format)
           output.add codec.uncompress(packed, format)
     except CatchableError as error:
       raise newException(CheckError, context & ": " & error.msg)
