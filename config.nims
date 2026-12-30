@@ -202,6 +202,11 @@ task bench, "Compare deflate and inflate with C zlib":
       if sizes or arg == "--ir":
         args.add " " & quoteShell(arg)
       elif arg != "--":
+        if arg == "-d:avx2":
+          if hostCPU != "amd64":
+            echo "The AVX2 benchmark requires an x86-64-v3 CPU."
+            return
+          flags.add " --passC:-march=x86-64-v3"
         flags.add " " & quoteShell(arg)
     elif arg == "bench":
       seen = true
