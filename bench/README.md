@@ -60,13 +60,17 @@ Before timing a row, the benchmark checks each side's output against the
 original records, including length and decode status. A failed check exits
 with code 1 and names the row, side and cause. Completed rows stay in the output.
 
-Times are milliseconds per batch. Each row discards a warmup and takes the
-fastest of ten rounds per implementation. nimDeflate and C zlib take turns
-in the same process. `Time x` divides nimDeflate's time by C zlib's. For the
+Times are milliseconds for one pass over a batch. Each timed sample repeats the
+pass for about 20 ms, as often for one implementation of a row in every round.
+Each row discards a warmup and keeps ten rounds per implementation, with
+nimDeflate and C zlib taking turns in the same process. The time columns show the
+fastest round. `Time x` divides nimDeflate's fastest by C zlib's and `Med x` its
+median by C zlib's. For the
 whole-buffer rows, the target allows up to 1.2× for
 decode (1.0× for tiny parity) and up to 1.5× in time and 1.005× in output size
-for encode. A time ratio within 0.1 of its target in either direction reads
-`not decided` after a single run.
+for encode. A row is `met` when both ratios are within its time target and
+`missed` when both are over it. When they lie on different sides it reads
+`not decided`.
 The size limit is exact, and exceeding it marks the row `missed`. The line
 below each table counts misses, which leave the exit code unchanged. A failed
 correctness or instruction-count check, including a missing count, fails the run.
@@ -95,7 +99,7 @@ between records. Output is checked before timing and the timed loop counts
 bytes written without keeping them.
 
 `Whole x` divides nimDeflate's piece decode time by its whole-buffer `inflate`
-time for the same batch. That ratio sets the 64 KiB target at 1.2× for
+time for the same batch, and the `Med x` beside it does so with the medians. That ratio sets the 64 KiB target at 1.2× for
 compressed data and 1.5× for `noise`, which uses stored blocks. The 4 KiB
 rows report the ratio without a target. `Time x` and `Ir x` compare the two
 piece decoders, and `outside %` uses the 1% reused-buffer limit.
@@ -108,8 +112,9 @@ at a time, the rows marked `4K` 4 KiB at a time. The input lies in memory and th
 buffer is reused, so no file is read or written. Before the timing, each stream must
 decode to its original and have the bytes of `deflate`.
 
-The three ways take turns in each round, and `Time x` divides the time in pieces by that
-of the whole-buffer call. The target is 1.1× with 64 KiB, or 1.5× for zeros, which come
+The three ways take turns in each round. `Time x` divides the time in pieces by that of
+the whole-buffer call, and `Med x` does the same with the medians. The target is 1.1× with
+64 KiB, or 1.5× for zeros, which come
 out almost empty. With 4 KiB there is none. A line under the table counts the misses.
 `--ir` adds the instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
 
@@ -126,24 +131,24 @@ The figures below were measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 
 the end. Read the times as rough. The instruction counts do not depend on
 the load.
 
-| Input | Row | Pieces ms | Whole ms | Time x | Target | Ir x |
-| --- | --- | ---: | ---: | ---: | --- | ---: |
-| text | pieces-1 | 30.431 | 31.977 | 0.952 | met | 1.025 |
-| text | pieces-1 4K | 31.590 | 31.977 | 0.988 | none | 1.018 |
-| text | pieces-6 | 182.906 | 185.965 | 0.984 | met | 1.007 |
-| text | pieces-6 4K | 184.312 | 185.965 | 0.991 | none | 1.005 |
-| floats | pieces-1 | 188.786 | 191.982 | 0.983 | met | 1.013 |
-| floats | pieces-1 4K | 190.581 | 191.982 | 0.993 | none | 1.008 |
-| floats | pieces-6 | 208.849 | 203.369 | 1.027 | not decided | 1.012 |
-| floats | pieces-6 4K | 214.881 | 203.369 | 1.057 | none | 1.007 |
-| noise | pieces-1 | 43.009 | 41.165 | 1.045 | not decided | 1.011 |
-| noise | pieces-1 4K | 43.368 | 41.165 | 1.053 | none | 1.005 |
-| noise | pieces-6 | 42.447 | 40.069 | 1.059 | not decided | 1.011 |
-| noise | pieces-6 4K | 39.305 | 40.069 | 0.981 | none | 1.005 |
-| zeros | pieces-1 | 4.665 | 3.938 | 1.185 | met | 1.356 |
-| zeros | pieces-1 4K | 5.367 | 3.938 | 1.363 | none | 1.291 |
-| zeros | pieces-6 | 22.878 | 22.712 | 1.007 | met | 1.072 |
-| zeros | pieces-6 4K | 20.377 | 22.712 | 0.897 | none | 1.059 |
+| Input | Row | Pieces ms | Whole ms | Time x | Ir x |
+| --- | --- | ---: | ---: | ---: | ---: |
+| text | pieces-1 | 30.431 | 31.977 | 0.952 | 1.025 |
+| text | pieces-1 4K | 31.590 | 31.977 | 0.988 | 1.018 |
+| text | pieces-6 | 182.906 | 185.965 | 0.984 | 1.007 |
+| text | pieces-6 4K | 184.312 | 185.965 | 0.991 | 1.005 |
+| floats | pieces-1 | 188.786 | 191.982 | 0.983 | 1.013 |
+| floats | pieces-1 4K | 190.581 | 191.982 | 0.993 | 1.008 |
+| floats | pieces-6 | 208.849 | 203.369 | 1.027 | 1.012 |
+| floats | pieces-6 4K | 214.881 | 203.369 | 1.057 | 1.007 |
+| noise | pieces-1 | 43.009 | 41.165 | 1.045 | 1.011 |
+| noise | pieces-1 4K | 43.368 | 41.165 | 1.053 | 1.005 |
+| noise | pieces-6 | 42.447 | 40.069 | 1.059 | 1.011 |
+| noise | pieces-6 4K | 39.305 | 40.069 | 0.981 | 1.005 |
+| zeros | pieces-1 | 4.665 | 3.938 | 1.185 | 1.356 |
+| zeros | pieces-1 4K | 5.367 | 3.938 | 1.363 | 1.291 |
+| zeros | pieces-6 | 22.878 | 22.712 | 1.007 | 1.072 |
+| zeros | pieces-6 4K | 20.377 | 22.712 | 0.897 | 1.059 |
 
 ## Compression sizes by input kind
 
