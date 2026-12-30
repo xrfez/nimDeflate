@@ -9,6 +9,7 @@
 - More than 4 GiB in one stream has now been tried with the calls that work in pieces, on
   64-bit Linux.
 - New guide: [read a .gz file line by line](docs/guide/gz-lines.md).
+- New guide: [compress WebSocket messages](docs/guide/websocket.md) (`permessage-deflate`).
 
 ## 0.7.1 (2026-12-29)
 
