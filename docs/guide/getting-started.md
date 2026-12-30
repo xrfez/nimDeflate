@@ -1,6 +1,7 @@
 # Getting started
 
-Follow the [installation and round-trip example](../../README.md#install) in the README.
+[Install the package](../../README.md#install), then run the example at the
+[top of the README](../../README.md): it compresses a few bytes and reads them back under a limit.
 
 Choose the call that matches your input and the amount of output you can accept.
 
