@@ -5,6 +5,9 @@ import nimDeflate
 from nimDeflate/deflate {.all.} import encodeBlocks
 
 proc check*(data: seq[byte], level: int): seq[byte] =
+  ## Returns the zlib stream of `data` at `level` after checking it: its flag byte, a
+  ## decode back to `data` with status `isOk` that uses every byte, the same bytes on a
+  ## second run, and the stored size as a bound. Level 0 must store.
   result = deflate(data, level)
   doAssert result[1].ord == [1, 1, 94, 94, 94, 94, 156, 218, 218, 218][level],
     "level " & $level & " flag byte " & $result[1].ord
@@ -21,6 +24,8 @@ proc check*(data: seq[byte], level: int): seq[byte] =
       "level zero must store"
 
 template checkAppends*(append, packed, data, level: untyped) =
+  ## Checks that `append` adds `packed` to an empty target and after a prefix, for a
+  ## `seq[byte]` and for a `string` holding the same bytes.
   var emptyBytes: seq[byte] = @[]
   append(emptyBytes, data, level)
   doAssert emptyBytes == packed, "append to empty byte sequence"
@@ -40,6 +45,9 @@ template checkAppends*(append, packed, data, level: untyped) =
   doAssert prefixedText == "\x00\xFFA" & text, "append must preserve string prefix"
 
 proc checkRaw*(data, wrapped: seq[byte], level: int) =
+  ## Checks that the raw stream of `data` at `level` is `wrapped` without its 2-byte zlib
+  ## header and 4-byte trailer, that `inflateRaw` decodes it to `data` using all of it, and
+  ## that `addDeflateRaw` appends it as `checkAppends` expects.
   let raw: seq[byte] = deflateRaw(data, level)
   doAssert raw == wrapped[2 ..< wrapped.len - 4], "raw stream differs from zlib payload"
   let decoded = inflateRaw(raw, limit = data.len)

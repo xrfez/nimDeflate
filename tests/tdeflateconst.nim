@@ -5,6 +5,7 @@
 ## 2.2.0: "cannot 'importc' variable at compile time; c_memcpy".
 ## Storing 16-bit positions one too high in a `const` failed "pieces give the whole-buffer
 ## stream, dfRaw, level 1", and "16-bit positions in a const" where that check does not run.
+## Taking 8 bytes less room for a block did not compile in a `const`.
 
 import std/[assertions, sequtils]
 import nimDeflate
@@ -68,7 +69,7 @@ static:
   doAssert FastByteStreamsInConst == FastStreamsInConst,
     "fast writers with bytes in a const"
 
-proc main*() =
+proc main() =
   var text = FastText
   doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
   doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,

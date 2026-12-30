@@ -1,5 +1,5 @@
 ## Removing the `deflate` export made the test fail to compile. Exposing
-## Adler-32 or Huffman helpers failed the public-surface assertions.
+## Exposing Huffman helpers failed the public-surface assertions.
 ## Re-exporting `Huff` failed "decoder Huffman table type must stay internal".
 ## Removing block cost checks exceeded the stored size.
 ## Disabling the Huffman width limit or the single-code fallback caused
@@ -36,12 +36,11 @@
 ## Setting the final flag one byte before the end failed "16,384 literals
 ## require a nonfinal first block at level 1, deflateRaw".
 ## Taking 8 bytes less room for a block failed "a block is larger than its cost" in
-## `flush`, in every build; for a `const` only, it did not compile. Without that check
+## `flush`, in every build. Without that check
 ## "a store of 8 bytes at 9 of 16" failed, and so did "a cost 24 bits short, fixed codes"
 ## when run alone; with both changes AddressSanitizer reported a heap-buffer-overflow.
 ## Without `start >= 0` or `stop <= src.len` in `store` "a stored block from -1" or "a
-## stored block to 101" failed. Losing the bits that wait at a block's end failed
-## "isTooLong at size 197". Room for 5 bytes beside a small input instead of 13 failed
+## stored block to 101" failed. Room for 5 bytes beside a small input instead of 13 failed
 ## "0 bytes of noise moved the result".
 
 import std/[assertions, importutils, random, sets]

@@ -8,6 +8,7 @@
 ## Passing no `level`, `sizeHint` or `final` on from a text form failed the
 ## assertion for its call. Without the length check in `toString` an empty result
 ## raised an index defect. A name added to or dropped from the exports failed "public names".
+## Exposing Adler-32 helpers failed the public-surface assertions.
 ## Dropping the level from the text form of `addDeflateRaw` or `addGzip` failed "string".
 ## Passing no `final` on from the text form of the `feed` of a `Deflater` failed "Deflater,
 ## string". Leaving out that form, or the export of either form, failed to compile.
