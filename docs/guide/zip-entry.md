@@ -14,7 +14,8 @@ plain size comes from the ZIP file. Check it against your program's limit before
 it to `int` or allocating the output buffer.
 
 An entry with flag bit 0 set is encrypted: refuse it or decrypt it before `readEntry`,
-which would call it damaged. For a ZIP64 entry, the sizes are in its extra field.
+which would call it damaged. In a ZIP64 entry, a size or local header offset of 0xFFFFFFFF
+means that the real value is in the central directory's extra field.
 
 To write an entry, record method 8, the compressed size (`packed.len`), the plain size and
 the `crc32` of the plain bytes in the ZIP metadata.

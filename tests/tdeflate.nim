@@ -1,4 +1,4 @@
-## Removing the `deflate` export made the test fail to compile. Exposing
+## Removing the `deflate` export made the test fail to compile.
 ## Exposing Huffman helpers failed the public-surface assertions.
 ## Re-exporting `Huff` failed "decoder Huffman table type must stay internal".
 ## Removing block cost checks exceeded the stored size.
@@ -35,8 +35,8 @@
 ## Allowing one extra token with `<=` made the first block of 16,384 literals final.
 ## Setting the final flag one byte before the end failed "16,384 literals
 ## require a nonfinal first block at level 1, deflateRaw".
-## Taking 8 bytes less room for a block failed "a block is larger than its cost" in
-## `flush`, in every build. Without that check
+## Taking 8 bytes less room for a block did not compile: "a block is larger than its
+## cost", from the `const ZlibHeaders` in deflater.nim. Without that check
 ## "a store of 8 bytes at 9 of 16" failed, and so did "a cost 24 bits short, fixed codes"
 ## when run alone; with both changes AddressSanitizer reported a heap-buffer-overflow.
 ## Without `start >= 0` or `stop <= src.len` in `store` "a stored block from -1" or "a
