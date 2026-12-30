@@ -40,7 +40,7 @@ The commands run in a checkout of this repository.
 ## What it is not
 
 - Not for archives: [zippy](https://github.com/guzba/zippy) has zip and tar.
-- Not the fastest: compressing text takes about 1.4 times C zlib's instructions at level 1 and
+- Not the fastest: compressing text takes about 1.2 times C zlib's instructions at level 1 and
   more than twice at levels 6 and 9 (`nim bench -- --ir`). If speed comes first, try
   [qippy](https://github.com/qouver/qippy) on your own data.
 - Not several threads for one .gz file: [gzfast](https://github.com/telatin/gzfast) does that.
