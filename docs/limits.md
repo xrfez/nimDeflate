@@ -21,10 +21,16 @@ bytes on, as those two pages show.
 The library needs Nim 2.2.0 or newer. Supported targets are 64-bit Linux, Windows and
 macOS, and 32-bit Linux.
 
-It is built and tested with Nim's default memory manager, ORC. A small round trip also works
-with `--mm:arc`, `--mm:atomicArc` and `--mm:refc` on Nim 2.4.4, but no test runs these three,
-and with `--mm:refc` the library does not compile on Nim 2.2.0 ("undeclared routine:
-'setLenUninit'").
+Its tests run with Nim's default memory manager, ORC, and on Nim 2.4.4 also with
+`--mm:arc`, `--mm:atomicArc` and `--mm:refc`. `--mm:refc` needs Nim 2.4: on 2.2.0 the
+library does not compile with it ("undeclared routine: 'setLenUninit'"). It has two
+limits:
+
+- `inflate`, `inflateRaw` and `gunzip` do not compile in a `const` ("attempt to access a
+  nil address"). `inflateInto` and its siblings, and an `Inflater`, do.
+- Copy a running `Deflater` or `Inflater` into a `var`, not a `let`. Nim can let a `let`
+  share the sequences of the variable it was made from, and a `Deflater` holds some:
+  feeding both then stops with an `AssertionDefect` or gives wrong bytes.
 
 Decoding gives the same results on any input in debug, release and `-d:danger` builds.
 Compressing gives the same bytes in all three. All three stop at a
@@ -35,10 +41,11 @@ Nim 2.2.0, but decoding in one, or using a `Deflater`, needs Nim 2.4: Nim 2.2 st
 `cannot 'importc' variable at compile time; c_memcpy`.
 
 A program compiled for `x86-64-v3` needs a processor that supports that
-target, including AVX2. On older processors it can stop with an illegal
-instruction. The program assumes CPU support at startup. On 64-bit Windows,
-use Clang or Zig CC for this target. MinGW's GCC can misalign the stack for
-AVX and crash, so omit the flag with that compiler.
+target, including AVX2. The tests run built for it, on Linux. On older
+processors it can stop with an illegal instruction. The program assumes CPU
+support at startup. On 64-bit Windows, use Clang or Zig CC for this target.
+MinGW's GCC can misalign the stack for AVX and crash, so omit the flag with
+that compiler.
 [GCC bug 54412](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=54412)
 tracks the fix in GCC 17.
 
