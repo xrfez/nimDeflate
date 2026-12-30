@@ -57,9 +57,14 @@ type
     history: History
     limit, total, accepted: int64
 
+func setLimit*(s: var BlockState, limit: int64) {.inline.} =
+  ## Sets the output byte limit of a new `s`. A negative limit counts as zero.
+  s.limit = max(0'i64, limit)
+
 func initBlocks*(limit: int64): BlockState =
   ## Starts a raw stream with a byte limit. A negative limit counts as zero.
-  BlockState(limit: max(0'i64, limit))
+  result = BlockState()
+  result.setLimit(limit)
 
 proc resetMember*(s: var BlockState) {.raises: [].} =
   ## Starts another raw stream after a member ends, preserving cumulative counts

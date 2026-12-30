@@ -12,7 +12,7 @@
 - New guide: [read a .gz file line by line](docs/guide/gz-lines.md).
 - New guide: [compress WebSocket messages](docs/guide/websocket.md) (`permessage-deflate`).
 - Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a tenth
-  fewer.
+  fewer, and a new `Inflater` with `feed` more than a third fewer.
 
 ## 0.7.1 (2026-12-29)
 
