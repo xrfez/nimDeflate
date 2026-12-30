@@ -70,6 +70,15 @@
 ## the first byte of a run failed "the first position of a run is indexed, level 2".
 ## Not seeding the key again behind a match failed "position 112 is linked in the bucket
 ## of other bytes"; doing so behind a match that ends the source raised an IndexDefect.
+## Of the steps over noise: a `MaxStep` of 17 failed "a repeat behind 9005 literals, level
+## 1", one more byte every 255 literals "a repeat behind 255 literals, level 1". Not going
+## back to single bytes after a match failed "a repeat 200 literals behind a match, level
+## 1". Leaving the bytes stepped over out of the index failed "bytes stepped over are not
+## indexed, level 1". Indexing the whole of a step that the block's end cuts failed "bytes
+## behind the block's last token are indexed", and not cutting it "the step runs over the
+## block's end". Ending a step at `bound` failed "noise, level 1, 97 bytes at a time", as
+## did counting the literals anew in each call; without `src.len` as its limit it raised an
+## IndexDefect.
 ## Taking 8 bytes less room for a block failed "a block is larger than its cost" in
 ## `flush`, in every build; for a `const` only, it did not compile. Without that check
 ## "a store of 8 bytes at 9 of 16" failed, and so did "a cost 24 bits short, fixed codes"
@@ -705,7 +714,7 @@ proc checkLongMatches() =
   block levelOneKeepsBothEndsOfAMatch:
     # Far back or as a run, a match longer than four bytes leaves out all but two.
     for length in [3, 4, 5, 6, 64, 65, 258]:
-      for period in [1, 300]:
+      for period in [1, 200]:
         let front = noise(period)
         let data = front & front.cycle(258)[0 ..< length] & noise(300 + 40)[300 .. ^1]
         var h = initHistory[int32](data.len, 1)
@@ -747,6 +756,65 @@ proc checkLongMatches() =
       doAssert lastMatch(chain, level) == (MotifSize, 3 * 7000 + MotifSize + 4 + 3),
         "chain across runs, level " & $level
       discard check(chain, level)
+
+proc searchFrom(place: int): int =
+  ## Where levels 1 to 3 search first from `place` on, when nothing before it matches:
+  ## each 256 literals make the step one byte longer, up to 16.
+  result = 0
+  while result < place:
+    result += 1 + min((result + 1) div 256, 16)
+
+proc checkNoiseSteps() =
+  block theSearchStepsOverNoise:
+    # A repeat is found where the next search falls into it. From level 4 on that is
+    # its first byte.
+    for place in [100, 254, 255, 256, 257, 512, 1001, 3999, 4096, 4100, 9005]:
+      let front = uniqueTriples(place)
+      let data = front & front[50 ..< 90]
+      for level in [1, 2, 3, 4, 9]:
+        let missed =
+          if level <= 3:
+            searchFrom(place) - place
+          else:
+            0
+        doAssert missed in 0 .. 16
+        doAssert lastMatch(data, level) == (40 - missed, place - 50),
+          "a repeat behind " & $place & " literals, level " & $level
+        discard check(data, level)
+
+  block aMatchEndsTheSteps:
+    let once = uniqueTriples(5200)
+    let data =
+      once[0 ..< 5000] & once[100 ..< 200] & once[5000 ..< 5200] & once[303 ..< 343]
+    for level in 1 .. 3:
+      doAssert lastMatch(data, level) == (40, 4997),
+        "a repeat 200 literals behind a match, level " & $level
+
+  block bytesSteppedOverAreIndexed:
+    let data = uniqueTriples(6000)
+    for level in 1 .. 3:
+      var h = initHistory[int32](data.len, level)
+      discard h.tokenBlock(data, 0, level)
+      privateAccess(typeof(h))
+      doAssert h.indexed > data.len - 20
+      doAssert h.linked(data) == toSeq(0 ..< h.indexed),
+        "bytes stepped over are not indexed, level " & $level
+
+  block theBlockEndsInsideAStep:
+    # The next block begins with a search, and finds all of a repeat.
+    doAssert searchFrom(BlockTokens) > BlockTokens,
+      "a step over the block's end is meant"
+    let front = uniqueTriples(BlockTokens)
+    let data = front & front[50 ..< 90]
+    for level in 1 .. 3:
+      var h = initHistory[int32](data.len, level)
+      let tokens = h.tokenBlock(data, 0, level)
+      privateAccess(typeof(h))
+      doAssert tokens.stop == BlockTokens, "the step runs over the block's end"
+      doAssert h.indexed <= tokens.stop,
+        "bytes behind the block's last token are indexed"
+      doAssert lastMatch(data, level) == (40, BlockTokens - 50),
+        "a repeat at the start of a block, level " & $level
 
 proc checkRunOverBlockEnd() =
   for level in 1 .. 9:
@@ -792,6 +860,7 @@ proc checkPieces() =
     let inputs = [
       ("text", pages(90_000)),
       ("noise", noise(40_000)),
+      ("noise with repeats", noiseWithRepeats(40_000)),
       ("mixed", pages(20_000) & noise(20_000) & newSeq[byte](20_000)),
       ("run at a block's end", runAtBlockEnd(level = 1).data),
       ("motif behind a run", motifAfterRun(Window)),
@@ -882,6 +951,12 @@ const
   FastStreamsInConst = fastStreams(FastText)
   FastByteStreamsInConst = fastStreams(FastText.toOpenArrayByte(0, FastText.high))
 
+proc steppedStreams(): array[1 .. 3, seq[byte]] =
+  # The repeat of eight bytes and more runs in a `const` from Nim 2.4 on, as below.
+  let front = uniqueTriples(700)
+  for level in 1 .. 3:
+    result[level] = deflateRaw(front & front[50 ..< 90], level)
+
 func everyForm[D: string | seq[byte]](text: string): D =
   # A stored block, and one with codes of its own and matches of eight bytes and more.
   result = default(D)
@@ -896,6 +971,9 @@ const
     "epoch of incredulity, it was the season of Light, it was the season of Darkness"
   FormsInConst = everyForm[string](FormsText)
   ByteFormsInConst = everyForm[seq[byte]](FormsText)
+
+when (NimMajor, NimMinor) >= (2, 4):
+  const SteppedStreamsInConst = steppedStreams()
 
 static:
   doAssert FastByteStreamsInConst == FastStreamsInConst,
@@ -913,6 +991,7 @@ proc main*() =
   checkGzip()
   checkMatches()
   checkLongMatches()
+  checkNoiseSteps()
   checkRunOverBlockEnd()
   checkPieces()
   checkWideRuns()
@@ -920,6 +999,8 @@ proc main*() =
   doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
   doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,
     "fast writers with bytes and text"
+  when (NimMajor, NimMinor) >= (2, 4):
+    doAssert steppedStreams() == SteppedStreamsInConst, "steps over noise in a const"
   let forms = everyForm[seq[byte]](FormsText)
   doAssert (forms[FormsText.len + 5] and 6) == 4, "the second block has its own codes"
   doAssert ByteFormsInConst == forms, "stored and dynamic blocks in a const"

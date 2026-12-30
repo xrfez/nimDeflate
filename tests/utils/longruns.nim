@@ -45,7 +45,11 @@ proc chainAcrossRuns*(): seq[byte] =
 proc runAtBlockEnd*(level: int): tuple[data: seq[byte], stop: int] =
   ## The last token of the first block is a match of 258 zeros that ends at `stop`.
   ## 742 more zeros follow, then a copy of the 40 bytes in front of the run.
-  let random = randomBytes(20_000, seed = 5)
+  var random = randomBytes(20_000, seed = 5)
+  # A match less than 256 literals before the end of the block: levels 1 to 3 search at
+  # every byte again, so none of them steps over the start of the run.
+  for i in 0 ..< MotifSize:
+    random[16_300 + i] = random[100 + i]
   var history = initHistory[int32](random.len, level)
   # A block of random bytes ends in two literals. A zero and a match take their
   # place: the run starts two bytes before the end of that block.

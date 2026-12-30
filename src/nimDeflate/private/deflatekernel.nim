@@ -45,10 +45,10 @@ const
   # match when it comes again. The last one finds what followed it, and keeps a run
   # going past the 258 bytes of one match. zlib's level 1 has the same limit and keeps
   # the first byte alone. Text of bench/sizecorpus.py, size and instructions over zlib's:
-  #   all bytes               94.1%  1.44
-  #   two at either end       95.2%  1.31
-  #   the first and the last  97.9%  1.19
-  #   the first               98.8%  1.12, and zeros grow to 4.5 times their size
+  #   all bytes               94.1%  1.41
+  #   two at either end       95.2%  1.30
+  #   the first and the last  97.9%  1.17
+  #   the first               98.8%  1.11, and zeros grow to 4.5 times their size
   ShortMatch = 4 ## longest match that level 1 indexes whole
   # A long match a short distance back is a run: the same few bytes over and
   # over. Levels 2 and 3 index its first byte and its last ones.
@@ -67,6 +67,21 @@ const
   # A triple that starts at one of the last two of those bytes reaches past the
   # run. The 30 before them start every triple of a run whose period is at most 30.
   MaxPeriod = RunEnd - 2 ## farthest distance of a match that counts as a run
+  # Levels 1 to 3 search less where nothing matches: after 256 literals in a row a search
+  # that finds nothing steps over one byte, after 512 over two, and so on up to 16. A
+  # match ends that. The bytes stepped over are indexed all the same, so a repeat of them
+  # is found; at worst the first 16 bytes of a repeat go out as literals. Noise at level 1,
+  # instructions over zlib's, and the size over zlib's of noise that repeats 40 bytes of
+  # its own after every 600:
+  #   no steps                    1.23  100.0%
+  #   one more every 512, to 16   0.99  100.1%
+  #   one more every 256, to 8    0.92  100.1%
+  #   one more every 256, to 16   0.87  100.1%
+  #   one more every 128, to 16   0.82  100.2%
+  #   one more every 64, to 16    0.80  101.0%
+  # Up to 32 it is 0.83 and the same size, but a repeat then loses up to 32 bytes.
+  LiteralsPerStep = 256 ## literals in a row for each byte more that is stepped over
+  MaxStep = 16 ## most bytes stepped over between two searches
 
   LenBase = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
@@ -96,6 +111,7 @@ type
     # links, which no search reads: only inserted positions are ever linked.
     heads, previous: seq[T]
     indexed: int
+    matched: int # where the last match ended; what came since are literals
     reach: int # farthest distance of a three-byte match, fixed by the level
 
   Match = object
@@ -135,6 +151,11 @@ static:
 static:
   doAssert LongRun >= RunEnd and ShortMatch >= 1
 
+# `rebase` leaves at least a window before the next byte. Where it cuts the count of
+# literals in a row short, the count still gives the longest step.
+static:
+  doAssert Window >= LiteralsPerStep * MaxStep
+
 func distanceSymbol(d: int): int {.inline.} =
   # Two symbols per extra bit count, selected by the next most significant bit.
   let extra = fastLog2((d - 1) or 2) - 1
@@ -170,6 +191,8 @@ proc rebase*[T](h: var History[T], shift: int) =
   # A search with less than three bytes ahead indexes nothing, so after many short
   # blocks the dropped bytes may not be indexed yet. No match can reach them any more.
   h.indexed = max(0, h.indexed - shift)
+  # Without a match for 2 GiB this would leave the range of a 32-bit `int`.
+  h.matched = max(0, h.matched - shift)
 
 func bucket(key: uint32): int {.inline.} =
   result = int(((key and 0xff_ffff'u32) * 0x9E3779B1'u32) shr 17)
@@ -259,6 +282,19 @@ proc addLiteral(tokens: var Tokens, value: byte) {.inline.} =
   tokens.items.add Token(symbol: value)
   inc tokens.symbolCounts[value]
 
+func isFull*(tokens: Tokens): bool {.inline.} =
+  ## Whether the block ends here, however much source follows.
+  tokens.items.len >= BlockTokens
+
+proc addLiterals(
+    tokens: var Tokens, src: openArray[byte], pos: var int, stop: int
+) {.noinline.} =
+  # The bytes from `pos` up to `stop`, or as many as the block still takes. Inlined, this
+  # rare loop takes registers from the search: 2% more instructions on tables of floats.
+  while pos < stop and not tokens.isFull:
+    tokens.addLiteral(src[pos])
+    inc pos
+
 proc addMatch(tokens: var Tokens, m: Match) =
   let length = LengthSymbol[m.length]
   let distance = distanceSymbol(m.distance)
@@ -278,10 +314,6 @@ func initTokens*(start, size: int): Tokens =
   result = Tokens(items: newSeqOfCap[Token](room), stop: start)
   result.symbolCounts[256] = 1 # end of block
 
-func isFull*(tokens: Tokens): bool {.inline.} =
-  ## Whether the block ends here, however much source follows.
-  tokens.items.len >= BlockTokens
-
 func keptAtEnd(m: Match, level: int): int {.inline.} =
   # How many bytes at the end of a match levels 1 to 3 index. The first always is.
   if level == 1 and m.length > ShortMatch:
@@ -293,12 +325,12 @@ func keptAtEnd(m: Match, level: int): int {.inline.} =
 
 proc fastSteps[T](
     heads, previous: var openArray[T],
-    indexed: var int,
+    indexed, matched: var int,
     tokens: var Tokens,
     src: openArray[byte],
     bound, level: int,
 ) {.noinline.} =
-  # The tables and `indexed` come apart, not as the `History` they are fields of: with
+  # The fields come apart, not as the `History` they are fields of: with
   # `h: var History[T]` text took 3.5% more instructions at level 1 and 2% at level 3.
   let mask = previous.len - 1
   let depth = SearchDepth[level]
@@ -306,6 +338,7 @@ proc fastSteps[T](
   var pos = tokens.stop
   if pos < searchEnd:
     var first = indexed
+    var matchEnd = matched
     var key = seedKey(src, first)
     while pos < searchEnd and not tokens.isFull:
       indexBefore(heads, previous, src, first, pos, mask, key)
@@ -320,9 +353,17 @@ proc fastSteps[T](
       if best.length == 1:
         tokens.addLiteral(src[pos])
         pos = first
+        let literals = first -% matchEnd
+        if literals >= LiteralsPerStep:
+          let step = min(literals div LiteralsPerStep, MaxStep)
+          # Up to the end of the source, not to `bound`: a step cut there would move every
+          # search behind it, and the matches would depend on how the input came. The
+          # next search indexes these bytes, also when the block ends among them.
+          tokens.addLiterals(src, pos, min(first +% step, src.len))
       else:
         tokens.addMatch(best)
         pos += best.length
+        matchEnd = pos
         let kept = keptAtEnd(best, level)
         if kept < best.length:
           first = pos -% kept
@@ -331,10 +372,9 @@ proc fastSteps[T](
           if pos < searchEnd:
             key = seedKey(src, first)
     indexed = first
+    matched = matchEnd
   # The last two bytes can start triples once a later block has more input.
-  while pos < bound and not tokens.isFull:
-    tokens.addLiteral(src[pos])
-    inc pos
+  tokens.addLiterals(src, pos, bound)
   tokens.stop = pos
 
 proc addSteps[T](
@@ -371,14 +411,15 @@ proc tokenize*[T](
   ## the next step would start at `bound` or later. If no match may reach past the end
   ## of `src`, because the source or the block ends there, `bound` is `src.len`.
   ##
-  ## A step is one pass of the outer loop: at most 255 literals and one match, whole
-  ## or not at all. It reads up to 513 bytes from its start. If more source is to
+  ## A step is one pass of the outer loop: at levels 1 to 3 a match or at most 17
+  ## literals, from level 4 on at most 255 literals and one match, whole or not at all.
+  ## It reads up to 513 bytes from its start. If more source is to
   ## follow in this block, `bound` is at most `src.len - 513`. The tokens are then
   ## those the whole source gives. `tokens.stop` then stays below `src.len`, so the
   ## caller knows that more source follows.
   assert bound <= src.len
   if level <= FastLevel:
-    fastSteps(h.heads, h.previous, h.indexed, tokens, src, bound, level)
+    fastSteps(h.heads, h.previous, h.indexed, h.matched, tokens, src, bound, level)
   else:
     h.addSteps(tokens, src, bound, level)
 

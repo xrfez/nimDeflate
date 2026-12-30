@@ -249,6 +249,12 @@ bytes back is a run of a short pattern. The tables keep its first position and t
 zlib's levels 2 and 3 leave out the inside of any match longer than 5 or 6 bytes. Doing
 so here makes repeated records and text larger.
 
+Levels 1 through 3 search less where nothing matches. After 256 literals in a row, a
+search that finds nothing steps over one byte, after 512 over two, and so on up to 16; the
+next match ends that. The bytes stepped over go into the tables all the same, so a later
+repeat of them is found, though its first bytes, 16 at most, may go out as literals. The
+count goes on from block to block, and over the calls of a `Deflater`.
+
 At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
 to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte
 before that length. Levels 8 and 9 search to full depth for smaller output.
