@@ -14,16 +14,19 @@ nim bench -d:zippy --path:/path/to/zippy/src
 ```
 
 The `--` separator forwards `--ir` past Nim's compiler option parser. The
-`-d:avx2` build uses the C compiler's `-march=x86-64-v3` option and reports a
-message if the CPU lacks the required features. Both builds use the system zlib.
-The table records the build, toolchain, CPU, logical processor count, load
-averages at the start and end, UTC date and source commit.
+`-d:avx2` and `--define:avx2` options both pass `-march=x86-64-v3` to the
+C compiler and report a message if the CPU lacks the required features. The
+build label follows the C compiler's `__AVX2__` macro. Both builds use the system
+zlib. The benchmark prints its toolchain, CPU, logical processor count, UTC
+date, source commit and starting load before the rows. It prints the ending
+load last. The commit gets a `(modified)` suffix when the checkout has local changes.
 
 In a public repository on GitHub, open **Actions → Deflate benchmark → Run
 workflow**, select a branch, and start the run. Open the run's **Summary** to
 read both tables or download the **deflate-benchmark** artifact for the text
 files. The two builds run in order on one GitHub-hosted Linux runner with
-Cachegrind enabled.
+Cachegrind enabled. Each completed table goes to the summary as soon as its
+build finishes. The job uploads available output unless it is cancelled.
 
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
@@ -55,7 +58,7 @@ output buffer sizing were the same in both runs.
 
 Before timing a row, the benchmark checks each side's output against the
 original records, including length and decode status. A failed check exits
-with code 1 and names the row, side and cause.
+with code 1 and names the row, side and cause. Completed rows stay in the output.
 
 Times are milliseconds per batch. Each row discards a warmup and takes the
 fastest of ten rounds per implementation. nimDeflate and C zlib take turns
@@ -64,9 +67,9 @@ whole-buffer rows, the target allows up to 1.2× for
 decode (1.0× for tiny parity) and up to 1.5× in time and 1.005× in output size
 for encode. A time ratio within 0.1 of its target in either direction reads
 `not decided` after a single run.
-The size limit is exact, and exceeding it marks the row `missed`. The last
-line counts misses, which leave the exit code unchanged. A failed correctness
-or instruction-count check fails the run.
+The size limit is exact, and exceeding it marks the row `missed`. The line
+below each table counts misses, which leave the exit code unchanged. A failed
+correctness or instruction-count check, including a missing count, fails the run.
 
 On a busy machine, rerun close ratios before reading them as changes.
 `--ir` runs more slowly. For each side, it subtracts a setup-only run from
@@ -131,11 +134,11 @@ the load.
 | text | pieces-6 4K | 184.312 | 185.965 | 0.991 | none | 1.005 |
 | floats | pieces-1 | 188.786 | 191.982 | 0.983 | met | 1.013 |
 | floats | pieces-1 4K | 190.581 | 191.982 | 0.993 | none | 1.008 |
-| floats | pieces-6 | 208.849 | 203.369 | 1.027 | met | 1.012 |
+| floats | pieces-6 | 208.849 | 203.369 | 1.027 | not decided | 1.012 |
 | floats | pieces-6 4K | 214.881 | 203.369 | 1.057 | none | 1.007 |
-| noise | pieces-1 | 43.009 | 41.165 | 1.045 | met | 1.011 |
+| noise | pieces-1 | 43.009 | 41.165 | 1.045 | not decided | 1.011 |
 | noise | pieces-1 4K | 43.368 | 41.165 | 1.053 | none | 1.005 |
-| noise | pieces-6 | 42.447 | 40.069 | 1.059 | met | 1.011 |
+| noise | pieces-6 | 42.447 | 40.069 | 1.059 | not decided | 1.011 |
 | noise | pieces-6 4K | 39.305 | 40.069 | 0.981 | none | 1.005 |
 | zeros | pieces-1 | 4.665 | 3.938 | 1.185 | met | 1.356 |
 | zeros | pieces-1 4K | 5.367 | 3.938 | 1.363 | none | 1.291 |

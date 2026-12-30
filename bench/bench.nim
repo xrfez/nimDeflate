@@ -46,9 +46,15 @@ static void checkBenchmarkCpu(void) {
 #else
 #define BENCH_CC "unknown"
 #endif
+#ifdef __AVX2__
+#define BENCH_BUILD "x86-64-v3 (AVX2)"
+#else
+#define BENCH_BUILD "ordinary"
+#endif
 """
 .}
 var cCompiler {.importc: "BENCH_CC", nodecl.}: cstring
+var cBuild {.importc: "BENCH_BUILD", nodecl.}: cstring
 
 type
   TargetMark {.pure.} = enum
@@ -378,6 +384,8 @@ proc instructions(valgrind, dir: string, op: Operation, side = "nim"): int64 =
   let report = dir / "cachegrind"
   var counts: array[2, int64]
   for reps in 0 .. 1:
+    # Clear the previous worker's report before starting this one.
+    writeFile(report, "")
     let cmd = quoteShellCommand(
       [
         valgrind,
@@ -399,6 +407,10 @@ proc instructions(valgrind, dir: string, op: Operation, side = "nim"): int64 =
       if line.startsWith("summary: "):
         counts[reps] = parseBiggestInt(line.substr(9).strip())
   result = counts[1] - counts[0]
+  if counts[0] <= 0 or result <= 0:
+    raise newException(
+      CheckError, &"check failed: {$op}, {side} side, no instruction count"
+    )
 
 proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
   ## A copy of a compressed record in the zlib loop crosses the reused-buffer limit.
@@ -500,11 +512,7 @@ proc timings(
           result.other.keepBest(zippyResult)
 
 proc row(
-    batch: var Batch,
-    dir, name, valgrind: string,
-    op: Operation,
-    wholeNs: var int64,
-    table: var seq[string],
+    batch: var Batch, dir, name, valgrind: string, op: Operation, wholeNs: var int64
 ): bool =
   let context = &"check failed: {name} {$op}, zlib side"
   var z: ZlibRow
@@ -549,7 +557,7 @@ proc row(
     line.add instructionColumns(valgrind, dir, name, op)
   if op in DecodePieces:
     line.add &" {wholeRatio:>7.3f}"
-  table.add line
+  echo line
   result = mark == Missed
 
 proc missedLine(missed: int): string =
@@ -581,12 +589,9 @@ proc fastest(batch: var Batch, ops: array[3, Operation]): array[3, Sample] =
         result[at].keepBest(reading)
 
 proc pieceRows(
-    batch: var Batch,
-    dir, name, valgrind: string,
-    ops: array[3, Operation],
-    table: var seq[string],
+    batch: var Batch, dir, name, valgrind: string, ops: array[3, Operation]
 ): int =
-  ## Adds a row to `table` for each of `ops` after the first, the whole-buffer call they
+  ## Prints a row for each of `ops` after the first, the whole-buffer call they
   ## are compared with. Returns how many miss the target.
   for op in ops[1 .. ^1]:
     verifyPieces(batch, name, op)
@@ -608,18 +613,15 @@ proc pieceRows(
     if valgrind.len != 0:
       let ir = instructions(valgrind, dir, ops[i])
       line.add &" {ir:>14} {ir / wholeIr:>7.3f}"
-    table.add line
+    echo line
 
-proc printPieces(table: seq[string], missed: int, withIr: bool) =
+proc printPieceHeader(withIr: bool) =
   echo "\nCompressing in pieces, with buffers of 64 KiB or 4 KiB, beside `deflate`."
   echo "The target allows 1.1x the time with 64 KiB (1.5x zeros) and sets none for 4 KiB."
   var header = "Input   Operation   Pieces ms  Whole ms  Time x target     "
   if withIr:
     header.add "      Pieces Ir    Ir x"
   echo header
-  for line in table:
-    echo line
-  echo missedLine(missed)
 
 proc processorName(): string =
   when defined(linux):
@@ -650,6 +652,7 @@ proc loadAverage(): string =
 proc printHeader(withIr: bool) =
   echo "The target allows 1.2x decode time (1.0x tiny) and 1.5x encode time with 1.005x bytes."
   echo "Piece decode targets 1.2x whole-buffer time with 64 KiB (1.5x noise); 4 KiB has no target."
+  echo "Within 0.1 of a time target: not decided. C zlib is the system's library in both builds."
   var header =
     "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x target     "
   when defined(zippy):
@@ -661,15 +664,16 @@ proc printHeader(withIr: bool) =
 proc benchmark(wantIr: bool) =
   let
     date = now().utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
-    (revision, gitCode) = execCmdEx("git rev-parse HEAD", workingDir = BenchDir)
+    root = BenchDir.parentDir
+    (revision, gitCode) = execCmdEx("git rev-parse HEAD", workingDir = root)
     commit =
       if gitCode == 0:
-        revision.strip()
+        let (status, code) = execCmdEx("git status --porcelain -- .", workingDir = root)
+        revision.strip() & (if code == 0 and status.len != 0: " (modified)" else: "")
       else:
         "unknown"
     processor = processorName()
     processors = cpuinfo.countProcessors()
-    build = when defined(avx2): "x86-64-v3 (AVX2)" else: "ordinary"
   loadZlib()
   let valgrind =
     if wantIr:
@@ -678,15 +682,21 @@ proc benchmark(wantIr: bool) =
       ""
   if wantIr and valgrind.len == 0:
     echo "Cachegrind unavailable (valgrind missing)."
-  let scratch = BenchDir.parentDir / ".scratch"
+  let scratch = root / ".scratch"
   createDir(scratch)
-  let dir = createTempDir("deflate-bench-", "", scratch)
+  let runDir = createTempDir("deflate-bench-", "", scratch)
   defer:
-    removeDir(dir)
+    removeDir(runDir)
   var missed, missedPieces = 0
-  var table, pieceTable: seq[string] = @[]
-  let startLoad = loadAverage()
+  var pieceInputs: seq[string] = @[]
+  echo &"Nim {NimVersion} release ({cBuild}) | C compiler {cCompiler} | C zlib {zlibVersion()}"
+  echo &"{processor} | {processors} logical processors | best of {Rounds} rounds"
+  echo &"{date} | commit {commit}"
+  echo &"Load average (1, 5, 15 min): start {loadAverage()}"
+  printHeader(valgrind.len != 0)
   for name in ["text", "floats", "noise", "zeros", "tiny", "text64"]:
+    let dir = runDir / name
+    createDir(dir)
     let cmd = quoteShellCommand(["python3", "-I", BenchDir / "zlibside.py", name, dir])
     let (output, code) = execCmdEx(cmd)
     if code != 0:
@@ -694,22 +704,20 @@ proc benchmark(wantIr: bool) =
     var batch = loadBatch(dir)
     var wholeNs: int64
     for op in Into .. InflateSmall:
-      let miss = row(batch, dir, name, valgrind, op, wholeNs, table)
+      let miss = row(batch, dir, name, valgrind, op, wholeNs)
       if miss:
         missed += 1
     if batch.raw[0].len > LargeBuffer: # the other inputs fit in one buffer
-      for ops in PieceGroups:
-        missedPieces += pieceRows(batch, dir, name, valgrind, ops, pieceTable)
-  let endLoad = loadAverage()
-  echo &"Nim {NimVersion} release ({build}) | C compiler {cCompiler} | C zlib {zlibVersion()}"
-  echo &"{processor} | {processors} logical processors | best of {Rounds} rounds"
-  echo &"Load average (1, 5, 15 min): start {startLoad} | end {endLoad}"
-  echo &"{date} | commit {commit}"
-  printHeader(valgrind.len != 0)
-  for line in table:
-    echo line
+      pieceInputs.add name
   echo missedLine(missed)
-  printPieces(pieceTable, missedPieces, valgrind.len != 0)
+  printPieceHeader(valgrind.len != 0)
+  for name in pieceInputs:
+    let dir = runDir / name
+    var batch = loadBatch(dir)
+    for ops in PieceGroups:
+      missedPieces += pieceRows(batch, dir, name, valgrind, ops)
+  echo missedLine(missedPieces)
+  echo &"Load average (1, 5, 15 min): end {loadAverage()}"
 
 proc sizeWorker(dir, level: string) =
   let raw = load(dir / "raw")
