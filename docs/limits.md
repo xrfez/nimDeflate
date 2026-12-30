@@ -30,8 +30,8 @@ limits:
   nil address"). `inflateInto` and its siblings, and an `Inflater`, do.
 - Save a running `Deflater` in a `var`, not a `let`. Going on later through a `var`
   made from that `let`, after the original has been fed again, stops with a Defect
-  (`AssertionDefect`, or `IndexDefect` in a debug build) or gives wrong bytes: the
-  two share their sequences. Saved in a `var`, it is right.
+  (`AssertionDefect` or `IndexDefect`) or gives wrong bytes: the two share their
+  sequences. Saved in a `var`, it is right.
 
 Decoding gives the same results on any input in debug, release and `-d:danger` builds.
 Compressing gives the same bytes in all three. All three stop at a
