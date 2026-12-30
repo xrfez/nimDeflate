@@ -23,8 +23,8 @@ receive(gzip(newString(1_000_000))) # refused: isTooLong after 1000 bytes
 
 The commands run in a checkout of this repository.
 
-- **The same verdict as C zlib** on 2371 inputs, 2202 of them changed or cut on purpose: 509
-  accepted, 1862 refused. Counted with zlib 1.2.13; the last line of `nim c -r tests/tzlib.nim`
+- **The same verdict as C zlib** on 2392 inputs, 2214 of them changed or cut on purpose: 523
+  accepted, 1869 refused. Counted with zlib 1.2.13; the last line of `nim c -r tests/tzlib.nim`
   (Python 3.8 or newer) gives the numbers for yours.
 - **Bounded.** Every decode has a limit: a number you give, or the size of your buffer. Decoding
   into your buffer or with `feed` allocates no heap memory (`nim c -r tests/tnoalloc.nim`).
