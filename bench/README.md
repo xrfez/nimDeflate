@@ -53,8 +53,8 @@ default strategy.
 - Compression allocates output per record. C zlib sizes its buffer with
   `deflateBound`. nimDeflate starts with room for up to 65,535 input bytes
   plus framing overhead and grows its buffer as needed.
-- zippy and qippy have no call that writes into the caller's buffer, so they
-  allocate a string per record in every row, `inflateInto` and `gunzipInto`
+- The calls of zippy and qippy used here, `compress` and `uncompress`, return
+  a fresh string per record in every row, `inflateInto` and `gunzipInto`
   included. They also write a file name of random length into each gzip header,
   so their `gzip` sizes differ from run to run.
 

@@ -94,6 +94,8 @@ const
 proc input(batch: var Batch, op: Operation): ptr seq[string] =
   ## Borrows the records `op` reads. A `let` of the seq itself copies all of them, inside
   ## the clock of a timed loop.
+  ## No check of the bench sees such a copy in zippy's or qippy's loop: after a change
+  ## there, `--expandArc:timings` must show no `=copy`.
   if Levels[op] != 0:
     result = addr batch.raw
   elif op in GzipOps:
