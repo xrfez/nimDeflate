@@ -5,6 +5,8 @@
 - Compressing takes fewer instructions than in 0.7.1: on text about 40% fewer at level 1, 20%
   at level 3 and 7% at level 6. Data that does not compress takes about 60% fewer at levels 1
   to 3 and 7% fewer at level 6.
+- Compressing 128 bytes takes about a third fewer instructions than in 0.7.1, at levels 1, 6
+  and 9 alike. The whole-buffer calls now keep smaller tables for inputs up to 65,536 bytes.
 - Compressed bytes change at levels 1 to 3; those of levels 4 to 9 are the ones of 0.7.1.
   Level 1 remembers only the first and the last byte of a match longer than 4 bytes: text comes
   out about 4% larger than in 0.7.1, still 2% smaller than zlib's. The size of other data at
