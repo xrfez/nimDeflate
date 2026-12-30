@@ -207,6 +207,11 @@ tables stay, and later matches reach back over the flush.
 
 The same block writer serves all six encoding calls and `Deflater`. It tracks pending bits
 independently of the destination length and pads the final block to a byte boundary.
+The cost of a block is known before it is written, so the writer grows the output once for
+each block and then stores eight bytes at a time. Up to eight bytes more than the block
+needs are taken for the last store and given back. Each store checks the room that is left,
+in `-d:danger` builds too: a wrong cost would stop the program with an `AssertionDefect`.
+The bytes of a stored block are copied in one go.
 
 The zlib encoder writes a two-byte header and a four-byte Adler-32 checksum.
 Each gzip call writes one member. A fixed 10-byte header records Deflate, zero

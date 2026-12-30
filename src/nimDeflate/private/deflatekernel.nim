@@ -18,6 +18,10 @@ import ../huffman
 const
   Window* = 32768 ## the farthest distance of a match
   StoredSize* = 65535 ## the most bytes one stored block holds
+  BlockExtra* = 13
+    ## Room that `compress` and `store` need beside the bytes of a block that may be
+    ## stored: the 5 bytes of a stored block's header, and 8 for the last store of a
+    ## compressed one. The trailer of zlib or gzip fits into those 8.
   MaxMatch = 258
   # A block ends at this many tokens, plus any literals and match already
   # being emitted by one lazy search.
@@ -363,19 +367,28 @@ func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   for i, n in tokens.distances:
     result += n * dist[i].width
 
-proc writeTokens(
+proc writeTokens[C: char | byte](
     w: var BitWriter,
-    dst: var (string | seq[byte]),
-    tokens: Tokens,
+    room: var openArray[C],
+    at: var int,
+    items: openArray[Token],
     lit, dist: openArray[Code],
 ) =
-  for t in tokens.items:
-    w.put(dst, lit[t.symbol])
+  # Copies stay in registers. The `var` parameters would be stored for every token.
+  var bits = w
+  var next = at
+  for t in items:
+    bits.hold(lit[t.symbol])
     if t.distance != 0:
-      w.put(dst, t.lengthExtra.int, LenExtra[t.symbol.int - 257])
-      w.put(dst, dist[t.distSymbol])
-      w.put(dst, t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
-  w.put(dst, lit[256])
+      bits.hold(t.lengthExtra.int, LenExtra[t.symbol.int - 257])
+      bits.hold(dist[t.distSymbol])
+      bits.hold(t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
+    # A match takes at most 48 bits: two codes of 15 bits, and 5 + 13 extra bits.
+    bits.flush(room, next)
+  bits.hold(lit[256])
+  bits.flush(room, next)
+  w = bits
+  at = next
 
 proc store*(
     w: var BitWriter,
@@ -390,8 +403,16 @@ proc store*(
   let length = stop - start
   w.put(dst, length, 16)
   w.put(dst, length xor 65535, 16)
-  for i in start ..< stop:
-    dst.addByte src[i]
+  if length > 0:
+    let at = dst.len
+    dst.extend(at + length)
+    when nimvm:
+      for i in 0 ..< length:
+        dst[at + i] = typeof(dst[0])(src[start + i])
+    else:
+      # Checked in danger builds too, as `flush` does. `extend` has made the room.
+      doAssert start >= 0 and stop <= src.len, "a stored block outside the source"
+      copyMem(addr dst[at], addr src[start], length)
 
 proc compress*(
     w: var BitWriter,
@@ -412,10 +433,19 @@ proc compress*(
   let dynamic = header.cost + tokens.cost(lit, dist)
   if stored <= min(fixed, dynamic):
     w.store(dst, src, start, tokens.stop)
-  elif fixed <= dynamic:
-    w.put(dst, 1, 2)
-    w.writeTokens(dst, tokens, FixedLit, FixedDist)
   else:
-    w.put(dst, 2, 2)
-    w.writeHeader(dst, header)
-    w.writeTokens(dst, tokens, lit, dist)
+    # The room for the whole block, taken once. The block has `w.count` bits that wait,
+    # 2 for its type, and as many as its cost says: the header, each code and its extra
+    # bits, each counted once. When k of these bits are out, the next `flush` stores
+    # eight bytes from byte k div 8 on. As k is less than their sum, no store ends past
+    # this room. Should a cost ever be wrong, the check in `flush` stops the program.
+    var at = dst.len
+    dst.extend(at + (w.count + 2 + min(fixed, dynamic)) div 8 + 8)
+    if fixed <= dynamic:
+      w.hold(1, 2)
+      w.writeTokens(dst, at, tokens.items, FixedLit, FixedDist)
+    else:
+      w.hold(2, 2)
+      w.writeHeader(dst, at, header)
+      w.writeTokens(dst, at, tokens.items, lit, dist)
+    dst.setLen(at)

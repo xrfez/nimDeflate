@@ -2,11 +2,12 @@
 ## Only what that compressor calls is exported.
 
 import std/bitops
+from std/endians import littleEndian64
 
 type
   BitWriter* = object
     ## Low-bit-first writer. `count` bits are buffered for the next output byte.
-    pending: int
+    pending: uint64
     count*: int
 
   Code* = object ## One canonical Huffman code.
@@ -31,6 +32,17 @@ const
   # RFC 1951 section 3.2.7 order: the code-length alphabet is stored in this sequence.
   ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
+proc extend*(dst: var (string | seq[byte]), len: int) {.inline.} =
+  ## Makes `dst` `len` bytes long, which is more than now. What the new bytes hold is
+  ## undefined until they are written.
+  when nimvm:
+    dst.setLen(len)
+  else:
+    when dst is string:
+      dst.setLen(len) # `setLenUninit` takes no string in Nim 2.2.0
+    else:
+      dst.setLenUninit(len)
+
 proc addByte*(dst: var (string | seq[byte]), value: byte) {.inline.} =
   ## Appends one byte to the output.
   when dst is string:
@@ -38,20 +50,47 @@ proc addByte*(dst: var (string | seq[byte]), value: byte) {.inline.} =
   else:
     dst.add value
 
+template hold*(w: var BitWriter, value, width: int) =
+  ## Buffers the low `width` bits of `value`, whose other bits are zero. Between two
+  ## calls of `flush` there is room for 56 bits.
+  # A template, because Nim looks for a raised defect after each call of a proc, inlined
+  # or not. That took 1.4% of all instructions on text at level 1.
+  w.pending = w.pending or (uint64(value) shl w.count)
+  w.count += width
+
+template hold*(w: var BitWriter, code: Code) =
+  ## Buffers one Huffman code.
+  w.hold(code.bits, code.width)
+
+proc flush*[C: char | byte](
+    w: var BitWriter, room: var openArray[C], at: var int
+) {.inline.} =
+  ## Moves the complete bytes from the buffer to `room[at]` on, and `at` behind them.
+  ## Always stores eight bytes. The next call overwrites those from the new `at` on.
+  # A `doAssert`, which stays in danger builds: a caller that took too little room must
+  # not write past the end there either.
+  doAssert at <= room.len - 8, "a block is larger than its cost"
+  when nimvm:
+    for i in 0 .. 7:
+      room[at + i] = C((w.pending shr (8 * i)) and 255)
+  else:
+    # Deflate fills each byte from its lowest bit, so the low byte goes first. Only here
+    # does the writer depend on the machine's byte order: a big-endian one swaps.
+    let word = w.pending
+    littleEndian64(addr room[at], addr word)
+  at += w.count shr 3
+  w.pending = w.pending shr (w.count and 56)
+  w.count = w.count and 7
+
 proc put*(
     w: var BitWriter, dst: var (string | seq[byte]), value, width: int
 ) {.inline.} =
   ## Appends the low `width` bits of `value`, flushing complete bytes to `dst`.
-  w.pending = w.pending or (value shl w.count)
-  w.count += width
+  w.hold(value, width)
   while w.count >= 8:
     dst.addByte byte(w.pending and 255)
     w.pending = w.pending shr 8
     w.count -= 8
-
-proc put*(w: var BitWriter, dst: var (string | seq[byte]), code: Code) {.inline.} =
-  ## Appends one Huffman code, flushing complete bytes to `dst`.
-  w.put(dst, code.bits, code.width)
 
 proc align*(w: var BitWriter, dst: var (string | seq[byte])) {.inline.} =
   ## Pads with zero bits and flushes the last byte to `dst`.
@@ -247,15 +286,18 @@ proc dynamicHeader*(lit, dist: openArray[Code]): DynamicHeader =
   for run in result.runs:
     result.cost += result.codes[run.symbol].width + run.width
 
-proc writeHeader*(
-    w: var BitWriter, dst: var (string | seq[byte]), header: DynamicHeader
+proc writeHeader*[C: char | byte](
+    w: var BitWriter, room: var openArray[C], at: var int, header: DynamicHeader
 ) =
   ## Writes `header`: HLIT, HDIST, HCLEN, the code-length widths, then the runs.
-  w.put(dst, header.literals - 257, 5)
-  w.put(dst, header.distances - 1, 5)
-  w.put(dst, header.count - 4, 4)
+  w.hold(header.literals - 257, 5)
+  w.hold(header.distances - 1, 5)
+  w.hold(header.count - 4, 4)
+  w.flush(room, at)
   for i in 0 ..< header.count:
-    w.put(dst, header.codes[ClOrder[i]].width, 3)
+    w.hold(header.codes[ClOrder[i]].width, 3)
+    w.flush(room, at)
   for run in header.runs:
-    w.put(dst, header.codes[run.symbol])
-    w.put(dst, run.extra, run.width)
+    w.hold(header.codes[run.symbol])
+    w.hold(run.extra, run.width)
+    w.flush(room, at)

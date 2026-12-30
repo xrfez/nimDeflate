@@ -26,7 +26,8 @@ static:
 const
   # A finished block is never larger than its bytes stored: a header of 5 bytes and
   # at most 65,535 bytes. The rest is for bits left over from the block before and for
-  # the trailer, at most 8 bytes, or the marker of a flush, at most 5.
+  # the trailer, at most 8 bytes, the marker of a flush, at most 5, or the 8 bytes that
+  # the last store of a compressed block takes.
   BlockRoom = StoredSize + 16
   # The headers of the whole-buffer calls. Only the one of zlib tells the level.
   ZlibHeaders = block:
