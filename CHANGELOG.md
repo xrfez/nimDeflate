@@ -16,7 +16,7 @@ Time on an AMD EPYC 7763, 0.7.1 against this release
 | unpack 20,000 records of 128 bytes | 61.0 | 48.7 |
 | the same with a new `Inflater` each | 105.9 | 80.3 |
 
-- Text at levels 6 and 9 takes 1 to 3% less time; unpacking large text takes the same.
+- Text at level 6 takes about 3% less time; level 9 and unpacking large text take the same.
 - Compressing takes fewer instructions: on text about 40% fewer at level 1, 20% at level 3 and
   7% at level 6; data that does not compress about 60% fewer at levels 1 to 3 and 7% fewer at
   level 6.
