@@ -1,7 +1,7 @@
 # Read and write one ZIP entry
 
+This guide is for programs that handle individual entries in ZIP files such as DOCX, XLSX, EPUB, and JAR.
 For whole ZIP archives, use [zippy's `ziparchives`](https://github.com/guzba/zippy).
-nimDeflate handles the compressed bytes of an entry. Your container code handles the archive.
 
 ## Read and write the entry data
 
@@ -11,11 +11,10 @@ reader below. Method 8 uses raw Deflate. Method 0 stores the bytes as-is, so rea
 a copy. The plain size comes from the ZIP file. Check it against your program's limit
 before converting it to `int` or allocating the output buffer.
 
-The example writes an entry in memory with `deflateRaw`. Record its compressed and plain
-sizes and the `crc32` of the plain bytes when writing the ZIP metadata.
+Record both sizes and the `crc32` of the plain bytes in the ZIP metadata.
 
 ```nim
-import std/[assertions, syncio]
+import std/[sequtils, strutils, syncio]
 import nimDeflate
 
 const MaxPlainSize = 1024'u64 * 1024 # bytes allowed per entry
@@ -39,48 +38,39 @@ proc readEntry(payload: openArray[byte], entry: Entry): seq[byte] =
     let decoded = inflateRawInto(payload, result)
     if decoded.status != isOk or decoded.written != result.len or
         decoded.used != payload.len:
-      raise newException(ValueError, "invalid Deflate payload or size")
+      raise
+        newException(ValueError, "invalid Deflate payload or size: " & $decoded.status)
   else:
     raise newException(ValueError, "unsupported ZIP method")
 
   if crc32(result) != entry.checksum:
     raise newException(ValueError, "wrong CRC-32")
 
-proc refusal(payload: openArray[byte], entry: Entry): string =
-  try:
-    discard readEntry(payload, entry)
-  except ValueError as err:
-    result = err.msg
-
 let plain = @[byte('Z'), byte('I'), byte('P')]
 let packed = deflateRaw(plain)
 let compressedSize = uint64(packed.len)
 let entry =
   Entry(compressionMethod: 8, plainSize: uint64(plain.len), checksum: crc32(plain))
-doAssert readEntry(packed, entry) == plain
-echo "Deflated entry verified (", compressedSize, " compressed bytes)"
+echo "Read ",
+  compressedSize, " compressed bytes: ", readEntry(packed, entry).mapIt(char(it)).join
 
-var stored = entry
-stored.compressionMethod = 0
-doAssert readEntry(plain, stored) == plain
+var badChecksum = entry
+badChecksum.checksum = entry.checksum xor 1'u32
+var tooLarge = entry
+tooLarge.plainSize = MaxPlainSize + 1
+for invalid in [badChecksum, tooLarge]:
+  try:
+    discard readEntry(packed, invalid)
+  except ValueError as err:
+    echo "Refused: ", err.msg
+```
 
-# The refusal checks catch a missing size, method, or CRC check.
-doAssert refusal(@[], stored) == "wrong stored size"
-doAssert refusal(@[], entry) == "invalid Deflate payload or size"
-doAssert refusal(packed & @[0'u8], entry) == "invalid Deflate payload or size"
-var changed = entry
-changed.compressionMethod = 99
-doAssert refusal(packed, changed) == "unsupported ZIP method"
-changed = entry
-changed.checksum = entry.checksum xor 1'u32
-let badCrc = refusal(packed, changed)
-doAssert badCrc == "wrong CRC-32"
-echo "Refused: ", badCrc
-changed = entry
-changed.plainSize = MaxPlainSize + 1
-let tooLarge = refusal(packed, changed)
-doAssert tooLarge == "plain size exceeds the limit"
-echo "Refused: ", tooLarge
+It prints:
+
+```text
+Read 5 compressed bytes: ZIP
+Refused: wrong CRC-32
+Refused: plain size exceeds the limit
 ```
 
 ## When the local header has zeros
