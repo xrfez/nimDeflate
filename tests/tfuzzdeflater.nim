@@ -43,7 +43,7 @@
 ## `flush` asking for input with output left: "a flush was through too early or late"
 ## another level after a flush before any input: "a flush before any input changed the stream"
 ## `slide` without `shift < s.filled`: an IndexDefect
-## A flush that forgets the history passes: that costs size alone, which tdeflater.nim checks.
+## A flush that forgets the history passes: that costs size alone, which tflush.nim checks.
 ##
 ## In tests/utils/deflaterprobe.nim: without the end of `CutCalls` the test hangs; without
 ## `parts.len - pos` for a part cut short, or `start` for a copy from before the data, an

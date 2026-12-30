@@ -15,7 +15,7 @@
 ## A `flush` that did not end the block failed "tiny dfZlib level 0 flushed at 2: zlib
 ## decoded 0 bytes more". A marker that said it was the last block made zlib refuse the
 ## stream ("incorrect data check"). A flush with no marker passes here, since zlib then
-## lacks only the last bits of the end mark; tdeflater.nim looks for the marker itself.
+## lacks only the last bits of the end mark; tflush.nim looks for the marker itself.
 ## Only this test caught rejecting smaller windows by changing (cmf shr 4) > 7 to != 7.
 ## Each reader's refused comparison failed when its first byte was changed on failure.
 ## The fixed comparison also failed when the reader reported one fewer byte on failure.

@@ -78,3 +78,16 @@ proc chainOfMatches*(literals: int): seq[byte] =
     result.add target.toOpenArray(i, i + length - 1)
     result.add target[i + length] xor 255
   result.add target
+
+proc fewSymbols(n: int): seq[byte] =
+  ## Seven byte values: short matches at every distance.
+  result = randomBytes(n, seed = 9, range = 7)
+
+proc mixed*(n: int): seq[byte] =
+  ## Parts of every kind, so that blocks begin and end anywhere.
+  while result.len < n:
+    result.add pages(30_000)
+    result.add noise(20_011)
+    result.add newSeq[byte](70_001)
+    result.add fewSymbols(25_003)
+  result.setLen(n)
