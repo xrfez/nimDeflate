@@ -4,7 +4,8 @@
 # differ there; neither checks the formatting, which one platform is enough for. 32-bit Linux runs
 # the library's tests as a 32-bit program, to check its size arithmetic with a 32-bit int. Three
 # more Linux jobs run the library's tests on the oldest Nim it promises, on Nim devel (which may
-# fail without failing the run) and built as C++. Two more run them as release and danger builds.
+# fail without failing the run) and built as C++. Two more run them as release and danger builds,
+# and four with the other memory managers and for AVX2 processors.
 # The sanitizers job runs the suite under them and then the fuzz targets, on Linux. Every job is
 # skipped in a private repository, where the minutes are billed; in a public one they are free.
 # Nim comes from .github/actions/nim, which has a second place to get it from. Only linux-devel
@@ -216,6 +217,35 @@ jobs:
         run: |
           names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
           nim c -r --hints:off tests/tester.nim $names --flags:'-d:${{ matrix.mode }}'
+
+  # The other memory managers a program may pick, and the AVX2 build docs/limits.md allows.
+  linux-flags:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        flags: ['--mm:arc', '--mm:atomicArc', '--mm:refc', '--passC:-march=x86-64-v3']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nim
+      - name: Fetch dependencies
+        run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
+      # Without this an old runner would fail somewhere in the tests with an illegal instruction.
+      - name: The processor has AVX2
+        if: matrix.flags == '--passC:-march=x86-64-v3'
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          if ! grep -qw avx2 /proc/cpuinfo; then
+            echo "This processor has no AVX2, so it cannot run a program built for x86-64-v3."
+            exit 1
+          fi
+      # Left out: the tests of the tools and of the pages' examples, as in linux-32bit.
+      - name: Tests with ${{ matrix.flags }}
+        run: |
+          names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|tpages|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
+          nim c -r --hints:off tests/tester.nim $names --flags:'${{ matrix.flags }}'
 
   # What only a sanitizer sees: reads out of bounds, undefined behaviour and leaks.
   sanitizers:
