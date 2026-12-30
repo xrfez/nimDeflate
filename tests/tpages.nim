@@ -11,6 +11,7 @@
 ## Breaking a link, unlinking a page, changing api.md, or making a Nim example
 ## fail to compile or fail an assertion made this test fail. Tilde and spaced
 ## fences also ran, and an example without its own import failed to compile.
+## Changing a public doc comment without regenerating api.md failed the page comparison.
 ## Changing a fence to ```nim extra, ```nim,extra or ```nim fragment more made this
 ## test fail with the page name.
 ## Catching the fence's assertion under `nim asan` leaked the strings `blockKind`
@@ -205,7 +206,8 @@ proc main*() =
   doAssert readme.links.anyIt(it.split('#', maxsplit = 1)[0] == "docs/index.md"),
     "README.md does not lead to docs/index.md"
 
-  when not defined(windows): # The compiler words some effects by platform.
+  # Nim 2.2 lacks `jsondoc --raw`. The compiler words some effects by platform.
+  when (NimMajor, NimMinor) >= (2, 4) and not defined(windows):
     doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == apiText(root),
       "docs/api.md is out of date: run `nim apidoc`"
 

@@ -154,9 +154,8 @@ jobs:
         with: { version: '2.2.0' }
       - name: Fetch dependencies
         run: if [ "$(jq '.items | length' atlas.lock)" -gt 0 ]; then atlas rep atlas.lock; fi
-      # Left out: the tests of the tools, which the other jobs run. The pages' examples run here:
-      # a Nim older than the main job's must compile them too. tpages also compares docs/api.md
-      # with what this Nim writes.
+      # The tools' tests run in the other jobs. The pages' examples run here to check that they
+      # compile on the oldest supported Nim.
       - name: Tests on the oldest Nim
         run: |
           names=$(ls tests/t*.nim | grep -vE '/(tchangelog|tdeps|tester|tformat|tfuzztargets|tfuzztool|ttasks|ttester|ttesterpairs|ttesterprocs)\.nim$')
