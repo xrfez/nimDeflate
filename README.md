@@ -1,19 +1,51 @@
 # nimDeflate
 
-nimDeflate compresses and decompresses zlib, raw Deflate, and gzip streams,
-whole or a buffer at a time, in pure Nim, with no external dependencies.
+Deflate, zlib and gzip in plain Nim for input you cannot trust: as strict as zlib, never more
+output than the limit you give, whole or in pieces, and a status instead of an exception.
 
-- Decode untrusted input with a size bound you set. Every decode returns a
-  status and reports how much input it consumed and output it produced.
-  Decoding never raises.
-- A gzip file with several members decodes into one output, with a checksum
-  and length check for each member.
-- Decode into a buffer you already have or let the library grow a byte
-  sequence up to your limit.
-- [Compress](docs/guide/compress-large.md) or [unpack](docs/guide/large-files.md) a file
-  larger than memory through two small buffers.
-- Give any call a `string` or bytes, and have a result as text with `toString`.
-- ZIP and tar archives require other libraries.
+```nim
+import nimDeflate
+
+proc receive(upload: openArray[byte]) =
+  let r = gunzip(upload, limit = 1000) # never gives more than 1000 bytes
+  if r.ok:
+    echo r.toString
+  else: # r.data holds what came out before the fault: do not trust it
+    echo "refused: ", r.status, " after ", r.data.len, " bytes"
+
+let good = gzip("hello")
+receive(good) # hello
+receive(good[0 .. ^5]) # refused: isNoChecksum after 5 bytes
+receive(gzip(newString(1_000_000))) # refused: isTooLong after 1000 bytes
+```
+
+## Why this one
+
+The commands run in a checkout of this repository.
+
+- **The same verdict as C zlib** on 2371 inputs, 2202 of them changed or cut on purpose: 509
+  accepted, 1862 refused. Counted with zlib 1.2.13; the last line of `nim c -r tests/tzlib.nim`
+  (Python 3.8 or newer) gives the numbers for yours.
+- **Bounded.** Every decode has a limit: a number you give, or the size of your buffer. Decoding
+  into your buffer or with `feed` allocates no heap memory (`nim c -r tests/tnoalloc.nim`).
+- **No call raises**, [whatever the stream holds](docs/stability.md#from-10).
+- **Sizes like zlib's**: at most 0.5% larger on 222 of 232 pairs of data and level, with zlib
+  1.2.13 (`nim bench -- --sizes`). The other ten, up to 3.84% larger, are
+  [named](bench/README.md#compression-sizes-by-input-kind).
+- **Tested on** Linux, Windows, macOS, 32-bit Linux, Nim 2.2.0 and Nim devel, by
+  [CI](.github/workflows/ci.yml) on pushes to `main` and `devel`; a failure on Nim devel does not
+  stop it. By hand, on 64-bit Linux: 4.5 GiB in one stream (`nim big`).
+- **Nothing to ship with it**: no C library, no DLL, no other package.
+
+## What it is not
+
+- Not for archives: [zippy](https://github.com/guzba/zippy) has zip and tar.
+- Not the fastest: compressing text takes about twice the instructions of C zlib, 1.9 to 2.4 times
+  at levels 1, 6 and 9 (`nim bench -- --ir`). If speed comes first, try
+  [qippy](https://github.com/qouver/qippy) on your own data.
+- Not several threads for one .gz file: [gzfast](https://github.com/telatin/gzfast) does that.
+- It does not guess the format: you call `gunzip`, `inflate` (zlib) or `inflateRaw`. It has no
+  preset dictionaries.
 
 ## Install
 
@@ -25,31 +57,27 @@ In a project's nimble file:
 
     requires "https://github.com/xrfez/nimDeflate >= 0.7.1"
 
-## Compress and read back
+Before 1.0 a new version [may change calls](docs/stability.md); the [changelog](CHANGELOG.md)
+says how.
 
-```nim
-import nimDeflate
+## I want to ...
 
-let packed = deflate("hi")
-let decoded = inflate(packed, limit = 100)
-if decoded.ok:
-  echo decoded.toString # hi
-else:
-  echo describe(decoded.status)
+| Job | Page |
+|---|---|
+| take a gzip upload from strangers, with a cap | [Unpack an upload under a cap](docs/guide/uploads.md) |
+| decode an HTTP body, whole or in chunks | [Decode an HTTP body](docs/guide/http.md) |
+| send a compressed reply | [Answer with a compressed body](docs/guide/http-response.md) |
+| read a .gz file line by line | [Read a .gz file line by line](docs/guide/gz-lines.md) |
+| unpack a file larger than memory | [Unpack a large file](docs/guide/large-files.md) |
+| compress a file larger than memory | [Compress a large file](docs/guide/compress-large.md) |
+| compress WebSocket messages | [Compress WebSocket messages](docs/guide/websocket.md) |
+| write a PNG file, or a stream in a PDF | [Write a PNG file or a PDF stream](docs/guide/png.md) |
+| move a program from zippy or qippy | [Move from zippy or qippy](docs/guide/from-zippy.md) |
 
-doAssert decoded.ok and decoded.toString == "hi", "zlib round trip"
-```
-
-## Documentation
-
-The [documentation index](docs/index.md) leads to the guides, the full API,
-and the decoder's limits and error statuses.
+Everything else, with the API and the meaning of each status: [documentation index](docs/index.md).
 
 ## Running the tests
 
-Needs a checkout of the repository.
-
-    nim test
-
-Without Nim on your machine: [contrib/devcontainer](contrib/devcontainer/README.md) is a
-small container that has what is needed, for your editor or for Docker alone.
+In a checkout: `nim test`. Without Nim on your machine,
+[contrib/devcontainer](contrib/devcontainer/README.md) is a small container that has what is
+needed, for your editor or for Docker alone.
