@@ -42,10 +42,10 @@ proc readEntry(payload: openArray[byte], entry: Entry): seq[byte] =
   of 8:
     result = newSeq[byte](int(entry.plainSize))
     let decoded = inflateRawInto(payload, result)
-    if decoded.status != isOk or decoded.written != result.len or
-        decoded.used != payload.len:
-      raise
-        newException(ValueError, "invalid Deflate payload or size: " & $decoded.status)
+    if decoded.status != isOk:
+      raise newException(ValueError, "bad Deflate data or plain size: " & $decoded.status)
+    if decoded.used != payload.len:
+      raise newException(ValueError, "the compressed size is too large")
   else:
     raise newException(ValueError, "unsupported ZIP method")
 
@@ -79,10 +79,8 @@ Refused: wrong CRC-32
 Refused: plain size exceeds the limit
 ```
 
-With `status` `isOk`, `readEntry` reports `invalid Deflate payload or size: isOk` when `used`
-is less than the payload: bytes follow the stream, so the compressed size is too large. A
-compressed size that is too small gives `isTruncated`; a plain size that is too large gives
-`isTooShort`, too small `isTooLong`.
+A plain size that is too large gives `isTooShort`, too small `isTooLong`, and a payload
+cut short `isTruncated`.
 
 ## When the local header has zeros
 
