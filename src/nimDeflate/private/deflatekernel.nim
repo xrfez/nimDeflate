@@ -28,19 +28,18 @@ const
   ThreeByteReach = 4096
   # Maximum number of candidates to examine in the hash chain at each level.
   SearchDepth = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
-  # Try the next byte only when the current match is shorter than this limit.
-  # Zero means no second search, and no limit on three-byte matches either.
-  LazyLimit = [0, 0, 0, 0, 4, 8, 16, 32, 128, 258]
+  # At levels 4 to 9, try the next byte only when the match is shorter than this.
+  LazyLimit: array[4 .. 9, int] = [4, 8, 16, 32, 128, 258]
   # Quartering the next search after a good match trades some longer matches
   # for speed. Levels 4 and 5 only search again after shorter matches.
   # Levels 8 and 9 keep the full depth for smaller output.
   GoodMatch = 8
   QuickLevel = 7 ## highest level that shortens the second match search
   # A long match a short distance back is a run: the same few bytes over and
-  # over. Levels 1 to 3 index only its last bytes. Indexing the rest took most
-  # of the time on zeros. zlib's fast levels leave out the inside of any match
-  # past 4 to 6 bytes, but that loses the repeats of text and records and makes
-  # them larger.
+  # over. Levels 1 to 3 index its last bytes, and levels 2 and 3 also index its first.
+  # Indexing the rest took most of the time on zeros. zlib's fast levels leave out
+  # the inside of any match past 4 to 6 bytes, but that loses the repeats of text
+  # and records and makes them larger.
   # LongRun is the length a match must pass to count as a run. A lower one saves
   # time on shorter runs, but a later search can miss a longer match that starts
   # inside one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by
@@ -48,7 +47,7 @@ const
   # smaller than zlib's. With 32 they would be 1.5% larger than with 192. Outside
   # that list, 16-bit gray rows with spans of 200 to 500 bytes are about 4.5% larger
   # than with 192 at level 3, and still 16% or more smaller than zlib's.
-  FastLevel = 3 ## highest level that indexes only the end of a long run
+  FastLevel = 3 ## highest level that skips indexing the middle of a long run
   LongRun = 64 ## longest match that is always indexed whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
   # A triple that starts at one of the last two of those bytes reaches past the
@@ -134,7 +133,7 @@ func initHistory*[T](size, level: int): History[T] =
   result = History[T](
     heads: newSeq[T](Window),
     previous: newSeq[T](capacity),
-    reach: if LazyLimit[level] == 0: Window else: ThreeByteReach,
+    reach: if level <= FastLevel: Window else: ThreeByteReach,
   )
 
 proc moveBack[T](table: var openArray[T], shift: T) =
@@ -158,10 +157,29 @@ proc rebase*[T](h: var History[T], shift: int) =
   # blocks the dropped bytes may not be indexed yet. No match can reach them any more.
   h.indexed = max(0, h.indexed - shift)
 
-func bucket(src: openArray[byte], pos: int): int {.inline.} =
-  let key =
-    (src[pos].uint32 shl 16) or (src[pos + 1].uint32 shl 8) or src[pos + 2].uint32
-  result = int((key * 0x9E3779B1'u32) shr 17)
+func bucket(key: uint32): int {.inline.} =
+  result = int(((key and 0xff_ffff'u32) * 0x9E3779B1'u32) shr 17)
+
+func seedKey(src: openArray[byte], pos: int): uint32 {.inline.} =
+  (src[pos].uint32 shl 8) or src[pos +% 1].uint32
+
+proc link[T](
+    heads, previous: var openArray[T], pos, hash, mask: int, head: T
+) {.inline.} =
+  previous[pos and mask] = head
+  heads[hash] = T(pos +% 1)
+
+proc indexBefore[T](
+    heads, previous: var openArray[T],
+    src: openArray[byte],
+    first, pos, mask: int,
+    key: var uint32,
+) {.inline.} =
+  # The next search has three bytes ahead, even for triples that straddle the last block.
+  for i in first ..< pos:
+    key = (key shl 8) or src[i +% 2].uint32
+    let hash = bucket(key)
+    link(heads, previous, i, hash, mask, heads[hash])
 
 proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline.} =
   # The caller limits the later position to the source end. Since candidate
@@ -184,35 +202,37 @@ proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline
   while result < limit and src[candidate + result] == src[pos + result]:
     inc result
 
+proc search[T](
+    previous: openArray[T], src: openArray[byte], pos, depth, limit, mask, head: int
+): Match {.inline.} =
+  result = Match(length: 1)
+  var candidate = head -% 1
+  let oldest = max(0, pos - Window)
+  var best = 2 # Shorter matches have no length symbol.
+  for attempt in 0 ..< depth:
+    if candidate < oldest:
+      break
+    # A longer match must agree at the first byte beyond the best so far.
+    if src[candidate + best] == src[pos + best]:
+      let n = matchLength(src, candidate, pos, limit)
+      if n > best:
+        best = n
+        result = Match(length: n, distance: pos - candidate)
+        if n == limit:
+          break
+    candidate = previous[candidate and mask].int -% 1
+
 proc longest[T](h: var History[T], src: openArray[byte], pos, depth: int): Match =
   result = Match(length: 1)
   let limit = min(MaxMatch, src.len - pos)
   if limit >= 3:
-    # Index skipped bytes only when the next search needs them. This also
-    # inserts triples that straddle a block boundary.
     # The ring length is a power of two, so `and mask` wraps an index.
     let mask = h.previous.len - 1
-    while h.indexed < pos:
-      let key = bucket(src, h.indexed)
-      h.previous[h.indexed and mask] = h.heads[key]
-      inc h.indexed
-      h.heads[key] = T(h.indexed)
-
-    var candidate = h.heads[bucket(src, pos)].int - 1
-    let oldest = max(0, pos - Window)
-    var best = 2 # Shorter matches have no length symbol.
-    for attempt in 0 ..< depth:
-      if candidate < oldest:
-        break
-      # A longer match must agree at the first byte beyond the best so far.
-      if src[candidate + best] == src[pos + best]:
-        let n = matchLength(src, candidate, pos, limit)
-        if n > best:
-          best = n
-          result = Match(length: n, distance: pos - candidate)
-          if n == limit:
-            break
-      candidate = h.previous[candidate and mask].int - 1
+    var key = seedKey(src, h.indexed)
+    indexBefore(h.heads, h.previous, src, h.indexed, pos, mask, key)
+    h.indexed = pos
+    let hash = bucket((key shl 8) or src[pos +% 2].uint32)
+    result = search(h.previous, src, pos, depth, limit, mask, h.heads[hash].int)
     if result.length == 3 and result.distance > h.reach:
       result = Match(length: 1)
 
@@ -243,11 +263,53 @@ func isFull*(tokens: Tokens): bool {.inline.} =
   ## Whether the block ends here, however much source follows.
   tokens.items.len >= BlockTokens
 
+proc fastSteps[T](
+    heads, previous: var openArray[T],
+    indexed: var int,
+    tokens: var Tokens,
+    src: openArray[byte],
+    bound, level: int,
+) {.noinline.} =
+  let mask = previous.len - 1
+  let depth = SearchDepth[level]
+  let searchEnd = min(bound, src.len - 2)
+  var pos = tokens.stop
+  if pos < searchEnd:
+    var first = indexed
+    var key = seedKey(src, first)
+    while pos < searchEnd and not tokens.isFull:
+      indexBefore(heads, previous, src, first, pos, mask, key)
+      key = (key shl 8) or src[pos +% 2].uint32
+      let hash = bucket(key)
+      let head = heads[hash]
+      let best =
+        search(previous, src, pos, depth, min(MaxMatch, src.len - pos), mask, head.int)
+      let skipsMiddle = best.length > LongRun and best.distance <= MaxPeriod
+      # Searching first keeps the back link at the far end of a full window intact.
+      # Leaving the start of a run out at level 1 preserves its match choices.
+      if level != 1 or not skipsMiddle:
+        link(heads, previous, pos, hash, mask, head)
+      if skipsMiddle:
+        first = pos +% best.length -% RunEnd
+        key = seedKey(src, first)
+      else:
+        first = pos +% 1
+      if best.length == 1:
+        tokens.addLiteral(src[pos])
+      else:
+        tokens.addMatch(best)
+      pos += best.length
+    indexed = first
+  # The last two bytes can start triples once a later block has more input.
+  while pos < bound and not tokens.isFull:
+    tokens.addLiteral(src[pos])
+    inc pos
+  tokens.stop = pos
+
 proc addSteps[T](
     h: var History[T], tokens: var Tokens, src: openArray[byte], bound, level: int
 ) {.noinline.} =
-  # The loop of `tokenize`. With the assertion in the same routine the C compiler keeps
-  # less in registers: 1.5% more instructions on noise.
+  # With the assertion in the same routine the C compiler keeps less in registers.
   var pos = tokens.stop
   while pos < bound and not tokens.isFull:
     var best = h.longest(src, pos, SearchDepth[level])
@@ -268,8 +330,6 @@ proc addSteps[T](
       tokens.addLiteral(src[pos])
     else:
       tokens.addMatch(best)
-      if level <= FastLevel and best.length > LongRun and best.distance <= MaxPeriod:
-        h.indexed = pos + best.length - RunEnd
     pos += best.length
   tokens.stop = pos
 
@@ -286,7 +346,10 @@ proc tokenize*[T](
   ## those the whole source gives. `tokens.stop` then stays below `src.len`, so the
   ## caller knows that more source follows.
   assert bound <= src.len
-  h.addSteps(tokens, src, bound, level)
+  if level <= FastLevel:
+    fastSteps(h.heads, h.previous, h.indexed, tokens, src, bound, level)
+  else:
+    h.addSteps(tokens, src, bound, level)
 
 func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   ## Bit cost of these tokens under `lit` and `dist`, extra bits included.

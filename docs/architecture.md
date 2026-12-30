@@ -226,15 +226,18 @@ From level 4 on, both immediate and lazy searches take a three-byte match only
 within 4,096 bytes, zlib's own cutoff. The limit is the same for every block and
 every kind of data. Levels 1 through 3 make no lazy search and take three-byte
 matches at any distance, as zlib does. Limiting them there makes small and noisy
-images larger.
-A search at levels 1, 2 and 3 tries at most 4, 8 and 16 earlier positions; at
+images larger. The fast loop uses the same hash to search and then index the
+current position. At every level, indexing consecutive positions rolls the
+three-byte key by loading one new byte at a time.
+A search at levels 1, 2 and 3 tries at most 4, 8 and 16 earlier positions. At
 level 3 that is half as many as zlib tries.
 
 At levels 1 through 3, a match longer than 64 bytes that copies from at most 30
-bytes back is a run of a short pattern. Only its last 32 bytes go into the tables,
-which makes long runs much faster to compress. They hold every three-byte
-sequence of the run. zlib's levels 1 through 3 leave out the inside of any match
-longer than 4 to 6 bytes. Doing so here makes repeated records and text larger.
+bytes back is a run of a short pattern. The tables keep the last 32 positions, which
+hold every three-byte sequence of the run. At levels 2 and 3 they also keep the first
+position. Skipping the middle saves time. zlib's levels 1 through 3 leave out the
+inside of any match longer than 4 to 6 bytes. Doing so here makes repeated records and
+text larger.
 
 At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
 to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte

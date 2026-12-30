@@ -61,6 +61,10 @@
 ## Removing `assert bound <= src.len` from `tokenize` raised an IndexDefect where
 ## "boundPastTheSource" expects the assertion. A chain of 249 literals failed "the
 ## step must begin with 250 literals".
+## Rolling in the middle byte instead of the newest one failed "eight-byte match
+## at level 6 skips candidate 33". Skipping the first pending index entry when
+## resuming a block failed "text, level 1, 97 bytes at a time". Indexing the first
+## byte of a long run at level 1 failed "level 1 reaches back past the run".
 
 import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
@@ -551,7 +555,7 @@ proc lastMatch(data: seq[byte], level: int): (int, int) =
     start = tokens.stop
 
 proc checkLongMatches() =
-  block onlyTheEndOfARunIsIndexed:
+  block firstAndLastPositionsOfARun:
     # A pattern of `period` bytes goes on for `length` more, one match. Then come
     # the last bytes of that run again, with the byte that followed it. All of
     # them match only where the run was indexed that far back.
@@ -572,12 +576,25 @@ proc checkLongMatches() =
         for level in 1 .. 9:
           var h = initHistory[int32](data.len, level)
           discard h.tokenBlock(data.toOpenArray(0, run.high), 0, level)
+          if level in 2 .. 3 and not whole:
+            privateAccess(typeof(h))
+            doAssert int32(period + 1) in h.heads,
+              "the first position of a run is indexed, level " & $level
           let found = h.longest(data, run.len, 1000)
           privateAccess(typeof(found))
           let leftOut = level <= 3 and not whole and back > 32
           doAssert (found.length == back + 1) == not leftOut,
             $back & " bytes before the end of " & $length & ", period " & $period &
               ", level " & $level & ": " & $found.length
+
+  block runStartChangesTheDistance:
+    let pattern = "abcdefghijklmnopqrst"
+    let text = pattern.repeat(6) & "!" & pattern.repeat(3)
+    let data = @(text.toOpenArrayByte(0, text.high))
+    doAssert lastMatch(data, 1) == (60, 121), "level 1 reaches back past the run"
+    for level in 2 .. 3:
+      doAssert lastMatch(data, level) == (60, 101),
+        "level " & $level & " finds the run start"
 
   block repeatedRecordsAreIndexed:
     # The record comes back twice, then a piece of its middle: the search must find
@@ -709,6 +726,40 @@ proc checkWideRuns() =
     encodeBlocks[int, seq[byte]](packed, data, 1)
     doAssert packed == deflateRaw(data, 1), "wide positions changed: " & name
 
+proc fastStreams[B: char | byte](
+    src: openArray[B]
+): array[1 .. 3, array[3, seq[byte]]] =
+  for level in 1 .. 3:
+    let raw = deflateRaw(src, level)
+    let wrapped = deflate(src, level)
+    let member = gzip(src, level)
+    block:
+      checkAppends(addDeflateRaw, raw, src, level)
+    block:
+      checkAppends(addDeflate, wrapped, src, level)
+    block:
+      checkAppends(addGzip, member, src, level)
+    when (NimMajor, NimMinor) >= (2, 4):
+      for (format, packed) in [(dfRaw, raw), (dfZlib, wrapped), (dfGzip, member)]:
+        var s = initDeflater(format, level)
+        var dst: array[64, byte]
+        let first = s.feed(src.toOpenArray(0, 4), dst)
+        var streamed = @(dst.toOpenArray(0, first.written - 1))
+        let last = s.feed(src.toOpenArray(5, src.high), dst, final = true)
+        streamed.add dst.toOpenArray(0, last.written - 1)
+        doAssert last.state == fsDone and streamed == packed,
+          "pieces give the whole-buffer stream, " & $format & ", level " & $level
+    result[level] = [raw, wrapped, member]
+
+const
+  FastText = "x12341234123"
+  FastStreamsInConst = fastStreams(FastText)
+  FastByteStreamsInConst = fastStreams(FastText.toOpenArrayByte(0, FastText.high))
+
+static:
+  doAssert FastByteStreamsInConst == FastStreamsInConst,
+    "fast writers with bytes in a const"
+
 proc main*() =
   checkLazyDepth()
   checkHuffmanCodes()
@@ -722,6 +773,10 @@ proc main*() =
   checkRunOverBlockEnd()
   checkPieces()
   checkWideRuns()
+  var text = FastText
+  doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
+  doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,
+    "fast writers with bytes and text"
 
 when isMainModule:
   main()
