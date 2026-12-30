@@ -6,12 +6,13 @@ nothing. Make one with `initInflater` for each stream, giving the format (`dfGzi
 or `dfRaw`) and the largest output you accept. The other direction is
 [Compress a file larger than memory](compress-large.md).
 
-This program unpacks a gzip file through two buffers of 64 KiB. It writes to a second file
-and gives that file the result's name only after `isOk`. It first writes a small input of
-its own. To work with the lines directly, see [Read a .gz file line by line](gz-lines.md).
+Save this program as `unpack.nim`, build with `nim c -d:release unpack.nim`, and run
+`./unpack my.gz my.txt`. It uses two 64 KiB buffers and gives the output its target name
+with a hard link after `isOk`. Use a new target on a filesystem that supports hard links.
+To work with lines directly, see [Read a .gz file line by line](gz-lines.md).
 
 ```nim
-import std/[os, strutils, syncio]
+import std/[os, syncio, tempfiles]
 import nimDeflate
 
 const Limit = 64'i64 shl 30 # 64 GiB: the largest output you are prepared to write
@@ -36,30 +37,34 @@ proc copyDecoded(src, dst: File): InflateStatus =
     of fsDone:
       return r.status
 
-proc unpack(packed, target: string): InflateStatus =
+proc unpack(packed, target: string) =
+  try:
+    discard getFileInfo(target, followSymlink = false)
+    raise newException(IOError, "target already exists: " & target)
+  except OSError:
+    discard # Creating the output will report any path errors.
   let src = open(packed)
   defer: src.close()
-  let part = target & ".part"
-  defer: removeFile(part) # nothing is left of it after the move
+  let parent = target.splitPath.head
+  let dir = createTempDir(".unpack-", "", expandFilename(if parent == "": "." else: parent))
+  defer: removeDir(dir)
+  let part = dir / "output.part"
   block:
     # Unbuffered, so that a failed write raises here and is not lost at close.
     let dst = open(part, fmWrite, bufSize = 0)
     defer: dst.close()
-    result = copyDecoded(src, dst)
-  if result == isOk:
-    moveFile(part, target)
+    let status = copyDecoded(src, dst)
+    if status != isOk:
+      raise newException(IOError, packed & ": " & describe(status) & " (" & $status & ")")
+  createHardlink(part, target) # Refuses a target created while decoding ran.
 
-let text = "one line of a large file\n".repeat(10_000)
-# Level 0 stores the bytes, so the input too takes several reads.
-let packed = gzip(text, level = 0)
-writeFile("big.gz", packed)
-let status = unpack("big.gz", "big.txt")
-echo describe(status)
-doAssert status == isOk and readFile("big.txt") == text
-
-writeFile("cut.gz", packed[0 ..< packed.len - 4])
-doAssert unpack("cut.gz", "cut.txt") == isNoChecksum
-doAssert not fileExists("cut.txt") and not fileExists("cut.txt.part")
+if paramCount() != 2:
+  echo "Usage: unpack source.gz target"
+else:
+  try:
+    unpack(paramStr(1), paramStr(2))
+  except IOError, OSError:
+    quit(getCurrentExceptionMsg(), QuitFailure)
 ```
 
 Decoding in pieces takes longer than one whole-buffer call: about 1.4 times on text with
@@ -95,10 +100,9 @@ a size the input claims.
 
 ### Output is unverified until the end
 
-The bytes are handed to you before their checksum can be checked. A later call can still
-report damage, so keep them apart from good data, as the program does, until the status is
-`isOk` or `isTrailing`. `status` may be read at any time: until `state` is `fsDone` it is
-`isTruncated`. `ok(r)` is true only for a finished stream with `isOk`.
+`feed` can write bytes before it checks their checksum. The program keeps them in a temporary
+file until `isOk` and removes it on failure. `status` is `isTruncated` until `state` is
+`fsDone`. `ok(r)` is true only for a finished stream with `isOk`.
 
 ### A connection that stays open
 

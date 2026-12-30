@@ -11,7 +11,7 @@ whole or a buffer at a time, in pure Nim, with no external dependencies.
 - Decode into a buffer you already have or let the library grow a byte
   sequence up to your limit.
 - [Compress](docs/guide/compress-large.md) or [unpack](docs/guide/large-files.md) a file
-  larger than memory through two small buffers.
+  larger than memory through two small buffers. Both guide programs take a source and a target.
 - Give any call a `string` or bytes, and have a result as text with `toString`.
 - ZIP and tar archives require other libraries.
 

@@ -6,6 +6,7 @@
 
 import std/[assertions, os, osproc, strutils, tempfiles]
 from nimDeflate import gzip
+from utils/guideexample import firstNimExample
 
 const Checks = """
 import std/[assertions, sequtils]
@@ -88,16 +89,13 @@ when defined(linux):
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
-  let page = readFile(root / "docs/guide/gz-lines.md").split("```")
-  doAssert page.len == 3
-  doAssert page[1].startsWith("nim") and "iterator gzLines" in page[1]
   let dir = createTempDir("nimDeflate-gzlines-", "")
   defer:
     removeDir(dir)
   let runDir = dir / "run"
   createDir(runDir)
   let file = dir / "example.nim"
-  writeFile(file, page[1].substr("nim".len) & Checks)
+  writeFile(file, firstNimExample(root / "docs/guide/gz-lines.md") & Checks)
   let first = dir / "first.gz"
   let second = dir / "second.gz"
   writeFile(first, gzip("first\n"))
