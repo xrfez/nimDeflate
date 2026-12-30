@@ -65,13 +65,16 @@
 ## at level 6 skips candidate 33". Skipping the first pending index entry when
 ## resuming a block failed "text, level 1, 97 bytes at a time". Indexing the first
 ## byte of a long run at level 1 failed "level 1 reaches back past the run".
+## Not seeding the key again behind a long run failed "level 1 links position 81 in
+## the bucket of other bytes".
 
 import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes
 from nimDeflate/private/deflatekernel {.all.} import
-  BlockTokens, LenBase, LongRun, Tokens, initHistory, initTokens, longest, tokenize
+  BlockTokens, LenBase, LongRun, Tokens, bucket, initHistory, initTokens, longest,
+  tokenize
 import utils/[bytefixtures, longruns]
 
 const HeaderCounts = [
@@ -595,6 +598,28 @@ proc checkLongMatches() =
     for level in 2 .. 3:
       doAssert lastMatch(data, level) == (60, 101),
         "level " & $level & " finds the run start"
+
+  block linksBehindRuns:
+    # The key rolls from byte to byte, and starts anew behind the part of a run that is
+    # left out. The data is shorter than the ring, so no slot holds an old link.
+    let data = noise(7).cycle(15) & noise(40)
+    for level in 1 .. 3:
+      var h = initHistory[int32](data.len, level)
+      discard h.tokenBlock(data, 0, level)
+      privateAccess(typeof(h))
+      var links = 0
+      for hash, head in h.heads:
+        var pos = head.int - 1
+        while pos >= 0:
+          let key =
+            (data[pos].uint32 shl 16) or (data[pos + 1].uint32 shl 8) or
+            data[pos + 2].uint32
+          doAssert bucket(key) == hash,
+            "level " & $level & " links position " & $pos &
+              " in the bucket of other bytes"
+          inc links
+          pos = h.previous[pos and (h.previous.len - 1)].int - 1
+      doAssert links in 32 .. data.len - 32, "the run is left out in part: " & $links
 
   block repeatedRecordsAreIndexed:
     # The record comes back twice, then a piece of its middle: the search must find

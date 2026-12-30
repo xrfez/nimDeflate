@@ -43,8 +43,8 @@ const
   # LongRun is the length a match must pass to count as a run. A lower one saves
   # time on shorter runs, but a later search can miss a longer match that starts
   # inside one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by
-  # it, at level 3: with 64 they are 0.8% larger than with 192, and still 15%
-  # smaller than zlib's. With 32 they would be 1.5% larger than with 192. Outside
+  # it, at level 3: with 64 they are 1.0% larger than with 192, and still 15%
+  # smaller than zlib's. With 32 they would be 2.0% larger than with 192. Outside
   # that list, 16-bit gray rows with spans of 200 to 500 bytes are about 4.5% larger
   # than with 192 at level 3, and still 16% or more smaller than zlib's.
   FastLevel = 3 ## highest level that skips indexing the middle of a long run
@@ -161,6 +161,8 @@ func bucket(key: uint32): int {.inline.} =
   result = int(((key and 0xff_ffff'u32) * 0x9E3779B1'u32) shr 17)
 
 func seedKey(src: openArray[byte], pos: int): uint32 {.inline.} =
+  # A rolling key: it holds the bytes at `pos` and `pos + 1`, and each step on from
+  # there adds the byte at `i + 2`. `bucket` drops the bytes before `i`.
   (src[pos].uint32 shl 8) or src[pos +% 1].uint32
 
 proc link[T](
@@ -270,6 +272,8 @@ proc fastSteps[T](
     src: openArray[byte],
     bound, level: int,
 ) {.noinline.} =
+  # The tables and `indexed` come apart, not as the `History` they are fields of: with
+  # `h: var History[T]` text took 3.5% more instructions at level 1 and 2% at level 3.
   let mask = previous.len - 1
   let depth = SearchDepth[level]
   let searchEnd = min(bound, src.len - 2)
@@ -286,7 +290,7 @@ proc fastSteps[T](
         search(previous, src, pos, depth, min(MaxMatch, src.len - pos), mask, head.int)
       let skipsMiddle = best.length > LongRun and best.distance <= MaxPeriod
       # Searching first keeps the back link at the far end of a full window intact.
-      # Leaving the start of a run out at level 1 preserves its match choices.
+      # Level 1 leaves the start of a run out, to keep its bytes as in earlier releases.
       if level != 1 or not skipsMiddle:
         link(heads, previous, pos, hash, mask, head)
       if skipsMiddle:
