@@ -11,9 +11,10 @@
 ##
 ## The three formats run side by side, and each prints one line at its end. A format fails when
 ## what comes out has another CRC-32 than what went in, when a count of bytes is wrong on
-## either side, when `consumed` or `written` is not what that call was offered, when packed
-## or plain bytes are left over, when a status is not `isOk`, or when the size field of gzip
-## is not the length modulo 2^32. Each failure is named, and the exit code is then 1.
+## either side, when a call's `consumed` or `written` is more than that call was offered, or
+## less on the side it says is used up, when packed or plain bytes are left over, when a status
+## is not `isOk`, or when the size field of gzip is not the length modulo 2^32. Each failure is
+## named, and the exit code is then 1.
 
 import std/[cmdline, monotimes, strutils, times]
 import nimDeflate
@@ -68,33 +69,26 @@ proc confirm(what: string, got, want: int64) =
   if got != want:
     raise newException(ValueError, what & " is " & $got & ", not " & $want)
 
+proc confirmCount(what: string, got, offered: int, all: bool) =
+  ## A count is in `0 .. offered`, and is all of it when `all`: the call paused because
+  ## that side is used up.
+  if got notin 0 .. offered:
+    raise newException(
+      ValueError, what & " is " & $got & ", not within the " & $offered & " offered"
+    )
+  if all and got != offered:
+    raise newException(
+      ValueError, what & " is " & $got & ", not the " & $offered & " offered"
+    )
+
 proc confirmCall(side: string, got: FeedResult, offeredIn, offeredOut: int) =
   ## A call's counts stay within what it was offered, and a pause uses that side up.
-  ## `used` is counted apart, so a short `consumed` would otherwise pass.
-  if got.consumed notin 0 .. offeredIn:
-    raise newException(
-      ValueError,
-      "consumed of the " & side & " is " & $got.consumed & ", not within the " &
-        $offeredIn & " offered",
-    )
-  if got.written notin 0 .. offeredOut:
-    raise newException(
-      ValueError,
-      "written of the " & side & " is " & $got.written & ", not within the " &
-        $offeredOut & " offered",
-    )
-  if got.state == fsNeedInput and got.consumed != offeredIn:
-    raise newException(
-      ValueError,
-      "consumed of the " & side & " is " & $got.consumed & ", not the " & $offeredIn &
-        " offered",
-    )
-  if got.state == fsNeedOutput and got.written != offeredOut:
-    raise newException(
-      ValueError,
-      "written of the " & side & " is " & $got.written & ", not the " & $offeredOut &
-        " offered",
-    )
+  confirmCount(
+    "consumed of the " & side, got.consumed, offeredIn, got.state == fsNeedInput
+  )
+  confirmCount(
+    "written of the " & side, got.written, offeredOut, got.state == fsNeedOutput
+  )
 
 proc confirmUsed(what: string, left, total: int) =
   if left != 0:
@@ -117,13 +111,12 @@ proc take(sink: var Sink, packed: openArray[byte], final: bool) =
     confirmCall("Inflater", sink.last, offered, sink.buffer.len)
     pos += sink.last.consumed
     sink.bytes += sink.last.written
+    confirm("total of the Inflater", sink.last.total, sink.bytes)
     sink.crc =
       crc32(sink.buffer.toOpenArray(0, sink.last.written - 1), previous = sink.crc)
-    # A call that neither takes nor gives a byte would be repeated forever.
-    more =
-      sink.last.state == fsNeedOutput and sink.last.consumed + sink.last.written > 0
-  if not (sink.last.state == fsDone and sink.last.status != isOk):
-    confirmUsed("take", packed.len - pos, packed.len)
+    more = sink.last.state == fsNeedOutput
+  if sink.last.ok:
+    confirmUsed("the Inflater", packed.len - pos, packed.len)
 
 proc confirmRun(
     format: DeflateFormat, size: int64, source: Source, packer: FeedResult, sink: Sink
@@ -142,9 +135,7 @@ proc confirmRun(
   confirm("the count of bytes out", sink.bytes, size)
   confirm("the CRC-32 of the bytes out", sink.crc.int64, source.crc.int64)
   confirm("used of the Deflater", packer.used, size)
-  confirm("total of the Deflater", packer.total, sink.packed)
   confirm("used of the Inflater", sink.last.used, sink.packed)
-  confirm("total of the Inflater", sink.last.total, size)
   if format == dfGzip:
     confirm("the size field of gzip", sink.tail.int64, size and 0xffff_ffff'i64)
 
@@ -158,6 +149,7 @@ proc run(format: DeflateFormat, size: int64): int64 =
     plain = newSeqOfCap[byte](BufferSize)
     packed = newSeq[byte](BufferSize)
     pos = 0
+    taken = 0'i64 ## plain bytes the Deflater took so far, to check its `used`
     last: FeedResult
     more = true
   while more:
@@ -170,7 +162,10 @@ proc run(format: DeflateFormat, size: int64): int64 =
     )
     confirmCall("Deflater", last, offered, packed.len)
     pos += last.consumed
+    taken += last.consumed.int64
     sink.take(packed.toOpenArray(0, last.written - 1), final = last.state == fsDone)
+    confirm("used of the Deflater", last.used, taken)
+    confirm("total of the Deflater", last.total, sink.packed)
     more = last.state != fsDone and last.consumed + last.written > 0
   if last.state == fsDone:
     confirmUsed("the Deflater", plain.len - pos, plain.len)
