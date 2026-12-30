@@ -28,9 +28,8 @@ limits:
 
 - `inflate`, `inflateRaw` and `gunzip` do not compile in a `const` ("attempt to access a
   nil address"). `inflateInto` and its siblings, and an `Inflater`, do.
-- Copy a running `Deflater` or `Inflater` into a `var`, not a `let`. Nim can let a `let`
-  share the sequences of the variable it was made from, and a `Deflater` holds some:
-  feeding both then stops with an `AssertionDefect` or gives wrong bytes.
+- Copy a running `Deflater` into a `var`, not a `let`. A `let` can share its sequences,
+  and feeding both then stops with an `AssertionDefect` or gives wrong bytes.
 
 Decoding gives the same results on any input in debug, release and `-d:danger` builds.
 Compressing gives the same bytes in all three. All three stop at a

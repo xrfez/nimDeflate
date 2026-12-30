@@ -28,8 +28,8 @@
 - Decoding a stream of about a hundred bytes takes fewer instructions: `inflateInto` a fifth
   fewer, and a new `Inflater` with `feed` more than a third fewer. Text of 64 KiB takes 4%
   fewer with `inflateInto`.
-- Fixed: on Nim 2.2, compressing in a `const` stopped with `cannot 'importc' variable at
-  compile time; c_memcpy` when the data repeated eight bytes or more.
+- Fixed: on Nim 2.2, compressing in a `const` stopped not only when eight bytes repeated,
+  but also when a shorter repeat still had eight or more bytes ahead.
 
 ## 0.7.1 (2026-12-29)
 
