@@ -3,8 +3,10 @@
 ## Skipping the final error accepted cuts. Dropping the length check or raising
 ## the default accepted long lines. Counting CR rejected a line at the limit.
 ## Without close, break left a descriptor open on Linux.
+## Searching past the bytes written appended a stale byte to the last line.
+## Writing a sample at startup left a file behind when no name was given.
 
-import std/[assertions, os, osproc, strutils, tempfiles]
+import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
 from nimDeflate import gzip
 from utils/guideexample import firstNimExample
 
@@ -28,6 +30,11 @@ for level in [0, 6]:
       let line = repeat('x', size)
       checkLines(line, ending, level)
       checkLines(line & ending, ending, level)
+
+block finalBuffer:
+  writeFile(path, gzip("a\n".repeat(32768) & "Z".repeat(10), level = 6))
+  let last = toSeq(gzLines(path))[^1]
+  doAssert last == "ZZZZZZZZZZ", "wrong last line: " & last
 
 proc checkError(expected: seq[string], reason: string, maxLine = 1 shl 20, limit = int64.high) =
   var lines: seq[string] = @[]
@@ -95,20 +102,26 @@ proc main() =
   let runDir = dir / "run"
   createDir(runDir)
   let file = dir / "example.nim"
-  writeFile(file, firstNimExample(root / "docs/guide/gz-lines.md") & Checks)
+  let program = firstNimExample(root / "docs/guide/gz-lines.md")
+  let command =
+    @[getCurrentCompilerExe(), "r", "--hints:off", "--warnings:off"] &
+    parseCmdLine(getEnv("NIM_TEST_FLAGS")) &
+    @["--path:" & root / "src", "--nimcache:" & dir / "cache", file]
+  writeFile(file, program)
+  let (idleOutput, idleCode) =
+    execCmdEx(quoteShellCommand(command), workingDir = runDir)
+  doAssert idleCode == 0, idleOutput
+  doAssert toSeq(walkDir(runDir)).len == 0,
+    "the program created a file without arguments"
+
+  writeFile(file, program & Checks)
   let first = dir / "first.gz"
   let second = dir / "second.gz"
   writeFile(first, gzip("first\n"))
   writeFile(second, gzip("second"))
   let original = [readFile(first), readFile(second)]
-  let (output, code) = execCmdEx(
-    quoteShellCommand(
-      @[getCurrentCompilerExe(), "r", "--hints:off", "--warnings:off"] &
-        parseCmdLine(getEnv("NIM_TEST_FLAGS")) &
-        @["--path:" & root / "src", "--nimcache:" & dir / "cache", file, first, second]
-    ),
-    workingDir = runDir,
-  )
+  let (output, code) =
+    execCmdEx(quoteShellCommand(command & @[first, second]), workingDir = runDir)
   doAssert code == 0, output
   doAssert output.splitLines() == @["first", "second", ""], output
   doAssert [readFile(first), readFile(second)] == original, "input files changed"
