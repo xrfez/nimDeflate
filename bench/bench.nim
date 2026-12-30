@@ -1,6 +1,6 @@
-import
-  std/[dynlib, monotimes, os, osproc, streams, strformat, strutils, tempfiles, times]
+import std/[monotimes, os, osproc, streams, strformat, strutils, tempfiles, times]
 import nimDeflate
+import ./zlibbench
 
 when defined(zippy):
   import zippy
@@ -15,6 +15,8 @@ type
     Gunzip = "gunzip"
     GunzipInto = "gunzipInto"
     Gzip = "gzip"
+    InflateLarge = "inflate 64K"
+    InflateSmall = "inflate 4K"
     Pieces1Large = "pieces-1"
     Pieces1Small = "pieces-1 4K"
     Pieces6Large = "pieces-6"
@@ -22,38 +24,17 @@ type
 
   PieceOperation = range[Pieces1Large .. Pieces6Small]
   Sample = tuple[ns: int64, bytes: int]
+  Timings = object
+    ours, baseline: Sample
+    when defined(zippy):
+      other: Sample
+
   Batch = object
     raw, encoded, members: seq[string] # members: each record as a gzip file
-    buffer: seq[byte]
-
-  CheckError = object of CatchableError
-
-  # The layout is zlib's z_stream, including the platform-sized unsigned longs.
-  ZStream = object
-    nextIn: ptr byte
-    availIn: cuint
-    totalIn: culong
-    nextOut: ptr byte
-    availOut: cuint
-    totalOut: culong
-    msg: cstring
-    state: pointer
-    zalloc: proc(opaque: pointer, items, size: cuint): pointer {.cdecl.}
-    zfree: proc(opaque, address: pointer) {.cdecl.}
-    opaque: pointer
-    dataType: cint
-    adler, reserved: culong
-
-  ZAction = proc(s: ptr ZStream): cint {.cdecl.}
-  ZStep = proc(s: ptr ZStream, flush: cint): cint {.cdecl.}
-  ZlibRow = object
-    stream: ZStream
-    reset, finish: ZAction
-    step: ZStep
-    capacity: int
+    buffer, pieceBuffer: seq[byte]
 
 const
-  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6, 1, 1, 6, 6]
+  Levels: array[Operation, range[0 .. 9]] = [0, 0, 1, 6, 9, 0, 0, 6, 0, 0, 1, 1, 6, 6]
   LargeBuffer = 65536
   SmallBuffer = 4096
   # The size of the input and of the output buffer.
@@ -62,105 +43,12 @@ const
   # `deflate` at a level and the same in pieces, for one set of rows each.
   PieceGroups =
     [[Level1, Pieces1Large, Pieces1Small], [Level6, Pieces6Large, Pieces6Small]]
+  DecodePieces = {InflateLarge, InflateSmall}
+  DecodeSizes: array[InflateLarge .. InflateSmall, int] = [LargeBuffer, SmallBuffer]
   GzipOps = {Gunzip, GunzipInto, Gzip}
-  ReuseBuffer = {Into, GunzipInto}
+  ReuseBuffer = {Into, GunzipInto} + DecodePieces
   Rounds = 10
   BenchDir = currentSourcePath.parentDir
-
-  Libz =
-    when defined(windows):
-      "(zlib1|zlib).dll"
-    elif defined(macosx):
-      "libz(.1|).dylib"
-    else:
-      "libz.so.1"
-  ZOk = 0.cint
-  ZStreamEnd = 1.cint
-  ZFinish = 4.cint
-
-var
-  zlibVersion: proc(): cstring {.cdecl.}
-  inflateInit2:
-    proc(s: ptr ZStream, wbits: cint, version: cstring, size: cint): cint {.cdecl.}
-  deflateInit2: proc(
-    s: ptr ZStream,
-    level, methodId, wbits, memLevel, strategy: cint,
-    version: cstring,
-    size: cint,
-  ): cint {.cdecl.}
-  inflateReset, inflateEnd, deflateReset, deflateEnd: ZAction
-  inflateStep, deflateStep: ZStep
-  deflateBound: proc(s: ptr ZStream, size: culong): culong {.cdecl.}
-
-proc loadZlib() =
-  let lib = loadLibPattern(Libz)
-  if lib == nil:
-    raise newException(CheckError, "The benchmark could not load C zlib.")
-  # The benchmark and its workers keep the library loaded for their lifetime.
-  template bindSymbol(target, symbol: untyped) =
-    target = cast[typeof(target)](lib.checkedSymAddr(symbol))
-
-  bindSymbol(zlibVersion, "zlibVersion")
-  bindSymbol(inflateInit2, "inflateInit2_")
-  bindSymbol(inflateReset, "inflateReset")
-  bindSymbol(inflateStep, "inflate")
-  bindSymbol(inflateEnd, "inflateEnd")
-  bindSymbol(deflateInit2, "deflateInit2_")
-  bindSymbol(deflateReset, "deflateReset")
-  bindSymbol(deflateStep, "deflate")
-  bindSymbol(deflateEnd, "deflateEnd")
-  bindSymbol(deflateBound, "deflateBound")
-
-template checkZlib(call, expected, context, action: untyped) =
-  let status = call
-  if status != expected:
-    raise newException(CheckError, context & ": " & action & " returned " & $status)
-
-proc initZlib(z: var ZlibRow, op: Operation, size: int, context: string) =
-  let
-    wbits = if op in GzipOps: 31.cint else: 15.cint
-    version = zlibVersion()
-    streamSize = sizeof(ZStream).cint
-  if Levels[op] == 0:
-    checkZlib(
-      inflateInit2(addr z.stream, wbits, version, streamSize),
-      ZOk,
-      context,
-      "inflateInit2",
-    )
-    z.reset = inflateReset
-    z.step = inflateStep
-    z.finish = inflateEnd
-    z.capacity = size
-  else:
-    # Deflate method, default memory level and default strategy.
-    checkZlib(
-      deflateInit2(addr z.stream, Levels[op].cint, 8, wbits, 8, 0, version, streamSize),
-      ZOk,
-      context,
-      "deflateInit2",
-    )
-    z.reset = deflateReset
-    z.step = deflateStep
-    z.finish = deflateEnd
-    z.capacity = deflateBound(addr z.stream, size.culong).int
-
-proc zlibRecord(
-    z: var ZlibRow, record: string, output: var openArray[byte], context: string, i: int
-): int =
-  var unused: byte # zlib refuses a nil output, also where it has nothing to write
-  let s = addr z.stream
-  checkZlib(z.reset(s), ZOk, context, &"record {i} reset")
-  s.nextIn = cast[ptr byte](record.cstring)
-  s.availIn = record.len.cuint
-  s.nextOut =
-    if output.len > 0:
-      addr output[0]
-    else:
-      addr unused
-  s.availOut = output.len.cuint
-  checkZlib(z.step(s, ZFinish), ZStreamEnd, context, &"record {i} finish")
-  result = s.totalOut.int
 
 proc zlibInput(batch: var Batch, op: Operation): ptr seq[string] =
   if Levels[op] != 0:
@@ -172,12 +60,20 @@ proc zlibInput(batch: var Batch, op: Operation): ptr seq[string] =
 
 proc runZlib(batch: var Batch, z: var ZlibRow, op: Operation, context: string): int =
   let records = batch.zlibInput(op)
-  for i in 0 ..< records[].len:
-    if op in ReuseBuffer:
-      result += z.zlibRecord(records[][i], batch.buffer, context, i)
-    else:
-      var output = newSeqUninit[byte](z.capacity)
-      result += z.zlibRecord(records[][i], output, context, i)
+  if op in DecodePieces:
+    let size = DecodeSizes[op]
+    for i in 0 ..< records[].len:
+      for piece in z.zlibPieces(
+        records[][i], batch.pieceBuffer.toOpenArray(0, size - 1), context, i
+      ):
+        result += piece.written(size)
+  else:
+    for i in 0 ..< records[].len:
+      if op in ReuseBuffer:
+        result += z.zlibRecord(records[][i], batch.buffer, context, i)
+      else:
+        var output = newSeqUninit[byte](z.capacity)
+        result += z.zlibRecord(records[][i], output, context, i)
 
 proc load(path: string): seq[string] =
   let stream = openFileStream(path, fmRead)
@@ -191,6 +87,7 @@ proc loadBatch(dir: string): Batch =
     raw: load(dir / "raw"), encoded: load(dir / "zlib"), members: load(dir / "gzip")
   )
   result.buffer = newSeq[byte](result.raw[0].len)
+  result.pieceBuffer = newSeqUninit[byte](LargeBuffer)
 
 template bytesOf(s: string): untyped =
   s.toOpenArrayByte(0, s.high)
@@ -212,6 +109,23 @@ iterator packedPieces(
     first += r.consumed
     state = r.state
     yield r.written
+
+iterator inflatedPieces(
+    record: string, limit: int, output: var openArray[byte]
+): FeedResult =
+  var
+    s = initInflater(dfZlib, limit.int64)
+    first, stop: int
+  while true:
+    if first == stop:
+      stop = min(first + output.len, record.len)
+    let r = s.feed(
+      record.toOpenArrayByte(first, stop - 1), output, final = stop == record.len
+    )
+    first += r.consumed
+    yield r
+    if r.state == fsDone:
+      break
 
 proc run(batch: var Batch, op: Operation): int =
   case op
@@ -241,6 +155,13 @@ proc run(batch: var Batch, op: Operation): int =
   of Gzip:
     for record in batch.raw:
       result += gzip(bytesOf(record), Levels[op]).len
+  of InflateLarge, InflateSmall:
+    let size = DecodeSizes[op]
+    for record in batch.encoded:
+      for piece in inflatedPieces(
+        record, batch.buffer.len, batch.pieceBuffer.toOpenArray(0, size - 1)
+      ):
+        result += piece.written
   of Pieces1Large .. Pieces6Small:
     var output = newSeq[byte](PieceSizes[op])
     for record in batch.raw:
@@ -282,7 +203,9 @@ proc deflatedInPieces(raw: seq[string], op: PieceOperation): seq[string] =
       packed.add toText(output.toOpenArray(0, written - 1))
     result.add packed
 
-proc verifyStatus(output: Inflated | InflateResult, context: string, i: int) =
+proc verifyStatus(
+    output: Inflated | InflateResult | FeedResult, context: string, i: int
+) =
   if output.status != isOk:
     raise newException(CheckError, &"{context}: record {i} returned {output.status}")
 
@@ -321,6 +244,18 @@ proc nimOutput(batch: var Batch, op: Operation, context: string): seq[string] =
     result = decoded(deflated(batch.raw, Levels[op]), batch.raw, op, context)
   of Gzip:
     result = decoded(gzipped(batch.raw, Levels[op]), batch.raw, op, context)
+  of InflateLarge, InflateSmall:
+    let size = DecodeSizes[op]
+    for i, record in batch.encoded:
+      var text = newStringOfCap(batch.raw[i].len)
+      var done: FeedResult
+      for piece in inflatedPieces(
+        record, batch.buffer.len, batch.pieceBuffer.toOpenArray(0, size - 1)
+      ):
+        done = piece
+        text.add toText(batch.pieceBuffer.toOpenArray(0, piece.written - 1))
+      verifyStatus(done, context, i)
+      result.add text
   of Pieces1Large .. Pieces6Small:
     result = decoded(deflatedInPieces(batch.raw, op), batch.raw, op, context)
 
@@ -328,12 +263,22 @@ proc zlibOutput(
     batch: var Batch, z: var ZlibRow, op: Operation, context: string
 ): seq[string] =
   let records = batch.zlibInput(op)
-  var output = newSeqUninit[byte](z.capacity)
-  for i in 0 ..< records[].len:
-    let written = z.zlibRecord(records[][i], output, context, i)
-    result.add toText(output.toOpenArray(0, written - 1))
-  if Levels[op] != 0:
-    result = decoded(result, batch.raw, op, context)
+  if op in DecodePieces:
+    let size = DecodeSizes[op]
+    for i, record in records[]:
+      var text = newStringOfCap(batch.raw[i].len)
+      for piece in z.zlibPieces(
+        record, batch.pieceBuffer.toOpenArray(0, size - 1), context, i
+      ):
+        text.add toText(batch.pieceBuffer.toOpenArray(0, piece.written(size) - 1))
+      result.add text
+  else:
+    var output = newSeqUninit[byte](z.capacity)
+    for i in 0 ..< records[].len:
+      let written = z.zlibRecord(records[][i], output, context, i)
+      result.add toText(output.toOpenArray(0, written - 1))
+    if Levels[op] != 0:
+      result = decoded(result, batch.raw, op, context)
 
 when defined(zippy):
   proc zippyOutput(batch: Batch, op: Operation, context: string): seq[string] =
@@ -357,15 +302,17 @@ proc verify(context: string, got, want: seq[string], wanted = "the original") =
       raise newException(CheckError, &"{context}: record {i} differs from {wanted}")
 
 proc verifyRow(batch: var Batch, z: var ZlibRow, name: string, op: Operation) =
-  # Runs before the timed rounds: every side must give back the original records.
+  ## Before timing, compares every side's output with the original records.
+  ## Changing a byte in a piece on either side fails here.
   let row = &"check failed: {name} {$op}"
   let nimCheck = row & ", Nim side"
   let zlibCheck = row & ", zlib side"
   verify(nimCheck, nimOutput(batch, op, nimCheck), batch.raw)
   verify(zlibCheck, zlibOutput(batch, z, op, zlibCheck), batch.raw)
   when defined(zippy):
-    let zippyCheck = row & ", zippy side"
-    verify(zippyCheck, zippyOutput(batch, op, zippyCheck), batch.raw)
+    if op notin DecodePieces:
+      let zippyCheck = row & ", zippy side"
+      verify(zippyCheck, zippyOutput(batch, op, zippyCheck), batch.raw)
 
 template sample(body: untyped): Sample =
   let start = getMonoTime()
@@ -403,6 +350,7 @@ proc instructions(valgrind, dir: string, op: Operation, side = "nim"): int64 =
   result = counts[1] - counts[0]
 
 proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
+  ## A copy of a compressed record in the zlib loop crosses the reused-buffer limit.
   let
     nimIr = instructions(valgrind, dir, op)
     zlibIr = instructions(valgrind, dir, op, "zlib")
@@ -422,16 +370,12 @@ proc meetsBar(op: Operation, tiny: bool, timeRatio, sizeRatio: float): bool =
   else:
     result = timeRatio <= 1.5 and sizeRatio <= 1.005
 
-proc row(batch: var Batch, dir, name, valgrind: string, op: Operation): bool =
-  let context = &"check failed: {name} {$op}, zlib side"
-  var z: ZlibRow
-  z.initZlib(op, batch.buffer.len, context)
-  defer:
-    discard z.finish(addr z.stream)
-  verifyRow(batch, z, name, op)
-  var ours, baseline: Sample = (int64.high, 0)
+proc timings(
+    batch: var Batch, z: var ZlibRow, op: Operation, context: string
+): Timings =
+  result = Timings(ours: (int64.high, 0), baseline: (int64.high, 0))
   when defined(zippy):
-    var other: Sample = (int64.high, 0)
+    result.other = (int64.high, 0)
   for round in 0 .. Rounds:
     # Reverse order each round and discard the first round as warmup.
     var
@@ -443,18 +387,36 @@ proc row(batch: var Batch, dir, name, valgrind: string, op: Operation): bool =
       nimResult = sample(batch.run(op))
       zlibResult = sample(batch.runZlib(z, op, context))
       when defined(zippy):
-        zippyResult = sample(batch.runZippy(op))
+        if op notin DecodePieces:
+          zippyResult = sample(batch.runZippy(op))
     else:
       when defined(zippy):
-        zippyResult = sample(batch.runZippy(op))
+        if op notin DecodePieces:
+          zippyResult = sample(batch.runZippy(op))
       zlibResult = sample(batch.runZlib(z, op, context))
       nimResult = sample(batch.run(op))
     if round > 0:
-      ours.keepBest(nimResult)
-      baseline.keepBest(zlibResult)
+      result.ours.keepBest(nimResult)
+      result.baseline.keepBest(zlibResult)
       when defined(zippy):
-        other.keepBest(zippyResult)
-  let tiny = name == "tiny"
+        if op notin DecodePieces:
+          result.other.keepBest(zippyResult)
+
+proc row(
+    batch: var Batch, dir, name, valgrind: string, op: Operation, wholeNs: var int64
+): bool =
+  let context = &"check failed: {name} {$op}, zlib side"
+  var z: ZlibRow
+  z.initZlib(Levels[op], op in GzipOps, batch.buffer.len, context)
+  defer:
+    z.close()
+  verifyRow(batch, z, name, op)
+  let
+    best = batch.timings(z, op, context)
+    ours = best.ours
+    baseline = best.baseline
+  if op == Limited:
+    wholeNs = ours.ns
   let
     comp = Levels[op] != 0
     timeRatio = ours.ns / baseline.ns
@@ -464,19 +426,43 @@ proc row(batch: var Batch, dir, name, valgrind: string, op: Operation): bool =
         &"{ours.bytes:>8}/{baseline.bytes:<8} {sizeRatio:>7.3f}"
       else:
         " ".repeat(25)
-    met = meetsBar(op, tiny, timeRatio, sizeRatio)
-    mark = if met: "met" else: "missed"
+    wholeRatio =
+      if op in DecodePieces:
+        ours.ns / wholeNs
+      else:
+        0.0
+    limit = if name == "noise": 1.5 else: 1.2
+    met =
+      case op
+      of InflateLarge:
+        wholeRatio <= limit
+      of InflateSmall:
+        true
+      else:
+        meetsBar(op, name == "tiny", timeRatio, sizeRatio)
+    mark =
+      if op == InflateSmall:
+        "none"
+      elif met:
+        "met"
+      else:
+        "missed"
   var line =
     &"{name:<7} {$op:<11} {ours.ns.float / 1e6:>9.3f} " &
     &"{baseline.ns.float / 1e6:>9.3f} {timeRatio:>7.3f} {size} {mark:<6}"
   when defined(zippy):
-    line.add &" {other.ns.float / 1e6:>9.3f}"
-    if comp:
-      line.add &" {other.bytes:>10}"
+    if op in DecodePieces:
+      line.add " ".repeat(21)
     else:
-      line.add " ".repeat(11)
+      line.add &" {best.other.ns.float / 1e6:>9.3f}"
+      if comp:
+        line.add &" {best.other.bytes:>10}"
+      else:
+        line.add " ".repeat(11)
   if valgrind.len != 0:
     line.add instructionColumns(valgrind, dir, name, op)
+  if op in DecodePieces:
+    line.add &" {wholeRatio:>7.3f}"
   echo line
   result = not met
 
@@ -557,13 +543,14 @@ proc printPieces(table: seq[string], missed: int, withIr: bool) =
 proc printHeader(withIr: bool) =
   echo &"Nim {NimVersion} release | C zlib {zlibVersion()} | best of {Rounds} rounds"
   echo "The target allows 1.2x decode time (1.0x tiny) and 1.5x encode time with 1.005x bytes."
+  echo "Piece decode targets 1.2x whole-buffer time with 64 KiB (1.5x noise); 4 KiB has no target."
   var header =
     "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x target"
   when defined(zippy):
     header.add "  zippy ms    zippy B"
   if withIr:
     header.add "         Nim Ir        zlib Ir    Ir x outside %"
-  echo header
+  echo header & " Whole x"
 
 proc benchmark(wantIr: bool) =
   loadZlib()
@@ -588,8 +575,9 @@ proc benchmark(wantIr: bool) =
     if code != 0:
       raise newException(CheckError, &"could not generate {name}: {output.strip()}")
     var batch = loadBatch(dir)
-    for op in Into .. Gzip:
-      let miss = row(batch, dir, name, valgrind, op)
+    var wholeNs: int64
+    for op in Into .. InflateSmall:
+      let miss = row(batch, dir, name, valgrind, op, wholeNs)
       if miss:
         missed += 1
     if batch.raw[0].len > LargeBuffer: # the other inputs fit in one buffer
@@ -603,13 +591,6 @@ proc sizeWorker(dir, level: string) =
   for i, packed in deflated(raw, range[0 .. 9](level.parseInt)):
     writeFile(dir / ("nim-" & $i), packed)
 
-proc glueReset(s: ptr ZStream): cint {.cdecl.} =
-  ZOk
-
-proc glueStep(s: ptr ZStream, flush: cint): cint {.cdecl.} =
-  s.totalOut = s.availOut
-  result = ZStreamEnd
-
 proc worker(dir: string, op: Operation, reps: int, side: string) =
   var batch = loadBatch(dir)
   var bytes = 0
@@ -617,13 +598,20 @@ proc worker(dir: string, op: Operation, reps: int, side: string) =
     loadZlib()
     let context = &"check failed: {$op}, zlib side"
     var z: ZlibRow
-    z.initZlib(op, batch.buffer.len, context)
-    if side == "glue":
-      z.reset = glueReset
-      z.step = glueStep
+    z.initZlib(Levels[op], op in GzipOps, batch.buffer.len, context)
     defer:
-      discard z.finish(addr z.stream)
+      z.close()
+    var replay: seq[ZlibPiece] = @[]
+    if side == "glue" and op in DecodePieces:
+      let size = DecodeSizes[op]
+      for i, record in batch.encoded:
+        for piece in z.zlibPieces(
+          record, batch.pieceBuffer.toOpenArray(0, size - 1), context, i
+        ):
+          replay.add piece
     for _ in 0 ..< reps:
+      if side == "glue":
+        z.stubCalls(replay)
       bytes = batch.runZlib(z, op, context)
   else:
     for _ in 0 ..< reps:
