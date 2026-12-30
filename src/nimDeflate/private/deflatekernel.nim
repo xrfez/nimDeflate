@@ -39,10 +39,21 @@ const
   # Levels 8 and 9 keep the full depth for smaller output.
   GoodMatch = 8
   QuickLevel = 7 ## highest level that shortens the second match search
+  FastLevel = 3 ## highest level that leaves bytes of a match out of the index
+  # Level 1 indexes only the first and the last byte of a match longer than ShortMatch.
+  # Most of the bytes between are never looked at again. The first byte finds the whole
+  # match when it comes again. The last one finds what followed it, and keeps a run
+  # going past the 258 bytes of one match. zlib's level 1 has the same limit and keeps
+  # the first byte alone. Text of bench/sizecorpus.py, size and instructions over zlib's:
+  #   all bytes               94.1%  1.44
+  #   two at either end       95.2%  1.31
+  #   the first and the last  97.9%  1.19
+  #   the first               98.8%  1.12, and zeros grow to 4.5 times their size
+  ShortMatch = 4 ## longest match that level 1 indexes whole
   # A long match a short distance back is a run: the same few bytes over and
-  # over. Levels 1 to 3 index its last bytes, and levels 2 and 3 also index its first.
-  # Indexing the rest took most of the time on zeros. zlib's fast levels leave out
-  # the inside of any match past 4 to 6 bytes, but that loses the repeats of text
+  # over. Levels 2 and 3 index its first byte and its last ones.
+  # Indexing the rest took most of the time on zeros. zlib leaves out the inside of
+  # any match past 5 or 6 bytes at these levels, but that loses the repeats of text
   # and records and makes them larger.
   # LongRun is the length a match must pass to count as a run. A lower one saves
   # time on shorter runs, but a later search can miss a longer match that starts
@@ -51,8 +62,7 @@ const
   # smaller than zlib's. With 32 they would be 2.0% larger than with 192. Outside
   # that list, 16-bit gray rows with spans of 200 to 500 bytes are about 4.5% larger
   # than with 192 at level 3, and still 16% or more smaller than zlib's.
-  FastLevel = 3 ## highest level that skips indexing the middle of a long run
-  LongRun = 64 ## longest match that is always indexed whole
+  LongRun = 64 ## longest match that levels 2 and 3 always index whole
   RunEnd = 32 ## bytes indexed at the end of a longer run
   # A triple that starts at one of the last two of those bytes reaches past the
   # run. The 30 before them start every triple of a run whose period is at most 30.
@@ -120,10 +130,10 @@ const LengthSymbol = lengthSymbols()
 static:
   doAssert 31 * (BlockTokens + MaxMatch) + 7 <= 8 * StoredSize
 
-# The bytes indexed at a run's end start after the run's first byte, so `indexed`
+# The bytes indexed at the end of a match start after its first byte, so `indexed`
 # never moves back.
 static:
-  doAssert LongRun >= RunEnd
+  doAssert LongRun >= RunEnd and ShortMatch >= 1
 
 func distanceSymbol(d: int): int {.inline.} =
   # Two symbols per extra bit count, selected by the next most significant bit.
@@ -272,6 +282,15 @@ func isFull*(tokens: Tokens): bool {.inline.} =
   ## Whether the block ends here, however much source follows.
   tokens.items.len >= BlockTokens
 
+func keptAtEnd(m: Match, level: int): int {.inline.} =
+  # How many bytes at the end of a match levels 1 to 3 index. The first always is.
+  if level == 1 and m.length > ShortMatch:
+    result = 1
+  elif level > 1 and m.length > LongRun and m.distance <= MaxPeriod:
+    result = RunEnd
+  else:
+    result = m.length
+
 proc fastSteps[T](
     heads, previous: var openArray[T],
     indexed: var int,
@@ -295,21 +314,22 @@ proc fastSteps[T](
       let head = heads[hash]
       let best =
         search(previous, src, pos, depth, min(MaxMatch, src.len - pos), mask, head.int)
-      let skipsMiddle = best.length > LongRun and best.distance <= MaxPeriod
       # Searching first keeps the back link at the far end of a full window intact.
-      # Level 1 leaves the start of a run out, to keep its bytes as in earlier releases.
-      if level != 1 or not skipsMiddle:
-        link(heads, previous, pos, hash, mask, head)
-      if skipsMiddle:
-        first = pos +% best.length -% RunEnd
-        key = seedKey(src, first)
-      else:
-        first = pos +% 1
+      link(heads, previous, pos, hash, mask, head)
+      first = pos +% 1
       if best.length == 1:
         tokens.addLiteral(src[pos])
+        pos = first
       else:
         tokens.addMatch(best)
-      pos += best.length
+        pos += best.length
+        let kept = keptAtEnd(best, level)
+        if kept < best.length:
+          first = pos -% kept
+          # Behind a match that ends the source there is no second byte for the key,
+          # and no search that needs it.
+          if pos < searchEnd:
+            key = seedKey(src, first)
     indexed = first
   # The last two bytes can start triples once a later block has more input.
   while pos < bound and not tokens.isFull:

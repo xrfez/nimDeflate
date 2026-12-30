@@ -46,9 +46,9 @@
 ## Indexing whole runs at level 3 failed "33 bytes before the end of 65, period 1,
 ## level 3". Leaving bytes out at level 4 too, in matches of 64 bytes or at period
 ## 31 failed the same check, as did a period limit of 29. A LongRun of 192 failed
-## "33 bytes before the end of 100, period 1, level 1". Indexing one byte less at
-## the end of a run failed "32 bytes before the end of 65, period 1, level 1", and
-## one more failed for 33 bytes. Without the period limit "period 31, level 1" failed.
+## "33 bytes before the end of 100, period 1, level 2". Indexing one byte less at
+## the end of a run failed "32 bytes before the end of 65, period 1, level 2", and
+## one more failed for 33 bytes. Without the period limit "period 31, level 2" failed.
 ## Not writing the back links failed "chain across runs, level 1". A window one
 ## byte short failed "motif 32768 back, level 1"; one too long raised an index
 ## defect. Indexing nothing of a run failed "the run goes on in the next block".
@@ -63,10 +63,13 @@
 ## step must begin with 250 literals".
 ## Rolling in the middle byte instead of the newest one failed "eight-byte match
 ## at level 6 skips candidate 33". Skipping the first pending index entry when
-## resuming a block failed "text, level 1, 97 bytes at a time". Indexing the first
-## byte of a long run at level 1 failed "level 1 reaches back past the run".
-## Not seeding the key again behind a long run failed "level 1 links position 81 in
-## the bucket of other bytes".
+## resuming a block failed "text, level 1, 97 bytes at a time".
+## At level 1, indexing every byte of a match again failed "level 1 finds the run start",
+## as did leaving out the first; leaving out the last, or a `ShortMatch` of 5, failed
+## "level 1 indexes other bytes of a match of 5, period 1". At levels 2 and 3, leaving out
+## the first byte of a run failed "the first position of a run is indexed, level 2".
+## Not seeding the key again behind a match failed "position 112 is linked in the bucket
+## of other bytes"; doing so behind a match that ends the source raised an IndexDefect.
 ## Taking 8 bytes less room for a block failed "a block is larger than its cost" in
 ## `flush`, in every build; for a `const` only, it did not compile. Without that check
 ## "a store of 8 bytes at 9 of 16" failed, and so did "a cost 24 bits short, fixed codes"
@@ -78,13 +81,13 @@
 ## Comparing eight bytes at a time with `copyMem` in a `const` too did not compile on Nim
 ## 2.2.0: "cannot 'importc' variable at compile time; c_memcpy".
 
-import std/[assertions, importutils, random, sequtils, sets, strutils]
+import std/[algorithm, assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
 from nimDeflate/huffman import buildCodes, flush
 from nimDeflate/private/deflatekernel {.all.} import
-  BlockTokens, LenBase, LongRun, Tokens, bucket, compress, initHistory, initTokens,
-  longest, store, tokenize
+  BlockTokens, History, LenBase, LongRun, Tokens, bucket, compress, initHistory,
+  initTokens, longest, store, tokenize
 import utils/[bytefixtures, longruns]
 
 const HeaderCounts = [
@@ -633,6 +636,21 @@ proc lastMatch(data: seq[byte], level: int): (int, int) =
         (LenBase[last.symbol.int - 257] + last.lengthExtra.int, last.distance.int)
     start = tokens.stop
 
+proc linked(h: History[int32], data: seq[byte]): seq[int] =
+  ## The indexed positions in order, each found in the bucket of its own three bytes.
+  ## `data` is shorter than the ring, so no slot holds an old link.
+  privateAccess(typeof(h))
+  for hash, head in h.heads:
+    var pos = head.int - 1
+    while pos >= 0:
+      let key =
+        (data[pos].uint32 shl 16) or (data[pos + 1].uint32 shl 8) or data[pos + 2].uint32
+      doAssert bucket(key) == hash,
+        "position " & $pos & " is linked in the bucket of other bytes"
+      result.add pos
+      pos = h.previous[pos and (h.previous.len - 1)].int - 1
+  result.sort()
+
 proc checkLongMatches() =
   block firstAndLastPositionsOfARun:
     # A pattern of `period` bytes goes on for `length` more, one match. Then come
@@ -652,10 +670,10 @@ proc checkLongMatches() =
       run.add 1'u8
       for back in [32, 33]:
         let data = run & run[^(back + 1) .. ^1]
-        for level in 1 .. 9:
+        for level in 2 .. 9:
           var h = initHistory[int32](data.len, level)
           discard h.tokenBlock(data.toOpenArray(0, run.high), 0, level)
-          if level in 2 .. 3 and not whole:
+          if level <= 3 and not whole:
             privateAccess(typeof(h))
             doAssert int32(period + 1) in h.heads,
               "the first position of a run is indexed, level " & $level
@@ -670,8 +688,7 @@ proc checkLongMatches() =
     let pattern = "abcdefghijklmnopqrst"
     let text = pattern.repeat(6) & "!" & pattern.repeat(3)
     let data = @(text.toOpenArrayByte(0, text.high))
-    doAssert lastMatch(data, 1) == (60, 121), "level 1 reaches back past the run"
-    for level in 2 .. 3:
+    for level in 1 .. 3:
       doAssert lastMatch(data, level) == (60, 101),
         "level " & $level & " finds the run start"
 
@@ -682,28 +699,36 @@ proc checkLongMatches() =
     for level in 1 .. 3:
       var h = initHistory[int32](data.len, level)
       discard h.tokenBlock(data, 0, level)
-      privateAccess(typeof(h))
-      var links = 0
-      for hash, head in h.heads:
-        var pos = head.int - 1
-        while pos >= 0:
-          let key =
-            (data[pos].uint32 shl 16) or (data[pos + 1].uint32 shl 8) or
-            data[pos + 2].uint32
-          doAssert bucket(key) == hash,
-            "level " & $level & " links position " & $pos &
-              " in the bucket of other bytes"
-          inc links
-          pos = h.previous[pos and (h.previous.len - 1)].int - 1
+      let links = h.linked(data).len
       doAssert links in 32 .. data.len - 32, "the run is left out in part: " & $links
+
+  block levelOneKeepsBothEndsOfAMatch:
+    # Far back or as a run, a match longer than four bytes leaves out all but two.
+    for length in [3, 4, 5, 6, 64, 65, 258]:
+      for period in [1, 300]:
+        let front = noise(period)
+        let data = front & front.cycle(258)[0 ..< length] & noise(300 + 40)[300 .. ^1]
+        var h = initHistory[int32](data.len, 1)
+        let tokens = h.tokenBlock(data, 0, 1)
+        privateAccess(Tokens)
+        privateAccess(typeof(tokens.items[0]))
+        doAssert tokens.items.countIt(it.distance != 0) == 1, "one match is meant"
+        var want = toSeq(0 ..< data.len - 2)
+        if length > 4:
+          want.delete(period + 1 .. period + length - 2)
+        # The search indexes what lies before it, so the last triple is still to come.
+        doAssert h.linked(data) == want,
+          "level 1 indexes other bytes of a match of " & $length & ", period " & $period
 
   block repeatedRecordsAreIndexed:
     # The record comes back twice, then a piece of its middle: the search must find
-    # the second copy, so the inside of a match far back is not left out.
+    # the second copy, so the inside of a match far back is not left out. Level 1
+    # leaves it out and finds the first, which are literals.
     let record = noise(250)
     let data = record & @[1'u8] & record & @[2'u8] & record[100 ..< 120]
     for level in 1 .. 9:
-      doAssert lastMatch(data, level) == (20, 151), "record, level " & $level
+      let distance = if level == 1: 402 else: 151
+      doAssert lastMatch(data, level) == (20, distance), "record, level " & $level
 
   block matchesBehindRuns:
     for level in 1 .. 9:

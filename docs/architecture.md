@@ -238,12 +238,16 @@ three-byte key by loading one new byte at a time.
 A search at levels 1, 2 and 3 tries at most 4, 8 and 16 earlier positions. At
 level 3 that is half as many as zlib tries.
 
-At levels 1 through 3, a match longer than 64 bytes that copies from at most 30
-bytes back is a run of a short pattern. The tables keep the last 32 positions, which
-hold every three-byte sequence of the run. At levels 2 and 3 they also keep the first
-position. Skipping the middle saves time. zlib's levels 1 through 3 leave out the
-inside of any match longer than 4 to 6 bytes. Doing so here makes repeated records and
-text larger.
+At level 1 the tables keep only the first and the last position of a match longer than
+4 bytes. Most of those between would never be looked at. zlib's level 1 keeps the first
+alone; with the last one text comes out about 1% smaller, and zeros less than a quarter
+as large.
+
+At levels 2 and 3, a match longer than 64 bytes that copies from at most 30
+bytes back is a run of a short pattern. The tables keep its first position and the last
+32, which hold every three-byte sequence of the run. Skipping the middle saves time.
+zlib's levels 2 and 3 leave out the inside of any match longer than 5 or 6 bytes. Doing
+so here makes repeated records and text larger.
 
 At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
 to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte
