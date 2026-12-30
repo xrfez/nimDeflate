@@ -65,9 +65,11 @@ else:
     quit(getCurrentExceptionMsg(), QuitFailure)
 ```
 
-Decoding in pieces takes longer than one whole-buffer call: about 1.4 times on text with
-4 KiB buffers. With 64 KiB it measured 1.2 times, or 1.5 on data that did not compress.
-To keep the extra time down, make both the input and the output buffer 64 KiB.
+To keep the extra time of decoding in pieces down, make both the input and the output buffer
+64 KiB. With zlib streams on the two measured processors, text then took 1.10 to 1.18 times the
+whole-buffer time, against 1.24 to 1.35 times with 4 KiB buffers. Noise, which does not
+compress, took 0.99 to 1.07 times with 64 KiB. See the
+[figures for each processor](../../bench/README.md#decompressing-in-pieces).
 
 After each call, take the `written` bytes from the start of `output` and advance the input
 by `consumed`. On `fsNeedOutput`, call again with the input not yet consumed, even if that

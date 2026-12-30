@@ -32,6 +32,77 @@ Cachegrind enabled. The ordinary build includes zippy and qippy from pinned
 commits. Each completed table goes to the summary as soon as its build
 finishes. The job uploads available output unless it is cancelled.
 
+## Speed measured
+
+Intel Xeon Platinum 8573C ([December 30, 2026, `a6b63fe`](https://github.com/xrfez/nimDeflate/actions/runs/52713665550)).
+Both processors used Nim 2.4.4, GCC 13.3.0, C zlib 1.3, zippy 0.10.20 and qippy 0.2.6.
+`text` is 2 MiB, `text64` is 64 KiB, `floats` is 4 MiB of float32 columns, `noise`
+is 1 MiB, and `tiny` is 20,000 records of 128 bytes each.
+
+The ratio divides nimDeflate's time by C zlib's. Compressed bytes are shown in the same
+library order as the times when zippy or qippy differs from nimDeflate by more than 1%.
+
+| Input | Operation | nimDeflate ms | C zlib ms | zippy ms | qippy ms | nimDeflate / C zlib | Compressed bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| text | inflate | 3.777 | 5.625 | 3.462 | 1.979 | 0.672 | — |
+| text | deflate-1 | 14.723 | 17.813 | 8.872 | 8.831 | 0.827 | 694,801 / 707,096 / 721,547 / 721,547 |
+| text | deflate-6 | 153.798 | 116.994 | 57.084 | 58.636 | 1.315 | — |
+| text | deflate-9 | 300.891 | 228.952 | 85.559 | 88.095 | 1.314 | — |
+| text64 | inflate | 0.097 | 0.164 | 0.091 | 0.060 | 0.595 | — |
+| text64 | deflate-1 | 0.438 | 0.511 | 0.286 | 0.287 | 0.857 | 22,062 / 22,396 / 22,550 / 22,550 |
+| text64 | deflate-6 | 3.389 | 2.986 | 1.472 | 1.492 | 1.135 | — |
+| text64 | deflate-9 | 5.830 | 5.258 | 2.077 | 2.105 | 1.109 | — |
+| floats | inflate | 16.020 | 21.862 | 17.989 | 15.230 | 0.733 | — |
+| floats | deflate-1 | 96.173 | 113.099 | 2.463 | 3.514 | 0.850 | 3,721,126 / 3,723,181 / 4,194,635 / 4,194,635 |
+| floats | deflate-6 | 133.348 | 148.955 | 98.670 | 95.291 | 0.895 | 3,709,883 / 3,709,902 / 4,194,635 / 4,194,635 |
+| floats | deflate-9 | 133.643 | 149.338 | 98.569 | 95.097 | 0.895 | 3,709,883 / 3,709,902 / 4,194,635 / 4,194,635 |
+| noise | inflate | 0.114 | 0.337 | 0.220 | 0.073 | 0.339 | — |
+| noise | deflate-1 | 12.159 | 19.150 | 0.573 | 0.853 | 0.635 | — |
+| noise | deflate-6 | 27.308 | 19.878 | 22.551 | 21.701 | 1.374 | — |
+| noise | deflate-9 | 27.392 | 19.879 | 22.564 | 21.837 | 1.378 | — |
+| tiny | inflate | 45.280 | 46.419 | 70.976 | 74.266 | 0.975 | — |
+| tiny | deflate-1 | 160.779 | 136.424 | 30.518 | 30.627 | 1.179 | 2,026,597 / 2,029,607 / 2,514,208 / 2,514,208 |
+| tiny | deflate-6 | 169.701 | 143.365 | 147.144 | 148.373 | 1.184 | 2,022,469 / 2,024,829 / 2,480,213 / 2,480,213 |
+| tiny | deflate-9 | 168.584 | 141.319 | 349.883 | 345.723 | 1.193 | — |
+
+AMD EPYC 7763 ([December 30, 2026, `d086e7e`](https://github.com/xrfez/nimDeflate/actions/runs/52698651845)),
+nimDeflate time divided by C zlib time. The dashes mark compression rows that predate
+16-bit match positions.
+
+| Input | inflate | deflate-1 | deflate-6 | deflate-9 |
+| --- | ---: | ---: | ---: | ---: |
+| text | 0.626 | 0.849 | 1.229 | 1.373 |
+| text64 | 0.613 | — | — | — |
+| floats | 0.884 | 0.878 | 0.937 | 0.940 |
+| noise | 0.311 | 0.635 | 1.360 | 1.345 |
+| tiny | 1.012 | — | — | — |
+
+On the Xeon, zippy and qippy compress faster in every row except `tiny` at level 9.
+They store the floats and produce larger streams on `tiny` at levels 1 and 6.
+Qippy also decodes faster except on `tiny`, where both take more time than nimDeflate.
+In the `text` `inflate` row, qippy takes 0.52 times nimDeflate's time on the Xeon and 0.65
+on the EPYC.
+
+On both processors nimDeflate's `inflate` decodes text, floats and noise in less time than
+C zlib, and `deflate` compresses them in less time at level 1. C zlib compresses text and
+noise in less time at levels 6 and 9 on both processors, and `tiny` at all three levels on
+the Xeon.
+
+These rows of the two runs read `missed` in the ordinary build:
+
+- `tiny inflate 64K`, a new `Inflater` for every stream, takes 1.40 times the time of
+  nimDeflate's whole-buffer `inflate` on the Xeon and 1.65 times on the EPYC; the target is 1.2.
+  That is 1.44 and 1.79 times the time of C zlib, which only resets its stream.
+- `zeros pieces-1` takes 1.55 times the time of nimDeflate's whole-buffer `deflate` on the
+  Xeon and 1.53 times on the EPYC; the target is 1.5.
+- `tiny inflate` takes 1.01 times C zlib's time on the EPYC; the target is 1.0.
+
+The linked runs also have what the tables on this page leave out: the AVX2 build, the rows
+`inflateInto`, `gunzip`, `gunzipInto` and `gzip`, the whole-buffer rows of `zeros`, decompressing
+in pieces for inputs other than `text` and `noise`, and compressing in pieces on the EPYC.
+
+## Benchmark inputs and timing
+
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
 128-byte text records and 64 KiB of text. Python generates the records and
@@ -113,6 +184,15 @@ That ratio sets the 64 KiB target at 1.2× for compressed data and 1.5× for
 target. `Time x` and `Ir x` compare the two piece decoders, and `outside %`
 uses the 1% reused-buffer limit.
 
+`Whole x` in the two runs [linked above](#speed-measured):
+
+| Input | Row | Xeon 8573C | EPYC 7763 |
+| --- | --- | ---: | ---: |
+| text | inflate 64K | 1.096 | 1.176 |
+| text | inflate 4K | 1.235 | 1.348 |
+| noise | inflate 64K | 0.994 | 1.068 |
+| noise | inflate 4K | 0.980 | 1.183 |
+
 ## Compressing in pieces
 
 A second table compares `initDeflater` and `feed` with `deflate` at levels 1 and 6, both
@@ -134,29 +214,26 @@ level 6, so compress small inputs with the whole-buffer calls. For up to 65,536 
 clear tables half as large. Here `deflate` allocates and returns its stream for each record,
 while the run in pieces reuses its output buffer.
 
-The figures below were measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 cores,
-32 threads) under Linux with Nim 2.4.4. The load average was 88 at the start and 108 at
-the end. Read the times as rough. The instruction counts do not depend on
-the load.
+These measurements are from the Intel Xeon Platinum 8573C run linked above.
 
 | Input | Row | Pieces ms | Whole ms | Time x | Ir x |
 | --- | --- | ---: | ---: | ---: | ---: |
-| text | pieces-1 | 30.431 | 31.977 | 0.952 | 1.025 |
-| text | pieces-1 4K | 31.590 | 31.977 | 0.988 | 1.018 |
-| text | pieces-6 | 182.906 | 185.965 | 0.984 | 1.007 |
-| text | pieces-6 4K | 184.312 | 185.965 | 0.991 | 1.005 |
-| floats | pieces-1 | 188.786 | 191.982 | 0.983 | 1.013 |
-| floats | pieces-1 4K | 190.581 | 191.982 | 0.993 | 1.008 |
-| floats | pieces-6 | 208.849 | 203.369 | 1.027 | 1.012 |
-| floats | pieces-6 4K | 214.881 | 203.369 | 1.057 | 1.007 |
-| noise | pieces-1 | 43.009 | 41.165 | 1.045 | 1.011 |
-| noise | pieces-1 4K | 43.368 | 41.165 | 1.053 | 1.005 |
-| noise | pieces-6 | 42.447 | 40.069 | 1.059 | 1.011 |
-| noise | pieces-6 4K | 39.305 | 40.069 | 0.981 | 1.005 |
-| zeros | pieces-1 | 4.665 | 3.938 | 1.185 | 1.356 |
-| zeros | pieces-1 4K | 5.367 | 3.938 | 1.363 | 1.291 |
-| zeros | pieces-6 | 22.878 | 22.712 | 1.007 | 1.072 |
-| zeros | pieces-6 4K | 20.377 | 22.712 | 0.897 | 1.059 |
+| text | pieces-1 | 14.950 | 14.664 | 1.019 | 1.041 |
+| text | pieces-1 4K | 14.969 | 14.664 | 1.021 | 1.030 |
+| text | pieces-6 | 154.105 | 154.634 | 0.997 | 1.007 |
+| text | pieces-6 4K | 154.058 | 154.634 | 0.996 | 1.005 |
+| floats | pieces-1 | 95.804 | 96.231 | 0.996 | 1.023 |
+| floats | pieces-1 4K | 95.801 | 96.231 | 0.996 | 1.015 |
+| floats | pieces-6 | 132.674 | 133.087 | 0.997 | 1.014 |
+| floats | pieces-6 4K | 132.924 | 133.087 | 0.999 | 1.009 |
+| noise | pieces-1 | 12.167 | 12.257 | 0.993 | 1.028 |
+| noise | pieces-1 4K | 12.172 | 12.257 | 0.993 | 1.013 |
+| noise | pieces-6 | 27.299 | 27.436 | 0.995 | 1.011 |
+| noise | pieces-6 4K | 27.291 | 27.436 | 0.995 | 1.005 |
+| zeros | pieces-1 | 2.056 | 1.329 | 1.547 | 1.725 |
+| zeros | pieces-1 4K | 2.071 | 1.329 | 1.559 | 1.602 |
+| zeros | pieces-6 | 7.035 | 6.281 | 1.120 | 1.116 |
+| zeros | pieces-6 4K | 7.067 | 6.281 | 1.125 | 1.095 |
 
 ## Compression sizes by input kind
 
