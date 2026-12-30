@@ -1,5 +1,5 @@
 ## Inputs whose long runs leave most positions out of the search tables at levels 1
-## to 3. `tdeflate` checks the matches found behind the runs, `tzlib` the streams.
+## to 3. `tmatches` checks the matches found behind the runs, `tzlib` the streams.
 
 import std/[importutils, random]
 from nimDeflate/private/deflatekernel import
