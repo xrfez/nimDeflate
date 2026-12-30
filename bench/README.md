@@ -3,14 +3,17 @@
 From the checkout root, run `nim bench` with Python 3.9 or newer available as
 `python3`. Nim builds in release mode. The benchmark loads C zlib at run time
 (`libz.so.1` on Linux, `libz.1.dylib` or `libz.dylib` on macOS, `zlib1.dll` or
-`zlib.dll` on Windows). To include zippy, supply its source path.
+`zlib.dll` on Windows).
 With Valgrind installed, `--ir` adds Cachegrind instruction counts for both sides.
+The optional zippy and qippy columns show times and compressed sizes, with each
+package at the level the row names, for readers choosing a library.
 
 ```sh
 nim bench
 nim bench -- --ir
 nim bench -d:avx2 -- --ir
 nim bench -d:zippy --path:/path/to/zippy/src
+nim bench -d:qippy --path:/path/to/qippy/src
 ```
 
 The `--` separator forwards `--ir` past Nim's compiler option parser. The
@@ -25,8 +28,9 @@ In a public repository on GitHub, open **Actions → Deflate benchmark → Run
 workflow**, select a branch, and start the run. Open the run's **Summary** to
 read both tables or download the **deflate-benchmark** artifact for the text
 files. The two builds run in order on one GitHub-hosted Linux runner with
-Cachegrind enabled. Each completed table goes to the summary as soon as its
-build finishes. The job uploads available output unless it is cancelled.
+Cachegrind enabled. The ordinary build includes zippy and qippy from pinned
+commits. Each completed table goes to the summary as soon as its build
+finishes. The job uploads available output unless it is cancelled.
 
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
@@ -49,6 +53,10 @@ default strategy.
 - Compression allocates output per record. C zlib sizes its buffer with
   `deflateBound`. nimDeflate starts with room for up to 65,535 input bytes
   plus framing overhead and grows its buffer as needed.
+- The calls of zippy and qippy used here, `compress` and `uncompress`, return
+  a fresh string per record in every row, `inflateInto` and `gunzipInto`
+  included. They also write a file name of random length into each gzip header,
+  so their `gzip` sizes differ from run to run.
 
 In a Cachegrind run on 1,000 of the fixed-seed 128-byte `tiny` records,
 initializing and freeing a C zlib stream for each record increased zlib's
@@ -60,18 +68,17 @@ Before timing a row, the benchmark checks each side's output against the
 original records, including length and decode status. A failed check exits
 with code 1 and names the row, side and cause. Completed rows stay in the output.
 
-Times are milliseconds for one pass over a batch. Each side runs a fixed count
-of passes per sample, found so that a sample takes about 20 ms, with at least one
-pass. A sample with zero passes or zero elapsed time fails the run.
-Each row discards a warmup and keeps ten rounds per implementation, with
-nimDeflate and C zlib taking turns in the same process. The time columns show the
-fastest round. `Time x` divides nimDeflate's fastest by C zlib's and `Med x` its
-median by C zlib's. For the
-whole-buffer rows, the target allows up to 1.2× for
-decode (1.0× for tiny parity) and up to 1.5× in time and 1.005× in output size
-for encode. A row is `met` when both ratios are within its time target and
-`missed` when both are over it. When they lie on different sides it reads
-`not decided`.
+Times are milliseconds for one pass over a batch. Each side uses the fastest
+of three single passes to choose a fixed count for a sample of about 20 ms,
+with at least one pass. A sample with zero passes or zero elapsed time fails
+the run. Each row discards a warmup and keeps ten rounds per implementation,
+with the implementations taking turns in the same process. The time columns
+show the fastest round. `Time x` divides nimDeflate's fastest by C zlib's and
+`Med x` its median by C zlib's. For the whole-buffer rows, the target allows
+up to 1.2× for decode (1.0× for tiny parity) and up to 1.5× in time and 1.005×
+in output size for encode. A row is `met` when both ratios are within its time
+target and `missed` when both are over it. When they lie on different sides it
+reads `not decided`.
 The size limit is exact, and exceeding it marks the row `missed`. The line
 below each table counts misses, which leave the exit code unchanged. A failed
 correctness or instruction-count check, including a missing count, fails the run.
@@ -114,11 +121,11 @@ at a time, the rows marked `4K` 4 KiB at a time. The input lies in memory and th
 buffer is reused, so no file is read or written. Before the timing, each stream must
 decode to its original and have the bytes of `deflate`.
 
-The three ways take turns in each round. `Time x` divides the time in pieces by that of
-the whole-buffer call, and `Med x` does the same with the medians. The target is 1.1× with
-64 KiB, or 1.5× for zeros, which come
-out almost empty. With 4 KiB there is none. A line under the table counts the misses.
-`--ir` adds the instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
+The three ways take turns in each round. `Time x` divides the time in pieces by
+that of the whole-buffer call, and `Med x` does the same with the medians. The
+target is 1.1× with 64 KiB, or 1.5× for zeros, which come out almost empty. With
+4 KiB there is none. A line under the table counts the misses. `--ir` adds the
+instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
 
 The table leaves out the two inputs that fit in one buffer of 64 KiB.
 Made a stream of its own each, the 20,000 records of 128 bytes took about 1.4 times as long
