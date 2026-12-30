@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compressing takes fewer instructions than in 0.7.1: on text about 27% fewer at level 1, 20%
+  at level 3 and 7% at level 6. Data that does not compress is copied in one go.
 - Compressed bytes may differ at levels 2 and 3, which now index the first position of long runs.
 - The large-file guide examples take file names from the command line and no longer write samples.
 - The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say

@@ -18,6 +18,10 @@ import ../huffman
 const
   Window* = 32768 ## the farthest distance of a match
   StoredSize* = 65535 ## the most bytes one stored block holds
+  BlockExtra* = 13
+    ## Room that `compress` and `store` need beside the bytes of a block that may be
+    ## stored: the 5 bytes of a stored block's header, and 8 for the last store of a
+    ## compressed one. The trailer of zlib or gzip fits into those 8.
   MaxMatch = 258
   # A block ends at this many tokens, plus any literals and match already
   # being emitted by one lazy search.
@@ -43,8 +47,8 @@ const
   # LongRun is the length a match must pass to count as a run. A lower one saves
   # time on shorter runs, but a later search can miss a longer match that starts
   # inside one. Of the kinds in bench/sizecorpus.py only the flat drawings lose by
-  # it, at level 3: with 64 they are 0.8% larger than with 192, and still 15%
-  # smaller than zlib's. With 32 they would be 1.5% larger than with 192. Outside
+  # it, at level 3: with 64 they are 1.0% larger than with 192, and still 15%
+  # smaller than zlib's. With 32 they would be 2.0% larger than with 192. Outside
   # that list, 16-bit gray rows with spans of 200 to 500 bytes are about 4.5% larger
   # than with 192 at level 3, and still 16% or more smaller than zlib's.
   FastLevel = 3 ## highest level that skips indexing the middle of a long run
@@ -161,6 +165,8 @@ func bucket(key: uint32): int {.inline.} =
   result = int(((key and 0xff_ffff'u32) * 0x9E3779B1'u32) shr 17)
 
 func seedKey(src: openArray[byte], pos: int): uint32 {.inline.} =
+  # A rolling key: it holds the bytes at `pos` and `pos + 1`, and each step on from
+  # there adds the byte at `i + 2`. `bucket` drops the bytes before `i`.
   (src[pos].uint32 shl 8) or src[pos +% 1].uint32
 
 proc link[T](
@@ -270,6 +276,8 @@ proc fastSteps[T](
     src: openArray[byte],
     bound, level: int,
 ) {.noinline.} =
+  # The tables and `indexed` come apart, not as the `History` they are fields of: with
+  # `h: var History[T]` text took 3.5% more instructions at level 1 and 2% at level 3.
   let mask = previous.len - 1
   let depth = SearchDepth[level]
   let searchEnd = min(bound, src.len - 2)
@@ -286,7 +294,7 @@ proc fastSteps[T](
         search(previous, src, pos, depth, min(MaxMatch, src.len - pos), mask, head.int)
       let skipsMiddle = best.length > LongRun and best.distance <= MaxPeriod
       # Searching first keeps the back link at the far end of a full window intact.
-      # Leaving the start of a run out at level 1 preserves its match choices.
+      # Level 1 leaves the start of a run out, to keep its bytes as in earlier releases.
       if level != 1 or not skipsMiddle:
         link(heads, previous, pos, hash, mask, head)
       if skipsMiddle:
@@ -359,19 +367,28 @@ func cost(tokens: Tokens, lit, dist: openArray[Code]): int =
   for i, n in tokens.distances:
     result += n * dist[i].width
 
-proc writeTokens(
+proc writeTokens[C: char | byte](
     w: var BitWriter,
-    dst: var (string | seq[byte]),
-    tokens: Tokens,
+    room: var openArray[C],
+    at: var int,
+    items: openArray[Token],
     lit, dist: openArray[Code],
 ) =
-  for t in tokens.items:
-    w.put(dst, lit[t.symbol])
+  # Copies stay in registers. The `var` parameters would be stored for every token.
+  var bits = w
+  var next = at
+  for t in items:
+    bits.hold(lit[t.symbol])
     if t.distance != 0:
-      w.put(dst, t.lengthExtra.int, LenExtra[t.symbol.int - 257])
-      w.put(dst, dist[t.distSymbol])
-      w.put(dst, t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
-  w.put(dst, lit[256])
+      bits.hold(t.lengthExtra.int, LenExtra[t.symbol.int - 257])
+      bits.hold(dist[t.distSymbol])
+      bits.hold(t.distance.int - DistBase[t.distSymbol], DistExtra[t.distSymbol])
+    # A match takes at most 48 bits: two codes of 15 bits, and 5 + 13 extra bits.
+    bits.flush(room, next)
+  bits.hold(lit[256])
+  bits.flush(room, next)
+  w = bits
+  at = next
 
 proc store*(
     w: var BitWriter,
@@ -386,8 +403,16 @@ proc store*(
   let length = stop - start
   w.put(dst, length, 16)
   w.put(dst, length xor 65535, 16)
-  for i in start ..< stop:
-    dst.addByte src[i]
+  if length > 0:
+    let at = dst.len
+    dst.extend(at + length)
+    when nimvm:
+      for i in 0 ..< length:
+        dst[at + i] = typeof(dst[0])(src[start + i])
+    else:
+      # Checked in danger builds too, as `flush` does. `extend` has made the room.
+      doAssert start >= 0 and stop <= src.len, "a stored block outside the source"
+      copyMem(addr dst[at], addr src[start], length)
 
 proc compress*(
     w: var BitWriter,
@@ -408,10 +433,19 @@ proc compress*(
   let dynamic = header.cost + tokens.cost(lit, dist)
   if stored <= min(fixed, dynamic):
     w.store(dst, src, start, tokens.stop)
-  elif fixed <= dynamic:
-    w.put(dst, 1, 2)
-    w.writeTokens(dst, tokens, FixedLit, FixedDist)
   else:
-    w.put(dst, 2, 2)
-    w.writeHeader(dst, header)
-    w.writeTokens(dst, tokens, lit, dist)
+    # The room for the whole block, taken once. The block has `w.count` bits that wait,
+    # 2 for its type, and as many as its cost says: the header, each code and its extra
+    # bits, each counted once. When k of these bits are out, the next `flush` stores
+    # eight bytes from byte k div 8 on. As k is less than their sum, no store ends past
+    # this room. Should a cost ever be wrong, the check in `flush` stops the program.
+    var at = dst.len
+    dst.extend(at + (w.count + 2 + min(fixed, dynamic)) div 8 + 8)
+    if fixed <= dynamic:
+      w.hold(1, 2)
+      w.writeTokens(dst, at, tokens.items, FixedLit, FixedDist)
+    else:
+      w.hold(2, 2)
+      w.writeHeader(dst, at, header)
+      w.writeTokens(dst, at, tokens.items, lit, dist)
+    dst.setLen(at)

@@ -65,13 +65,24 @@
 ## at level 6 skips candidate 33". Skipping the first pending index entry when
 ## resuming a block failed "text, level 1, 97 bytes at a time". Indexing the first
 ## byte of a long run at level 1 failed "level 1 reaches back past the run".
+## Not seeding the key again behind a long run failed "level 1 links position 81 in
+## the bucket of other bytes".
+## Taking 8 bytes less room for a block failed "a block is larger than its cost" in
+## `flush`, in every build; for a `const` only, it did not compile. Without that check
+## "a store of 8 bytes at 9 of 16" failed, and so did "a cost 24 bits short, fixed codes"
+## when run alone; with both changes AddressSanitizer reported a heap-buffer-overflow.
+## Without `start >= 0` or `stop <= src.len` in `store` "a stored block from -1" or "a
+## stored block to 101" failed. Losing the bits that wait at a block's end failed
+## "isTooLong at size 197". Room for 5 bytes beside a small input instead of 13 failed
+## "0 bytes of noise moved the result".
 
 import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
 from nimDeflate/deflate {.all.} import needsWidePositions, encodeBlocks
-from nimDeflate/huffman import buildCodes
+from nimDeflate/huffman import buildCodes, flush
 from nimDeflate/private/deflatekernel {.all.} import
-  BlockTokens, LenBase, LongRun, Tokens, initHistory, initTokens, longest, tokenize
+  BlockTokens, LenBase, LongRun, Tokens, bucket, compress, initHistory, initTokens,
+  longest, store, tokenize
 import utils/[bytefixtures, longruns]
 
 const HeaderCounts = [
@@ -436,6 +447,71 @@ proc checkBlocks() =
       let z = check(data, level)
       doAssert (z[2].ord and 6) == 4, "expected dynamic codes at level " & $level
 
+proc stopsShort[D: string | seq[byte]](dst: D, data: seq[byte], short: int): bool =
+  ## Whether a block of `data` whose cost is `short` bits less than it takes stops the
+  ## program.
+  var history = initHistory[int32](data.len, 6)
+  var tokens = history.tokenBlock(data, 0, 6)
+  privateAccess(Tokens)
+  tokens.extraBits -= short
+  var w = huffman.BitWriter()
+  var packed = dst
+  result = false
+  try:
+    w.compress(packed, data, 0, tokens)
+  except AssertionDefect:
+    result = true
+
+proc checkRoom() =
+  ## Writing outside the room that was taken must stop the program in every build.
+  block lastStore:
+    var bytes: array[24, byte]
+    for (start, fits) in [(8, true), (9, false)]:
+      var w = huffman.BitWriter()
+      var at = start
+      var stopped = false
+      try:
+        w.flush(bytes.toOpenArray(0, 15), at)
+      except AssertionDefect:
+        stopped = true
+      doAssert stopped != fits, "a store of 8 bytes at " & $start & " of 16"
+
+  # A Defect on its way out of `compress` leaves the codes allocated, which
+  # LeakSanitizer reports.
+  when not defined(nimDeflateSanitize):
+    let text = pages(300)
+    for (data, form) in [(text[0 ..< 12], "fixed codes"), (text, "codes of its own")]:
+      # The last store begins in front of the end mark, whose code has at most 15 bits:
+      # with 24 bits less it surely ends past the room.
+      for (short, stop) in [(0, false), (24, true), (64, true)]:
+        let label = "a cost " & $short & " bits short, " & form
+        doAssert stopsShort(newSeq[byte](), data, short) == stop, label
+        doAssert stopsShort("text", data, short) == stop, label & ", text"
+
+  let data = noise(100)
+  for (start, stop, name) in [(-1, 50, "from -1"), (50, 101, "to 101")]:
+    var w = huffman.BitWriter()
+    var packed: seq[byte] = @[]
+    var stopped = false
+    try:
+      w.store(packed, data, start, stop)
+    except AssertionDefect:
+      stopped = true
+    doAssert stopped, "a stored block " & name
+
+proc checkCapacity() =
+  ## The result of a small input stays where it was first allocated, also when its last
+  ## store needs room past the end of the stream.
+  for n in 0 .. 64:
+    let data = noise(n)
+    for level in 0 .. 1:
+      for (extra, stream) in [
+        (13, deflateRaw(data, level)),
+        (15, deflate(data, level)),
+        (23, gzip(data, level)),
+      ]:
+        doAssert stream.capacity == n + extra, $n & " bytes of noise moved the result"
+
 proc checkGzip() =
   block gzipBytes:
     const Abc = [byte('a'), byte('b'), byte('c')]
@@ -595,6 +671,28 @@ proc checkLongMatches() =
     for level in 2 .. 3:
       doAssert lastMatch(data, level) == (60, 101),
         "level " & $level & " finds the run start"
+
+  block linksBehindRuns:
+    # The key rolls from byte to byte, and starts anew behind the part of a run that is
+    # left out. The data is shorter than the ring, so no slot holds an old link.
+    let data = noise(7).cycle(15) & noise(40)
+    for level in 1 .. 3:
+      var h = initHistory[int32](data.len, level)
+      discard h.tokenBlock(data, 0, level)
+      privateAccess(typeof(h))
+      var links = 0
+      for hash, head in h.heads:
+        var pos = head.int - 1
+        while pos >= 0:
+          let key =
+            (data[pos].uint32 shl 16) or (data[pos + 1].uint32 shl 8) or
+            data[pos + 2].uint32
+          doAssert bucket(key) == hash,
+            "level " & $level & " links position " & $pos &
+              " in the bucket of other bytes"
+          inc links
+          pos = h.previous[pos and (h.previous.len - 1)].int - 1
+      doAssert links in 32 .. data.len - 32, "the run is left out in part: " & $links
 
   block repeatedRecordsAreIndexed:
     # The record comes back twice, then a piece of its middle: the search must find
@@ -756,6 +854,23 @@ const
   FastStreamsInConst = fastStreams(FastText)
   FastByteStreamsInConst = fastStreams(FastText.toOpenArrayByte(0, FastText.high))
 
+func everyForm[D: string | seq[byte]](text: string): D =
+  # A stored block, and one with codes of its own. The latter runs in a `const` from Nim
+  # 2.4 on: a match of eight bytes takes `copyMem`.
+  result = default(D)
+  {.cast(noSideEffect).}:
+    result.addDeflateRaw(text, 0)
+    when (NimMajor, NimMinor) >= (2, 4):
+      result.addDeflateRaw(text, 6)
+
+const
+  FormsText =
+    "It was the best of times, it was the worst of times, it was the age of " &
+    "wisdom, it was the age of foolishness, it was the epoch of belief, it was the " &
+    "epoch of incredulity, it was the season of Light, it was the season of Darkness"
+  FormsInConst = everyForm[string](FormsText)
+  ByteFormsInConst = everyForm[seq[byte]](FormsText)
+
 static:
   doAssert FastByteStreamsInConst == FastStreamsInConst,
     "fast writers with bytes in a const"
@@ -767,6 +882,8 @@ proc main*() =
   checkHistoryStorage()
   checkZlibAndRaw()
   checkBlocks()
+  checkRoom()
+  checkCapacity()
   checkGzip()
   checkMatches()
   checkLongMatches()
@@ -777,6 +894,10 @@ proc main*() =
   doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
   doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,
     "fast writers with bytes and text"
+  let forms = everyForm[seq[byte]](FormsText)
+  doAssert (forms[FormsText.len + 5] and 6) == 4, "the second block has its own codes"
+  doAssert ByteFormsInConst == forms, "stored and dynamic blocks in a const"
+  doAssert FormsInConst == everyForm[string](FormsText), "the same as text"
 
 when isMainModule:
   main()

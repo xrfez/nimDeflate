@@ -144,7 +144,7 @@ proc deflate*(
   ## rounding up to at least one block. A `level` that is not 0 to 9 stops the program
   ## with a `RangeDefect` in every build, before anything is written.
   checkLevel(level)
-  result = newSeqOfCap[byte](min(src.len, StoredSize) + 11)
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + 2 + BlockExtra)
   appendZlib(result, src, level)
 
 proc deflateRaw*(
@@ -153,14 +153,14 @@ proc deflateRaw*(
   ## Encodes `src` as a raw Deflate stream (RFC 1951) ending at a byte boundary.
   ## Uses the same levels as `deflate`.
   checkLevel(level)
-  result = newSeqOfCap[byte](min(src.len, StoredSize) + 5)
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + BlockExtra)
   appendBlocks(result, src, level)
 
 proc gzip*(src: openArray[byte], level: range[0 .. 9] = 6): seq[byte] {.raises: [].} =
   ## Encodes `src` as one deterministic gzip member with no filename or timestamp.
   ## Uses the same levels as `deflate`.
   checkLevel(level)
-  result = newSeqOfCap[byte](min(src.len, StoredSize) + 23)
+  result = newSeqOfCap[byte](min(src.len, StoredSize) + 10 + BlockExtra)
   appendGzip(result, src, level)
 
 proc useBothTargets() {.used.} =
