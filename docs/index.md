@@ -15,6 +15,7 @@
 | Send a gzip response when the client accepts it | [Answer with a compressed body](guide/http-response.md) |
 | Compress the messages of a WebSocket (`permessage-deflate`) | [Compress WebSocket messages](guide/websocket.md) |
 | Write a PNG file, or a compressed stream in a PDF | [Write a PNG file or a PDF stream](guide/png.md) |
+| Read or write the data of one ZIP entry | [Read and write one ZIP entry](guide/zip-entry.md) |
 | Compute the CRC-32 of a PNG chunk or zip entry, or an Adler-32 | [`crc32`](api.md#crc32) and [`adler32`](api.md#adler32) |
 | Move a program from zippy or qippy | [Move from zippy or qippy](guide/from-zippy.md) |
 | Look up a function, a type or what it raises | [API reference](api.md) |

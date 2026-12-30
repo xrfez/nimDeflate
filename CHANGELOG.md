@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a [guide to reading and writing one ZIP entry](docs/guide/zip-entry.md).
+
 ## 0.7.2 (2026-12-30)
 
 **Faster**
