@@ -29,6 +29,9 @@ The commands run in a checkout of this repository.
 - **Bounded.** Every decode has a limit: a number you give, or the size of your buffer. Decoding
   into your buffer or with `feed` allocates no heap memory (`nim c -r tests/tnoalloc.nim`).
 - **No call raises**, [whatever the stream holds](docs/stability.md#from-10).
+- **Text speed.** Unpacking 2 MiB of text takes about two thirds of C zlib 1.3's time.
+  At level 1, compressing that text takes 0.83 to 0.85 times zlib's time on the two processors
+  measured. [Speed measurements](bench/README.md#speed-measured).
 - **Sizes like zlib's**: at most 0.5% larger on 222 of 232 pairs of data and level, with zlib
   1.2.13 (`nim bench -- --sizes`). The other ten, up to 3.84% larger, are
   [named](bench/README.md#compression-sizes-by-input-kind).
@@ -40,9 +43,9 @@ The commands run in a checkout of this repository.
 ## What it is not
 
 - Not for archives: [zippy](https://github.com/guzba/zippy) has zip and tar.
-- Not the fastest: compressing text takes about 1.2 times C zlib's instructions at level 1 and
-  more than twice at levels 6 and 9 (`nim bench -- --ir`). If speed comes first, try
-  [qippy](https://github.com/qouver/qippy) on your own data.
+- Not the fastest: at levels 6 and 9, zippy and qippy compress 2 MiB of text in about a third of
+  nimDeflate's time, with compressed sizes within 0.3%. nimDeflate takes 1.2 to 1.4 times C zlib's
+  time. [Speed measurements](bench/README.md#speed-measured).
 - Not several threads for one .gz file: [gzfast](https://github.com/telatin/gzfast) does that.
 - It does not guess the format: you call `gunzip`, `inflate` (zlib) or `inflateRaw`. It has no
   preset dictionaries.
