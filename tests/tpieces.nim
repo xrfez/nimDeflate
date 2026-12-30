@@ -18,6 +18,10 @@
 ## used 1" (src/nimDeflate/pieces.nim, `feedGzipHeader`), and for zlib
 ## `headerFailures`, "compression method: validated the first header byte alone"
 ## (`feedZlibField`).
+## removed `s.lengths = default(...)` (src/nimDeflate/pieceblocks.nim,
+## `readTableCounts`): "zero run over old lengths: got isBadTable, expected isOk".
+## A run of zeros one too long (`readRepeat` there) failed "paired cuts: got isBadTable,
+## expected isTooLong".
 
 import std/[assertions, os, osproc, sequtils, strutils, typetraits]
 import nimDeflate/[adler32, crc32, inflate, pieces]
@@ -287,6 +291,16 @@ proc schedules(format: range[dfRaw .. dfZlib]) =
   let data = toSeq(0 ..< 380).mapIt((it mod 13 + 65).byte)
   for raw in [deflateStored(data), deflateFixed(data), deflateDynamic(data)]:
     everyCut(wrap(raw, data), data.len, "single cuts", expected, check)
+  # The second table skips with runs of zeros over symbols that the first one used.
+  let letters = toSeq('a'.byte .. 'z'.byte)
+  let digits = toSeq('0'.byte .. '9'.byte)
+  var w = BitWriter()
+  w.putDynamic(tokenize(letters & letters), false)
+  w.putDynamic(tokenize(digits), true)
+  let text = letters & letters & digits
+  let twoTables = wrap(w.finish(), text)
+  doAssert expected(twoTables, text.len).data == text, "two tables: wrong bytes"
+  everyCut(twoTables, text.len, "zero run over old lengths", expected, check)
   var reusable = wrap(deflateFixed(tiny), tiny)
   reusedBuffers(format, reusable)
 

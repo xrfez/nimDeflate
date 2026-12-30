@@ -68,7 +68,9 @@ proc build*(h: var Huff, lens: openArray[uint8], single: bool): bool {.inline.} 
   # of a block's three tables, took a tenth of the time of a 128-byte stream.
   reset h.count
   for l in lens:
-    inc h.count[l]
+    # No length is over 15: it is three bits, a symbol under 16 or a copy of one. The
+    # mask only spares the bounds check.
+    inc h.count[l and 15]
   if h.count[0].int == lens.len:
     # no codes at all: nothing decodes
     h.sparse = true
