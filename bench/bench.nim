@@ -1,11 +1,62 @@
-import std/[monotimes, os, osproc, streams, strformat, strutils, tempfiles, times]
+import
+  std/[cpuinfo, monotimes, os, osproc, streams, strformat, strutils, tempfiles, times]
 import nimDeflate
 import ./zlibbench
 
 when defined(zippy):
   import zippy
 
+when defined(avx2):
+  # The CPU check itself must run before any of the tuned Nim code.
+  {.
+    emit: """
+#include <cpuid.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+__attribute__((constructor, target("arch=x86-64")))
+static void checkBenchmarkCpu(void) {
+  const unsigned features = bit_SSE3 | bit_SSSE3 | bit_CMPXCHG16B | bit_SSE4_1 |
+    bit_SSE4_2 | bit_POPCNT | bit_FMA | bit_MOVBE | bit_F16C;
+  const unsigned bmi = bit_BMI | bit_BMI2;
+  const unsigned extended = bit_LAHF_LM | bit_LZCNT;
+  unsigned a, b, c, d;
+  __builtin_cpu_init();
+  if (!__builtin_cpu_supports("avx2") ||
+      !__get_cpuid(1, &a, &b, &c, &d) || (c & features) != features ||
+      !__get_cpuid_count(7, 0, &a, &b, &c, &d) || (b & bmi) != bmi ||
+      !__get_cpuid(0x80000001, &a, &b, &c, &d) || (c & extended) != extended) {
+    puts("The AVX2 benchmark requires an x86-64-v3 CPU.");
+    exit(EXIT_SUCCESS);
+  }
+}
+"""
+  .}
+
+{.
+  emit: """
+#if defined(__clang__)
+#define BENCH_CC "Clang " __clang_version__
+#elif defined(__GNUC__)
+#define BENCH_CC "GCC " __VERSION__
+#elif defined(_MSC_FULL_VER)
+#define BENCH_STRING_VALUE(n) #n
+#define BENCH_STRING(n) BENCH_STRING_VALUE(n)
+#define BENCH_CC "MSVC " BENCH_STRING(_MSC_FULL_VER)
+#else
+#define BENCH_CC "unknown"
+#endif
+"""
+.}
+var cCompiler {.importc: "BENCH_CC", nodecl.}: cstring
+
 type
+  TargetMark {.pure.} = enum
+    NoTarget = "none"
+    Met = "met"
+    NotDecided = "not decided"
+    Missed = "missed"
+
   Operation {.pure.} = enum
     Into = "inflateInto"
     Limited = "inflate"
@@ -364,11 +415,57 @@ proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
     )
   result = &" {nimIr:>14} {zlibIr:>14} {nimIr / zlibIr:>7.3f} {outside:>9.3f}"
 
-proc meetsBar(op: Operation, tiny: bool, timeRatio, sizeRatio: float): bool =
-  if Levels[op] == 0:
-    result = timeRatio <= (if tiny: 1.0 else: 1.2)
+func timeMark(ratio, target: float): TargetMark =
+  if ratio < target - 0.1:
+    result = Met
+  elif ratio > target + 0.1:
+    result = Missed
   else:
-    result = timeRatio <= 1.5 and sizeRatio <= 1.005
+    result = NotDecided
+
+func rowMark(
+    op: Operation, name: string, timeRatio, sizeRatio, wholeRatio: float
+): TargetMark =
+  case op
+  of InflateLarge:
+    result = timeMark(wholeRatio, if name == "noise": 1.5 else: 1.2)
+  of InflateSmall:
+    result = NoTarget
+  of Into, Limited, Gunzip, GunzipInto:
+    result = timeMark(timeRatio, if name == "tiny": 1.0 else: 1.2)
+  else:
+    result =
+      if sizeRatio > 1.005:
+        Missed
+      else:
+        timeMark(timeRatio, 1.5)
+
+func pieceMark(op: PieceOperation, name: string, ratio: float): TargetMark =
+  if PieceSizes[op] == LargeBuffer:
+    result = timeMark(ratio, if name == "zeros": 1.5 else: 1.1)
+  else:
+    result = NoTarget
+
+static:
+  # Seen to fail with either timing bound removed or the old two-way mark restored.
+  doAssert rowMark(Into, "text64", 115 / 100, 1, 0) == NotDecided, "1.15 is not decided"
+  doAssert rowMark(Into, "text64", 135 / 100, 1, 0) == Missed, "1.35 misses"
+  doAssert rowMark(Into, "text64", 100 / 100, 1, 0) == Met, "1.0 meets"
+  doAssert timeMark(110 / 100, 1.2) == NotDecided, "the lower bound is inclusive"
+  doAssert timeMark(130 / 100, 1.2) == NotDecided, "the upper bound is inclusive"
+  doAssert rowMark(Level6, "text64", 1.5, 1.006, 0) == Missed, "size misses are exact"
+  doAssert rowMark(Level6, "text64", 1.5, 1.005, 0) == NotDecided,
+    "size may meet exactly"
+  doAssert rowMark(Into, "tiny", 1.15, 1, 0) == Missed, "tiny decode targets parity"
+  doAssert rowMark(InflateLarge, "noise", 1.0, 1, 1.45) == NotDecided,
+    "noise uses its own target"
+  doAssert rowMark(InflateSmall, "text64", 1.0, 1, 2.0) == NoTarget,
+    "4 KiB decode has no target"
+  doAssert pieceMark(Pieces1Small, "text", 2.0) == NoTarget,
+    "4 KiB encode has no target"
+  doAssert pieceMark(Pieces1Large, "text", 1.15) == NotDecided,
+    "64 KiB encode uses the margin"
+  doAssert pieceMark(Pieces1Large, "zeros", 1.35) == Met, "zeros use their own target"
 
 proc timings(
     batch: var Batch, z: var ZlibRow, op: Operation, context: string
@@ -403,7 +500,11 @@ proc timings(
           result.other.keepBest(zippyResult)
 
 proc row(
-    batch: var Batch, dir, name, valgrind: string, op: Operation, wholeNs: var int64
+    batch: var Batch,
+    dir, name, valgrind: string,
+    op: Operation,
+    wholeNs: var int64,
+    table: var seq[string],
 ): bool =
   let context = &"check failed: {name} {$op}, zlib side"
   var z: ZlibRow
@@ -431,25 +532,10 @@ proc row(
         ours.ns / wholeNs
       else:
         0.0
-    limit = if name == "noise": 1.5 else: 1.2
-    met =
-      case op
-      of InflateLarge:
-        wholeRatio <= limit
-      of InflateSmall:
-        true
-      else:
-        meetsBar(op, name == "tiny", timeRatio, sizeRatio)
-    mark =
-      if op == InflateSmall:
-        "none"
-      elif met:
-        "met"
-      else:
-        "missed"
+    mark = rowMark(op, name, timeRatio, sizeRatio, wholeRatio)
   var line =
     &"{name:<7} {$op:<11} {ours.ns.float / 1e6:>9.3f} " &
-    &"{baseline.ns.float / 1e6:>9.3f} {timeRatio:>7.3f} {size} {mark:<6}"
+    &"{baseline.ns.float / 1e6:>9.3f} {timeRatio:>7.3f} {size} {$mark:<11}"
   when defined(zippy):
     if op in DecodePieces:
       line.add " ".repeat(21)
@@ -463,8 +549,8 @@ proc row(
     line.add instructionColumns(valgrind, dir, name, op)
   if op in DecodePieces:
     line.add &" {wholeRatio:>7.3f}"
-  echo line
-  result = not met
+  table.add line
+  result = mark == Missed
 
 proc missedLine(missed: int): string =
   if missed == 1:
@@ -513,17 +599,12 @@ proc pieceRows(
     let
       ns = best[i].ns
       ratio = ns / wholeNs
-      limit = if name == "zeros": 1.5 else: 1.1
-    var mark = "none"
-    if PieceSizes[ops[i]] == LargeBuffer:
-      if ratio <= limit:
-        mark = "met"
-      else:
-        mark = "missed"
-        result += 1
+      mark = pieceMark(ops[i], name, ratio)
+    if mark == Missed:
+      result += 1
     var line =
       &"{name:<7} {$ops[i]:<11} {ns.float / 1e6:>9.3f} {wholeNs.float / 1e6:>9.3f} " &
-      &"{ratio:>7.3f} {mark:<6}"
+      &"{ratio:>7.3f} {$mark:<11}"
     if valgrind.len != 0:
       let ir = instructions(valgrind, dir, ops[i])
       line.add &" {ir:>14} {ir / wholeIr:>7.3f}"
@@ -532,7 +613,7 @@ proc pieceRows(
 proc printPieces(table: seq[string], missed: int, withIr: bool) =
   echo "\nCompressing in pieces, with buffers of 64 KiB or 4 KiB, beside `deflate`."
   echo "The target allows 1.1x the time with 64 KiB (1.5x zeros) and sets none for 4 KiB."
-  var header = "Input   Operation   Pieces ms  Whole ms  Time x target"
+  var header = "Input   Operation   Pieces ms  Whole ms  Time x target     "
   if withIr:
     header.add "      Pieces Ir    Ir x"
   echo header
@@ -540,12 +621,37 @@ proc printPieces(table: seq[string], missed: int, withIr: bool) =
     echo line
   echo missedLine(missed)
 
+proc processorName(): string =
+  when defined(linux):
+    let (output, _) = execCmdEx("LC_ALL=C lscpu")
+    result = "unknown"
+    for line in output.splitLines():
+      if line.startsWith("Model name:"):
+        result = line.substr("Model name:".len).strip()
+        break
+  elif defined(macosx):
+    let (output, _) = execCmdEx("sysctl -n machdep.cpu.brand_string")
+    result = output.strip()
+  else:
+    result = getEnv("PROCESSOR_IDENTIFIER", "unknown")
+
+when defined(posix):
+  proc getloadavg(
+    load: ptr cdouble, len: cint
+  ): cint {.importc, cdecl, header: "<stdlib.h>".}
+
+proc loadAverage(): string =
+  result = "unavailable"
+  when defined(posix):
+    var load: array[3, cdouble]
+    if getloadavg(addr load[0], load.len.cint) == load.len.cint:
+      result = &"{load[0]:.2f}, {load[1]:.2f}, {load[2]:.2f}"
+
 proc printHeader(withIr: bool) =
-  echo &"Nim {NimVersion} release | C zlib {zlibVersion()} | best of {Rounds} rounds"
   echo "The target allows 1.2x decode time (1.0x tiny) and 1.5x encode time with 1.005x bytes."
   echo "Piece decode targets 1.2x whole-buffer time with 64 KiB (1.5x noise); 4 KiB has no target."
   var header =
-    "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x target"
+    "Input   Operation      Nim ms   zlib ms  Time x   Nim B / zlib B   Size x target     "
   when defined(zippy):
     header.add "  zippy ms    zippy B"
   if withIr:
@@ -553,6 +659,17 @@ proc printHeader(withIr: bool) =
   echo header & " Whole x"
 
 proc benchmark(wantIr: bool) =
+  let
+    date = now().utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+    (revision, gitCode) = execCmdEx("git rev-parse HEAD", workingDir = BenchDir)
+    commit =
+      if gitCode == 0:
+        revision.strip()
+      else:
+        "unknown"
+    processor = processorName()
+    processors = cpuinfo.countProcessors()
+    build = when defined(avx2): "x86-64-v3 (AVX2)" else: "ordinary"
   loadZlib()
   let valgrind =
     if wantIr:
@@ -567,8 +684,8 @@ proc benchmark(wantIr: bool) =
   defer:
     removeDir(dir)
   var missed, missedPieces = 0
-  var pieceTable: seq[string] = @[]
-  printHeader(valgrind.len != 0)
+  var table, pieceTable: seq[string] = @[]
+  let startLoad = loadAverage()
   for name in ["text", "floats", "noise", "zeros", "tiny", "text64"]:
     let cmd = quoteShellCommand(["python3", "-I", BenchDir / "zlibside.py", name, dir])
     let (output, code) = execCmdEx(cmd)
@@ -577,12 +694,20 @@ proc benchmark(wantIr: bool) =
     var batch = loadBatch(dir)
     var wholeNs: int64
     for op in Into .. InflateSmall:
-      let miss = row(batch, dir, name, valgrind, op, wholeNs)
+      let miss = row(batch, dir, name, valgrind, op, wholeNs, table)
       if miss:
         missed += 1
     if batch.raw[0].len > LargeBuffer: # the other inputs fit in one buffer
       for ops in PieceGroups:
         missedPieces += pieceRows(batch, dir, name, valgrind, ops, pieceTable)
+  let endLoad = loadAverage()
+  echo &"Nim {NimVersion} release ({build}) | C compiler {cCompiler} | C zlib {zlibVersion()}"
+  echo &"{processor} | {processors} logical processors | best of {Rounds} rounds"
+  echo &"Load average (1, 5, 15 min): start {startLoad} | end {endLoad}"
+  echo &"{date} | commit {commit}"
+  printHeader(valgrind.len != 0)
+  for line in table:
+    echo line
   echo missedLine(missed)
   printPieces(pieceTable, missedPieces, valgrind.len != 0)
 

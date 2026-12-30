@@ -9,10 +9,21 @@ With Valgrind installed, `--ir` adds Cachegrind instruction counts for both side
 ```sh
 nim bench
 nim bench -- --ir
+nim bench -d:avx2 -- --ir
 nim bench -d:zippy --path:/path/to/zippy/src
 ```
 
-The `--` separator forwards `--ir` past Nim's compiler option parser.
+The `--` separator forwards `--ir` past Nim's compiler option parser. The
+`-d:avx2` build uses the C compiler's `-march=x86-64-v3` option and reports a
+message if the CPU lacks the required features. Both builds use the system zlib.
+The table records the build, toolchain, CPU, logical processor count, load
+averages at the start and end, UTC date and source commit.
+
+In a public repository on GitHub, open **Actions → Deflate benchmark → Run
+workflow**, select a branch, and start the run. Open the run's **Summary** to
+read both tables or download the **deflate-benchmark** artifact for the text
+files. The two builds run in order on one GitHub-hosted Linux runner with
+Cachegrind enabled.
 
 The fixed-seed inputs are 2 MiB of generated text, a 4 MiB table of eight
 random-walk float32 columns, 1 MiB of noise, 4 MiB of zeros, 20,000 independent
@@ -51,9 +62,11 @@ fastest of ten rounds per implementation. nimDeflate and C zlib take turns
 in the same process. `Time x` divides nimDeflate's time by C zlib's. For the
 whole-buffer rows, the target allows up to 1.2× for
 decode (1.0× for tiny parity) and up to 1.5× in time and 1.005× in output size
-for encode. A target column marks each row met or missed, and one line under the
-table says how many rows miss it. Misses are reported without affecting the exit
-code.
+for encode. A time ratio within 0.1 of its target in either direction reads
+`not decided` after a single run.
+The size limit is exact, and exceeding it marks the row `missed`. The last
+line counts misses, which leave the exit code unchanged. A failed correctness
+or instruction-count check fails the run.
 
 On a busy machine, rerun close ratios before reading them as changes.
 `--ir` runs more slowly. For each side, it subtracts a setup-only run from
