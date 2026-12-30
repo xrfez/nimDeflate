@@ -51,8 +51,8 @@
 ## that check 65,539 failed "a position wrapped: 65539 bytes, level 1, a match from 1 back"
 ## in debug, release and danger builds alike, since a conversion to `uint16` is never
 ## checked. At 65,538 only the last entry wraps, which no search reads.
-## Losing the bits that wait at a block's end failed "isTooLong at size 197" for the data
-## of `lazyChain`.
+## Losing the bits that wait at a block's end failed
+## "shorter lazy search changes raw size at level 6".
 
 import std/[algorithm, assertions, importutils, sequtils, strutils]
 import nimDeflate
