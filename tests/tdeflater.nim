@@ -31,6 +31,10 @@
 ## flushed blocks of one or two bytes as indexed failed "a repeat of short blocks was not
 ## found".
 ##
+## With `--mm:refc`: `before` as a `let` in `checkRebase` failed its first assertion, and
+## a `let` in "aCopyGoesItsOwnWay", made a `var` once the original had gone on, failed
+## "a block is larger than its cost".
+##
 ## With `flush`, in src/nimDeflate/deflater.nim:
 ## Setting `flushing` with nothing new failed "flush at 0: flushed twice", and setting it
 ## once the stream was ending "a flush after `final`".
@@ -485,7 +489,8 @@ proc checkRebase() =
   while tokens.stop < data.len:
     tokens = initTokens(tokens.stop, data.len)
     h.tokenize(tokens, data, data.len, 1)
-  let before = h
+  # `var`: with refc a `let` made from a variable shares its sequences.
+  var before = h
   h.rebase(2 * Window)
   privateAccess(typeof(h))
   for (old, new) in [(before.heads, h.heads), (before.previous, h.previous)]:

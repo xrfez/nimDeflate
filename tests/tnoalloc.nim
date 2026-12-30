@@ -162,7 +162,10 @@ block counterDetectsGrowingOutput:
   let before = allocationCount()
   let decoded = inflate(packed, Payload.len)
   let allocated = allocationCount() - before
-  doAssert allocated > 0, "inflate did not register a heap allocation"
+  # refc does not count the blocks of sequences, so under it the zero counts below
+  # show nothing about them; the statuses and lengths are still checked.
+  when not defined(gcRefc):
+    doAssert allocated > 0, "inflate did not register a heap allocation"
   doAssert decoded.ok and decoded.data.len == Payload.len
 
 template checkBlocks(data: string, level: int, kind: string, btype: int) =
