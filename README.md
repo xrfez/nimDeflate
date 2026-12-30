@@ -45,8 +45,9 @@ The commands run in a checkout of this repository.
 - Not for archives: [zippy](https://github.com/guzba/zippy) has zip and tar.
 - Not the fastest: if speed comes first, try [qippy](https://github.com/qouver/qippy) on your own
   data. It unpacks 2 MiB of text in about half to two thirds of nimDeflate's time. At levels 6 and
-  9, zippy and qippy compress that text in about a third of the time, to sizes within 0.3%;
-  nimDeflate takes 1.2 to 1.4 times C zlib's. [Speed measurements](bench/README.md#speed-measured).
+  9, zippy and qippy compress that text in about a third of nimDeflate's time, to sizes within
+  0.3% of ours; nimDeflate takes 1.2 to 1.4 times C zlib's time.
+  [Speed measurements](bench/README.md#speed-measured).
 - Not several threads for one .gz file: [gzfast](https://github.com/telatin/gzfast) does that.
 - It does not guess the format: you call `gunzip`, `inflate` (zlib) or `inflateRaw`. It has no
   preset dictionaries.

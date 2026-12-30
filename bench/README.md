@@ -80,7 +80,8 @@ nimDeflate time divided by C zlib time. The dashes mark compression rows that pr
 On the Xeon, zippy and qippy compress faster in every row except `tiny` at level 9.
 They store the floats and produce larger streams on `tiny` at levels 1 and 6.
 Qippy also decodes faster except on `tiny`, where both take more time than nimDeflate.
-On `text`, qippy's `inflate` takes 0.52 times nimDeflate's time on the Xeon and 0.65 on the EPYC.
+In the `text` `inflate` row, qippy takes 0.52 times nimDeflate's time on the Xeon and 0.65
+on the EPYC.
 
 On both processors nimDeflate's `inflate` decodes text, floats and noise in less time than
 C zlib, and `deflate` compresses them in less time at level 1. C zlib compresses text and
