@@ -9,6 +9,7 @@
 ## the status, or of the end of the message, we took payloads that zlib refused. Without a
 ## new `Inflater` after a final block, the message after it came out empty.
 ## An empty message sent as no bytes, or one `flush` call only, made zlib refuse ours.
+## The held-memory check is left out where `getMaxMem` is not declared.
 
 import std/[assertions, base64, macros, os, osproc, random, streams, strutils]
 
@@ -189,13 +190,14 @@ proc exchange(python: string) =
   doAssert z.process.waitForExit() == 0
   echo z.sent, " messages read by zlib, ", z.received, " messages read from zlib"
 
-block memory: # first, while the most memory held so far is small
-  var deflater = initDeflater(dfRaw)
-  let part = deflater.compressMessage(newString(65536)) & Tail
-  let payload = part.repeat(300) # 19 MB of zeros
-  let before = getMaxMem()
-  doAssert "over the cap" in newInflater().refusal(payload, 100_000)
-  doAssert getMaxMem() - before < 2_000_000, "the message was held before the cap"
+when declared(getMaxMem):
+  block memory: # first, while the most memory held so far is small
+    var deflater = initDeflater(dfRaw)
+    let part = deflater.compressMessage(newString(65536)) & Tail
+    let payload = part.repeat(300) # 19 MB of zeros
+    let before = getMaxMem()
+    doAssert "over the cap" in newInflater().refusal(payload, 100_000)
+    doAssert getMaxMem() - before < 2_000_000, "the message was held before the cap"
 
 block zlib:
   const Python = when defined(windows): "python" else: "python3"
