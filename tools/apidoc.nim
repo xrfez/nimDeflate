@@ -1,6 +1,6 @@
 ## Writes docs/api.md with the signature and doc comment of every symbol
 ## `import nimDeflate` brings in. Run `nim apidoc` after changing the doc comments.
-## tests/tpages.nim fails when the page is out of date.
+## Requires Nim 2.4 or newer for raw doc comments. tests/tpages.nim checks the page.
 ##
 ##   nim apidoc          # or: nim r tools/apidoc.nim
 ##
@@ -66,34 +66,6 @@ proc exported(source: string): Exported =
       else:
         result.symbols.add ("", last)
 
-proc plain(html: string): string =
-  ## The doc comment of `nim jsondoc`, back from HTML to Markdown.
-  var text = html.multiReplace(
-    ("<tt class=\"docutils literal\">", "`"),
-    ("<tt>", "`"),
-    ("</tt>", "`"),
-    ("<li>", "\n- "),
-    ("</p>", "\n\n"),
-    ("<strong>", "**"),
-    ("</strong>", "**"),
-    ("<em>", "*"),
-    ("</em>", "*"),
-    ("<pre", "\n```\n<pre"),
-    ("</pre>", "\n```\n"),
-  )
-  while true:
-    let first = text.find('<')
-    let last = text.find('>', first + 1)
-    if first < 0 or last < 0:
-      break
-    text.delete(first .. last)
-  text = text.multiReplace(
-    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")
-  )
-  while "\n\n\n" in text:
-    text = text.replace("\n\n\n", "\n\n")
-  text.strip
-
 proc signature(entry: JsonNode): (string, string) =
   ## The declaration without the compiler's notes on effects, and what it raises, in words.
   var code = entry["code"].getStr.strip
@@ -112,22 +84,25 @@ proc signature(entry: JsonNode): (string, string) =
       code = code[0 ..< pragma].strip
   result[0] = code
 
-proc section(title: string, entries: seq[JsonNode]): string =
+proc section(title: string, entries: seq[JsonNode], missing: var seq[string]): string =
   if entries.len == 0:
     return
   result = "\n## " & title & "\n"
   for entry in entries:
     let (code, raises) = entry.signature
-    result.add "\n### `" & entry["name"].getStr.strip(chars = {'`'}) &
-      "`\n\n```nim fragment\n" & code & "\n```\n"
-    let description = entry{"description"}.getStr.plain
-    if description.len > 0:
+    let name = entry["name"].getStr.strip(chars = {'`'})
+    result.add "\n### `" & name & "`\n\n```nim fragment\n" & code & "\n```\n"
+    let description = entry{"description"}.getStr
+    if description.isEmptyOrWhitespace:
+      missing.add title & "." & name
+    else:
       result.add "\n" & description & "\n"
     if raises.len > 0:
       result.add "\n" & raises & "\n"
 
 proc apiText*(root: string): string =
   ## The text of docs/api.md for the project at `root`.
+  ## Raises `ValueError` listing any public symbols that lack doc comments.
   let main = root / "src" / Main.addFileExt("nim")
   let source = readFile(main)
   let public = source.exported
@@ -140,6 +115,7 @@ proc apiText*(root: string): string =
       [
         getCurrentCompilerExe(),
         "jsondoc",
+        "--raw",
         "--project",
         "--docCmd:skip",
         "--hints:off",
@@ -175,6 +151,7 @@ proc apiText*(root: string): string =
     )
 
   var sections: Table[string, string]
+  var missing: seq[string]
   for path in walkDirRec(scratch / "json"):
     if not path.endsWith(".json") or path.extractFilename == "theindex.json":
       continue
@@ -186,7 +163,10 @@ proc apiText*(root: string): string =
       let whole = title in public.modules and name notin public.modules[title]
       if title == Main or whole or single(title, name):
         chosen.add entry
-    sections[title] = section(title, chosen)
+    sections[title] = section(title, chosen, missing)
+  if missing.len > 0:
+    missing.sort
+    raise newException(ValueError, "Missing doc comments for:\n" & missing.join("\n"))
   var titles = toSeq(sections.keys)
   titles.sort
   for title in titles:
