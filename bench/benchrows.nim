@@ -4,12 +4,14 @@ import std/algorithm
 
 type
   TargetMark* {.pure.} = enum
+    ## Outcome of applying the targets for a benchmark row.
     NoTarget = "none"
     Met = "met"
     NotDecided = "not decided"
     Missed = "missed"
 
   Operation* {.pure.} = enum
+    ## Operations timed by the benchmark, including buffer-size variants.
     Into = "inflateInto"
     Limited = "inflate"
     Level1 = "deflate-1"
@@ -26,14 +28,15 @@ type
     Pieces6Small = "pieces-6 4K"
 
   PieceOperation* = range[Pieces1Large .. Pieces6Small]
+    ## Compression operations that pass input and take output in pieces.
   Ratios* = tuple[fastest, median: float] ## One side's time over the other's.
 
 const
-  LargeBuffer* = 65536
-  SmallBuffer* = 4096
-  # The size of the input and of the output buffer.
+  LargeBuffer* = 65536 ## Size of the large piece buffer in bytes.
+  SmallBuffer* = 4096 ## Size of the small piece buffer in bytes.
   PieceSizes*: array[PieceOperation, int] =
     [LargeBuffer, SmallBuffer, LargeBuffer, SmallBuffer]
+    ## Input and output buffer size in bytes for each piece compression operation.
 
 func median(ns: openArray[float]): float =
   let ordered = sorted(ns)

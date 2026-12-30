@@ -4,7 +4,9 @@ import nimDeflate
 import ./[benchrows, zlibbench]
 
 when defined(zippy):
-  import zippy
+  from zippy import nil
+when defined(qippy):
+  from qippy import nil
 
 when defined(avx2):
   # The CPU check itself must run before any of the tuned Nim code.
@@ -70,7 +72,9 @@ type
   Timings = object
     ours, baseline: Side
     when defined(zippy):
-      other: Side
+      zippySide: Side
+    when defined(qippy):
+      qippySide: Side
 
   Batch = object
     raw, encoded, members: seq[string] # members: each record as a gzip file
@@ -205,19 +209,25 @@ proc run(batch: var Batch, op: Operation): int =
       for written in packedPieces(record, op, output):
         result += written
 
-when defined(zippy):
-  proc zippyFormat(op: Operation): CompressedDataFormat =
-    if op in GzipOps: dfGzip else: dfZlib
+when defined(zippy) or defined(qippy):
+  template rivalFormat(codec: untyped, op: Operation): untyped =
+    (
+      if op in GzipOps: codec.CompressedDataFormat.dfGzip
+      else: codec.CompressedDataFormat.dfZlib
+    )
 
-  proc runZippy(batch: Batch, op: Operation): int =
-    let format = zippyFormat(op)
-    if Levels[op] == 0:
-      let records = if op in GzipOps: batch.members else: batch.encoded
-      for record in records:
-        result += uncompress(record, format).len
-    else:
-      for record in batch.raw:
-        result += compress(record, Levels[op], format).len
+  template runRival(codec: untyped, batch: Batch, op: Operation): int =
+    block:
+      let format = rivalFormat(codec, op)
+      var bytes = 0
+      if Levels[op] == 0:
+        let records = if op in GzipOps: batch.members else: batch.encoded
+        for record in records:
+          bytes += codec.uncompress(record, format).len
+      else:
+        for record in batch.raw:
+          bytes += codec.compress(record, dataFormat = format).len
+      bytes
 
 proc toText(bytes: openArray[byte]): string =
   result = newString(bytes.len)
@@ -317,19 +327,6 @@ proc zlibOutput(
     if Levels[op] != 0:
       result = decoded(result, batch.raw, op, context)
 
-when defined(zippy):
-  proc zippyOutput(batch: Batch, op: Operation, context: string): seq[string] =
-    let format = zippyFormat(op)
-    if Levels[op] == 0:
-      let records = if op in GzipOps: batch.members else: batch.encoded
-      for record in records:
-        result.add uncompress(record, format)
-    else:
-      var packed: seq[string]
-      for record in batch.raw:
-        packed.add compress(record, Levels[op], format)
-      result = decoded(packed, batch.raw, op, context)
-
 proc verify(context: string, got, want: seq[string], wanted = "the original") =
   # Stops at the first record that differs from what is wanted, naming row and side.
   if got.len != want.len:
@@ -337,6 +334,24 @@ proc verify(context: string, got, want: seq[string], wanted = "the original") =
   for i in 0 ..< want.len:
     if got[i] != want[i]:
       raise newException(CheckError, &"{context}: record {i} differs from {wanted}")
+
+when defined(zippy) or defined(qippy):
+  template verifyRival(codec: untyped, batch: Batch, op: Operation, row: string) =
+    let context = row & ", " & astToStr(codec) & " side"
+    let format = rivalFormat(codec, op)
+    var output: seq[string] = @[]
+    try:
+      if Levels[op] == 0:
+        let records = if op in GzipOps: batch.members else: batch.encoded
+        for record in records:
+          output.add codec.uncompress(record, format)
+      else:
+        for record in batch.raw:
+          let packed = codec.compress(record, dataFormat = format)
+          output.add codec.uncompress(packed, format)
+    except CatchableError as error:
+      raise newException(CheckError, context & ": " & error.msg)
+    verify(context, output, batch.raw)
 
 proc verifyRow(batch: var Batch, z: var ZlibRow, name: string, op: Operation) =
   ## Before timing, compares every side's output with the original records.
@@ -346,10 +361,12 @@ proc verifyRow(batch: var Batch, z: var ZlibRow, name: string, op: Operation) =
   let zlibCheck = row & ", zlib side"
   verify(nimCheck, nimOutput(batch, op, nimCheck), batch.raw)
   verify(zlibCheck, zlibOutput(batch, z, op, zlibCheck), batch.raw)
-  when defined(zippy):
+  when defined(zippy) or defined(qippy):
     if op notin DecodePieces:
-      let zippyCheck = row & ", zippy side"
-      verify(zippyCheck, zippyOutput(batch, op, zippyCheck), batch.raw)
+      when defined(zippy):
+        verifyRival(zippy, batch, op, row)
+      when defined(qippy):
+        verifyRival(qippy, batch, op, row)
 
 proc instructions(valgrind, dir: string, op: Operation, side = "nim"): int64 =
   let report = dir / "cachegrind"
@@ -398,16 +415,32 @@ proc instructionColumns(valgrind, dir, name: string, op: Operation): string =
     )
   result = &" {nimIr:>14} {zlibIr:>14} {nimIr / zlibIr:>7.3f} {outside:>9.3f}"
 
+template calibratedPasses(probeNs: untyped): int =
+  block:
+    # A stalled probe should not shorten the timed rounds.
+    var fastest = int64(SampleNs)
+    for _ in 1 .. 3:
+      let elapsed = probeNs
+      if elapsed > 0:
+        fastest = min(fastest, elapsed)
+    int(SampleNs div fastest)
+
 template passesIn(work: untyped): int =
-  ## Runs `work` at least once and counts the runs in a `SampleNs` window.
-  let start = getMonoTime()
-  # A pause after starting the clock can use up the window before the first check.
-  discard work
-  var passes = 1
-  while (getMonoTime() - start).inNanoseconds < SampleNs:
+  ## Estimates the number of passes in a sample from the fastest single pass.
+  calibratedPasses:
+    let start = getMonoTime()
     discard work
-    inc passes
-  passes
+    (getMonoTime() - start).inNanoseconds
+
+static:
+  # Fails when only the first probe is kept or zero readings are used.
+  var probe = 0
+  let stalled = calibratedPasses:
+    inc probe
+    if probe == 1: 25_000_000 else: 1_000_000
+  doAssert calibratedPasses(1_000_000) == 20, "one millisecond should fit twenty times"
+  doAssert stalled == calibratedPasses(1_000_000), "25 ms first probe changed the count"
+  doAssert calibratedPasses(0) == 1, "zero clock readings must leave one pass"
 
 template sample(side: var Side, round: int, context: string, work: untyped) =
   ## Times `side.passes` runs of `work`. Round 0 is the warmup and is not kept.
@@ -431,23 +464,48 @@ proc timings(
   let zlibCheck = context & ", zlib side"
   result.ours.passes = passesIn(batch.run(op))
   result.baseline.passes = passesIn(batch.runZlib(z, op, zlibCheck))
-  when defined(zippy):
+  when defined(zippy) or defined(qippy):
+    template sampleRival(codec, side: untyped, round: int) =
+      side.sample(
+        round, context & ", " & astToStr(codec) & " side", runRival(codec, batch, op)
+      )
+
     if op notin DecodePieces:
-      result.other.passes = passesIn(batch.runZippy(op))
+      when defined(zippy):
+        result.zippySide.passes = passesIn(runRival(zippy, batch, op))
+      when defined(qippy):
+        result.qippySide.passes = passesIn(runRival(qippy, batch, op))
   for round in 0 .. Rounds:
     # Reverse order each round.
     if round mod 2 == 0:
       result.ours.sample(round, context & ", nimDeflate side", batch.run(op))
       result.baseline.sample(round, zlibCheck, batch.runZlib(z, op, zlibCheck))
-      when defined(zippy):
+      when defined(zippy) or defined(qippy):
         if op notin DecodePieces:
-          result.other.sample(round, context & ", zippy side", batch.runZippy(op))
+          when defined(zippy):
+            sampleRival(zippy, result.zippySide, round)
+          when defined(qippy):
+            sampleRival(qippy, result.qippySide, round)
     else:
-      when defined(zippy):
+      when defined(zippy) or defined(qippy):
         if op notin DecodePieces:
-          result.other.sample(round, context & ", zippy side", batch.runZippy(op))
+          when defined(qippy):
+            sampleRival(qippy, result.qippySide, round)
+          when defined(zippy):
+            sampleRival(zippy, result.zippySide, round)
       result.baseline.sample(round, zlibCheck, batch.runZlib(z, op, zlibCheck))
       result.ours.sample(round, context & ", nimDeflate side", batch.run(op))
+
+when defined(zippy) or defined(qippy):
+  proc rivalColumns(side: Side, op: Operation): string =
+    if op in DecodePieces:
+      result = " ".repeat(21)
+    else:
+      result = &" {min(side.ns) / 1e6:>9.3f}"
+      if Levels[op] != 0:
+        result.add &" {side.bytes:>10}"
+      else:
+        result.add " ".repeat(11)
 
 proc row(
     batch: var Batch,
@@ -487,14 +545,9 @@ proc row(
     &"{min(baseline.ns) / 1e6:>9.3f} {time.fastest:>7.3f} {time.median:>7.3f} " &
     &"{size} {$mark:<11}"
   when defined(zippy):
-    if op in DecodePieces:
-      line.add " ".repeat(21)
-    else:
-      line.add &" {min(best.other.ns) / 1e6:>9.3f}"
-      if comp:
-        line.add &" {best.other.bytes:>10}"
-      else:
-        line.add " ".repeat(11)
+    line.add rivalColumns(best.zippySide, op)
+  when defined(qippy):
+    line.add rivalColumns(best.qippySide, op)
   if valgrind.len != 0:
     line.add instructionColumns(valgrind, dir, name, op)
   if op in DecodePieces:
@@ -604,6 +657,8 @@ proc printHeader(withIr: bool) =
     "Input   Operation      Nim ms   zlib ms  Time x   Med x   Nim B / zlib B   Size x target     "
   when defined(zippy):
     header.add "  zippy ms    zippy B"
+  when defined(qippy):
+    header.add "  qippy ms    qippy B"
   if withIr:
     header.add "         Nim Ir        zlib Ir    Ir x outside %"
   echo header & " Whole x   Med x"

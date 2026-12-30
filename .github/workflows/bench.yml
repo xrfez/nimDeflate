@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+env:
+  ZIPPY_COMMIT: d04ef53d76132bbd46e4a4a9058440831f0b4824
+  QIPPY_COMMIT: 7c4a0e7362169c20804508f20fc60485179d93b7
+
 jobs:
   benchmark:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
@@ -20,6 +24,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y valgrind zlib1g
+      - uses: actions/checkout@v4
+        with:
+          repository: guzba/zippy
+          ref: ${{ env.ZIPPY_COMMIT }}
+          path: .scratch/zippy
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: qouver/qippy
+          ref: ${{ env.QIPPY_COMMIT }}
+          path: .scratch/qippy
+          persist-credentials: false
       - name: Measure both builds
         shell: bash
         run: |
@@ -37,7 +53,8 @@ jobs:
               printf '```\n\n'
             } >> "$GITHUB_STEP_SUMMARY"
           }
-          run_bench bench-ordinary.txt 'Ordinary build'
+          run_bench bench-ordinary.txt 'Ordinary build' \
+            -d:zippy --path:.scratch/zippy/src -d:qippy --path:.scratch/qippy/src
           run_bench bench-avx2.txt 'x86-64-v3 (AVX2) build' -d:avx2
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
