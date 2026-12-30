@@ -65,10 +65,11 @@ else:
     quit(getCurrentExceptionMsg(), QuitFailure)
 ```
 
-On the two measured processors, decoding text in pieces took 1.24 to 1.35 times the
-whole-buffer time with 4 KiB buffers, and 1.10 to 1.18 times with 64 KiB buffers.
-With 64 KiB buffers, decoding noise took 0.99 to 1.07 times the whole-buffer time.
-See the [benchmark runs](../../bench/README.md#speed-measured).
+To keep the extra time of decoding in pieces down, make both the input and the output buffer
+64 KiB. On the two measured processors, text then took 1.10 to 1.18 times the whole-buffer
+time, against 1.24 to 1.35 times with 4 KiB buffers. Noise, which does not compress, took
+0.99 to 1.07 times with 64 KiB. See the
+[figures for each processor](../../bench/README.md#decompressing-in-pieces).
 
 After each call, take the `written` bytes from the start of `output` and advance the input
 by `consumed`. On `fsNeedOutput`, call again with the input not yet consumed, even if that

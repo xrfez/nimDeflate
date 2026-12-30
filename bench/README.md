@@ -80,12 +80,25 @@ nimDeflate time divided by C zlib time. The dashes mark compression rows that pr
 On the Xeon, zippy and qippy compress faster in every row except `tiny` at level 9.
 They store the floats and produce larger streams on `tiny` at levels 1 and 6.
 Qippy also decodes faster except on `tiny`, where both take more time than nimDeflate.
+On `text`, qippy's `inflate` takes 0.52 times nimDeflate's time on the Xeon and 0.65 on the EPYC.
 
-On both processors nimDeflate decodes text, floats and noise in less time than C zlib
-and compresses them in less time at level 1. C zlib compresses text and noise in less
-time at levels 6 and 9 on both processors, and `tiny` at all three levels on the Xeon.
-The Xeon's missed row is `tiny inflate 64K`: a new `Inflater` for every stream takes
-1.44 times C zlib's time.
+On both processors nimDeflate's `inflate` decodes text, floats and noise in less time than
+C zlib, and `deflate` compresses them in less time at level 1. C zlib compresses text and
+noise in less time at levels 6 and 9 on both processors, and `tiny` at all three levels on
+the Xeon.
+
+These rows of the two runs read `missed` in the ordinary build:
+
+- `tiny inflate 64K`, a new `Inflater` for every stream, takes 1.40 times the time of
+  nimDeflate's whole-buffer `inflate` on the Xeon and 1.65 times on the EPYC; the target is 1.2.
+  That is 1.44 and 1.79 times the time of C zlib, which only resets its stream.
+- `zeros pieces-1` takes 1.55 times the time of nimDeflate's whole-buffer `deflate` on the
+  Xeon and 1.53 times on the EPYC; the target is 1.5.
+- `tiny inflate` takes 1.01 times C zlib's time on the EPYC; the target is 1.0.
+
+The linked runs also have what the tables on this page leave out: the AVX2 build, the rows
+`inflateInto`, `gunzip`, `gunzipInto` and `gzip`, the whole-buffer rows of `zeros`, decompressing
+in pieces for inputs other than `text` and `noise`, and compressing in pieces on the EPYC.
 
 ## Benchmark inputs and timing
 
@@ -169,6 +182,15 @@ That ratio sets the 64 KiB target at 1.2× for compressed data and 1.5× for
 `noise`, which uses stored blocks. The 4 KiB rows report the ratio without a
 target. `Time x` and `Ir x` compare the two piece decoders, and `outside %`
 uses the 1% reused-buffer limit.
+
+`Whole x` in the two runs [linked above](#speed-measured):
+
+| Input | Row | Xeon 8573C | EPYC 7763 |
+| --- | --- | ---: | ---: |
+| text | inflate 64K | 1.096 | 1.176 |
+| text | inflate 4K | 1.235 | 1.348 |
+| noise | inflate 64K | 0.994 | 1.068 |
+| noise | inflate 4K | 0.980 | 1.183 |
 
 ## Compressing in pieces
 
