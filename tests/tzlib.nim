@@ -26,8 +26,11 @@
 ## one too high it gave "total 1 after 0 bytes".
 ## `writeBytes` of an empty blob failed under `nim asan` with
 ## "applying zero offset to null pointer", and so did `readPieces` without `taken < stop`.
+## The last line counts the distinct streams zlib decoded and our readers judged too; the
+## streams zlib made are only read by us, so they are not among them. A `continue` for
+## mutation 0 in `checkDamage` lowered both counts.
 
-import std/[assertions, os, osproc, random, streams, strutils, tempfiles]
+import std/[assertions, os, osproc, random, sets, streams, strutils, tempfiles]
 import nimDeflate
 import utils/longruns
 
@@ -286,7 +289,7 @@ proc checkGrown(
     doAssert decoded.data.len >= data.len and decoded.data[0 ..< data.len] == data,
       context & " " & $decoded.status & " prefix " & $data.len & " input " & $stream
 
-proc checkDamage(f: File, window: int, label: string) =
+proc checkDamage(f: File, window: int, label: string, damaged: var HashSet[seq[byte]]) =
   for i in 0 ..< 10:
     let stream = f.readBlob()
     let used = f.readCount()
@@ -314,8 +317,11 @@ proc checkDamage(f: File, window: int, label: string) =
           " prefix bytes"
       doAssert dst[0 ..< n] == data[0 ..< n],
         context & " fixed " & $fixed.status & " prefix " & $n & " input " & $stream
+    damaged.incl stream
 
-proc checkWritten(f: File, input: Sample, window: int, label: string) =
+proc checkWritten(
+    f: File, input: Sample, window: int, label: string, intact: var HashSet[seq[byte]]
+) =
   for path in ["return", "append bytes", "append string", "in pieces"]:
     let stream = f.readBlob()
     let used = f.readCount()
@@ -324,6 +330,7 @@ proc checkWritten(f: File, input: Sample, window: int, label: string) =
     for (cuts, read) in inPieces(stream, data.len, data.len, window):
       doAssert read.ok and read.used == used and read.data == data,
         label & " " & path & cuts & " " & $read.status
+    intact.incl stream
 
 proc checkFlushed(f: File, input: Sample) =
   ## After each flush zlib has decoded all input before it.
@@ -339,15 +346,15 @@ proc checkFlushed(f: File, input: Sample) =
       doAssert f.readBlob().len == 0, label & "the end: data after the last flush"
       doAssert f.readCount() == 1, label & "the end: zlib did not stop there"
 
-proc checkWriters(f: File, input: Sample) =
+proc checkWriters(f: File, input: Sample, intact, damaged: var HashSet[seq[byte]]) =
   for level in 0 .. 9:
     let label = input.name & " level " & $level
     for window in [15, -15, 31]:
       let format = label & " window " & $window
-      f.checkWritten(input, window, format)
+      f.checkWritten(input, window, format, intact)
       if input.mutate:
         for writer in ["Nim", "zlib"]:
-          f.checkDamage(window, format & " " & writer)
+          f.checkDamage(window, format & " " & writer, damaged)
   if input.mutate:
     f.checkFlushed(input)
 
@@ -395,10 +402,20 @@ proc run(python: string) =
   let f = open(answers, fmRead)
   defer:
     f.close()
+  # Sets, since writers and samples repeat streams byte for byte.
+  var intact, damaged: HashSet[seq[byte]]
   for input in inputs:
     f.checkReaders(input)
-    f.checkWriters(input)
+    f.checkWriters(input, intact, damaged)
   doAssert f.endOfFile
+  # A verdict that differs fails an assertion above, so none did if this line is reached.
+  echo "zlib ",
+    ran.output.strip(),
+    " and nimDeflate judged ",
+    len(intact + damaged),
+    " streams, ",
+    damaged.len,
+    " of them damaged or cut on purpose; 0 verdicts differed"
 
 block zlib:
   const Python = when defined(windows): "python" else: "python3"
