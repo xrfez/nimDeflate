@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-- Compressing takes fewer instructions than in 0.7.1: on text about 27% fewer at level 1, 20%
-  at level 3 and 7% at level 6. Data that does not compress is copied in one go.
-- Compressed bytes may differ at levels 2 and 3, which now index the first position of long runs.
+- Compressing takes fewer instructions than in 0.7.1: on text about 40% fewer at level 1, 20%
+  at level 3 and 7% at level 6. Data that does not compress takes about 60% fewer at levels 1
+  to 3 and 7% fewer at level 6.
+- Compressed bytes change at levels 1 to 3; those of levels 4 to 9 are the ones of 0.7.1.
+  Level 1 remembers only the first and the last byte of a match longer than 4 bytes: text comes
+  out about 4% larger than in 0.7.1, still 2% smaller than zlib's. The size of other data at
+  level 1 changes by up to 12% either way, and none measured is more than 0.33% larger than
+  zlib's. Levels 2 and 3 now index the first position of long runs, and levels 1 to 3 search
+  data that does not compress in steps of up to 17 bytes.
 - The large-file guide examples take file names from the command line and no longer write samples.
 - The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
   that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.

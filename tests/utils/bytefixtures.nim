@@ -1,5 +1,7 @@
 ## Deterministic byte fixtures for the checks of both directions and of Adler-32.
 
+import std/sets
+
 type Lcg* = object
   s*: uint64
 
@@ -24,6 +26,29 @@ proc noise*(n: int): seq[byte] =
   for b in result.mitems:
     state = state * 1664525'u32 + 1013904223'u32
     b = byte(state shr 24)
+
+proc uniqueTriples*(n: int): seq[byte] =
+  ## Noise in which no three bytes come twice, so that no search finds anything.
+  var r = Lcg(s: 11)
+  var seen: HashSet[int]
+  while result.len < n:
+    let value = r.next() and 255
+    if result.len < 2:
+      result.add byte(value)
+    elif not seen.containsOrIncl(
+      (result[^2].int shl 16) or (result[^1].int shl 8) or value
+    ):
+      result.add byte(value)
+
+proc noiseWithRepeats*(n: int): seq[byte] =
+  ## Noise that repeats 40 bytes of its own after every 1500. Which of them match depends
+  ## on where levels 1 to 3 search.
+  var r = Lcg(s: 13)
+  while result.len < n:
+    for _ in 1 .. 1500:
+      result.add byte(r.next() and 255)
+    result.add result[^1000 ..< ^960]
+  result.setLen(n)
 
 proc pages*(n: int): seq[byte] =
   ## The text of a printed table, as a PDF page holds it.

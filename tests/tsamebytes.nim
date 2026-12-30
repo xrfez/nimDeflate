@@ -2,10 +2,11 @@
 ## compares what it writes with the CRC-32 numbers below, so two that differ cannot
 ## both pass.
 ##
-## Changes that were seen to fail: a `LongRun` of 192 in
-## src/nimDeflate/private/deflatekernel.nim changed levels 1 to 3 and the `Deflater` at
-## level 1; one changed byte of the data failed "the test's own data differs". With no
-## block given the fixed codes, "short" failed (and no other input here does that alone).
+## Changes that were seen to fail, in src/nimDeflate/private/deflatekernel.nim: a `LongRun`
+## of 192 changed levels 2 and 3, a `ShortMatch` of 5 level 1 and the `Deflater` there, and
+## a `MaxStep` of 17 levels 1 to 3 and the `Deflater`. One changed byte of the data failed
+## "the test's own data differs". With no block given the fixed codes, "short" failed (and
+## no other input here does that alone).
 
 import nimDeflate
 import nimDeflate/crc32
@@ -13,7 +14,7 @@ import nimDeflate/crc32
 const
   DataCrc = 1510682379'u32
   RawCrc: array[0 .. 9, uint32] = [
-    2360570842'u32, 1655235526'u32, 2448810691'u32, 3044226138'u32, 3813134017'u32,
+    2360570842'u32, 238804828'u32, 2449475408'u32, 3128212278'u32, 3813134017'u32,
     3612085686'u32, 3023355164'u32, 4112375800'u32, 423131137'u32, 1155807159'u32,
   ]
   ZlibCrc = 3316829442'u32 # level 6

@@ -23,7 +23,13 @@
 ## three windows did not compile.
 ## In src/nimDeflate/private/deflatekernel.nim, `rebase`: without the comparison
 ## "entry 64196 became -1340"; leaving out `previous` raised an IndexDefect; leaving
-## out `indexed` failed "text, 131073 bytes, level 1".
+## out `indexed` failed "text, 131073 bytes, level 1"; leaving out `matched` failed "noise
+## with repeats, 300000 bytes, level 1", and without its `max` "the last match was dropped:
+## -46555".
+## In `fastSteps`, ending a step over noise at `bound`, or not keeping `matched` from call
+## to call, failed "noise with repeats, 300000 bytes, level 1". Counting the bytes of
+## flushed blocks of one or two bytes as indexed failed "a repeat of short blocks was not
+## found".
 ##
 ## With `flush`, in src/nimDeflate/deflater.nim:
 ## Setting `flushing` with nothing new failed "flush at 0: flushed twice", and setting it
@@ -208,6 +214,20 @@ proc checkLevels() =
     let cuts = Cuts(firstIn: 0, firstOut: 100, inChunk: 40_009, outChunk: 5003)
     for format in DeflateFormat:
       data.check(expected(data, format, level), format, level, cuts, "mixed")
+
+proc checkNoiseSteps() =
+  # Levels 1 to 3 count the literals in a row to know where to search next, also over
+  # the calls and when the buffer slides.
+  let data = noiseWithRepeats(300_000)
+  for level in 1 .. 3:
+    for cuts in [
+      Cuts(firstIn: 0, firstOut: 100, inChunk: 40_009, outChunk: 5003),
+      Cuts(firstIn: 1, firstOut: 0, inChunk: 97, outChunk: 70_000),
+    ]:
+      for format in DeflateFormat:
+        data.check(
+          expected(data, format, level), format, level, cuts, "noise with repeats"
+        )
 
 proc feedAtRandom(
     s: var Deflater, rng: var Rand, data: openArray[byte], maxIn, maxOut: int
@@ -474,6 +494,10 @@ proc checkRebase() =
       doAssert new[i] == max(0, entry - 2 * Window),
         "entry " & $entry & " became " & $new[i]
   doAssert h.indexed == before.indexed - 2 * Window, "the next byte to index"
+  doAssert before.matched > 2 * Window
+  doAssert h.matched == before.matched - 2 * Window, "the end of the last match"
+  h.rebase(2 * Window)
+  doAssert h.matched == 0, "the last match was dropped: " & $h.matched
 
 proc checkMemory() =
   # At level 0 the last block is a full one and takes the trailer with it.
@@ -857,6 +881,7 @@ proc main() =
   checkBlockEnds()
   checkLookAhead()
   checkLevels()
+  checkNoiseSteps()
   checkRandomCuts()
   checkEnd()
   checkValue()
