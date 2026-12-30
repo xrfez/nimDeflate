@@ -75,6 +75,8 @@
 ## stored block to 101" failed. Losing the bits that wait at a block's end failed
 ## "isTooLong at size 197". Room for 5 bytes beside a small input instead of 13 failed
 ## "0 bytes of noise moved the result".
+## Comparing eight bytes at a time with `copyMem` in a `const` too did not compile on Nim
+## 2.2.0: "cannot 'importc' variable at compile time; c_memcpy".
 
 import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
@@ -502,15 +504,16 @@ proc checkRoom() =
 proc checkCapacity() =
   ## The result of a small input stays where it was first allocated, also when its last
   ## store needs room past the end of the stream.
+  # Asked where each result is made: a `for` over a list of results copies it on some Nim versions.
   for n in 0 .. 64:
     let data = noise(n)
+    template checkRoom(stream: untyped, extra: int) =
+      doAssert stream.capacity == n + extra, $n & " bytes of noise moved the result"
+
     for level in 0 .. 1:
-      for (extra, stream) in [
-        (13, deflateRaw(data, level)),
-        (15, deflate(data, level)),
-        (23, gzip(data, level)),
-      ]:
-        doAssert stream.capacity == n + extra, $n & " bytes of noise moved the result"
+      checkRoom(deflateRaw(data, level), 13)
+      checkRoom(deflate(data, level), 15)
+      checkRoom(gzip(data, level), 23)
 
 proc checkGzip() =
   block gzipBytes:
@@ -855,13 +858,11 @@ const
   FastByteStreamsInConst = fastStreams(FastText.toOpenArrayByte(0, FastText.high))
 
 func everyForm[D: string | seq[byte]](text: string): D =
-  # A stored block, and one with codes of its own. The latter runs in a `const` from Nim
-  # 2.4 on: a match of eight bytes takes `copyMem`.
+  # A stored block, and one with codes of its own and matches of eight bytes and more.
   result = default(D)
   {.cast(noSideEffect).}:
     result.addDeflateRaw(text, 0)
-    when (NimMajor, NimMinor) >= (2, 4):
-      result.addDeflateRaw(text, 6)
+    result.addDeflateRaw(text, 6)
 
 const
   FormsText =
