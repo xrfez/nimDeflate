@@ -7,12 +7,12 @@ or `dfRaw`) and the largest output you accept. The other direction is
 [Compress a file larger than memory](compress-large.md).
 
 Save this program as `unpack.nim`, build with `nim c -d:release unpack.nim`, and run
-`./unpack my.gz my.txt`. It uses two 64 KiB buffers and gives the output its target name
-with a hard link after `isOk`. Use a new target on a filesystem that supports hard links.
+`./unpack my.gz my.txt`. It uses two 64 KiB buffers. Choose a target whose name and
+`.part` name are both free.
 To work with lines directly, see [Read a .gz file line by line](gz-lines.md).
 
 ```nim
-import std/[os, syncio, tempfiles]
+import std/[os, syncio]
 import nimDeflate
 
 const Limit = 64'i64 shl 30 # 64 GiB: the largest output you are prepared to write
@@ -38,17 +38,13 @@ proc copyDecoded(src, dst: File): InflateStatus =
       return r.status
 
 proc unpack(packed, target: string) =
-  try:
-    discard getFileInfo(target, followSymlink = false)
-    raise newException(IOError, "target already exists: " & target)
-  except OSError:
-    discard # Creating the output will report any path errors.
+  let part = target & ".part"
+  for path in [target, part]:
+    if fileExists(path) or dirExists(path):
+      raise newException(IOError, "output already exists: " & path)
   let src = open(packed)
   defer: src.close()
-  let parent = target.splitPath.head
-  let dir = createTempDir(".unpack-", "", expandFilename(if parent == "": "." else: parent))
-  defer: removeDir(dir)
-  let part = dir / "output.part"
+  defer: removeFile(part)
   block:
     # Unbuffered, so that a failed write raises here and is not lost at close.
     let dst = open(part, fmWrite, bufSize = 0)
@@ -56,7 +52,7 @@ proc unpack(packed, target: string) =
     let status = copyDecoded(src, dst)
     if status != isOk:
       raise newException(IOError, packed & ": " & describe(status) & " (" & $status & ")")
-  createHardlink(part, target) # Refuses a target created while decoding ran.
+  moveFile(part, target)
 
 if paramCount() != 2:
   echo "Usage: unpack source.gz target"
@@ -100,9 +96,9 @@ a size the input claims.
 
 ### Output is unverified until the end
 
-`feed` can write bytes before it checks their checksum. The program keeps them in a temporary
-file until `isOk` and removes it on failure. `status` is `isTruncated` until `state` is
-`fsDone`. `ok(r)` is true only for a finished stream with `isOk`.
+`feed` can write bytes before it checks their checksum. The program writes to `.part`,
+gives it the target name after `isOk`, and removes it on failure. `status` is `isTruncated`
+until `state` is `fsDone`. `ok(r)` is true only for a finished stream with `isOk`.
 
 ### A connection that stays open
 

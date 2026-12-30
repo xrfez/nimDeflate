@@ -1,10 +1,8 @@
 ## Run the large-file programs from their Markdown pages.
 ## The old programs created samples without arguments. Removing the usage check
-## failed without arguments. Removing target refusal lost its diagnostic, sending
+## failed without arguments. Skipping either output name lost its refusal, sending
 ## final on the first read cut the input, ignoring the decoder status published a
-## cut stream, and removing cleanup left a temporary directory behind.
-## Skipping the current directory fallback broke bare names. Normalizing `..`
-## before resolving a symlink chose the wrong parent for the temporary file.
+## cut stream, and removing cleanup left temporary output behind.
 
 import std/[assertions, os, osproc, sets, strutils, tempfiles]
 import nimDeflate
@@ -50,10 +48,16 @@ proc checkUsage(program, dir: string) =
 proc checkRefusals(program, dir, source: string) =
   let original = readFile(dir / source)
   let before = entries(dir)
-  for target in [source, "existing", "taken"]:
+  for (target, occupied) in [
+    ("existing", "existing"),
+    ("taken", "taken"),
+    ("partial", "partial.part"),
+    ("partial-dir", "partial-dir.part"),
+    (source, source),
+  ]:
     let (output, code) = run(program, dir, source, target)
-    doAssert code != 0 and ("target already exists: " & target) in output,
-      program.splitFile.name & " did not refuse before opening target " & target & "\n" &
+    doAssert code != 0 and ("output already exists: " & occupied) in output,
+      program.splitFile.name & " did not refuse existing path " & occupied & "\n" &
         output
   let (output, code) = run(program, dir, source, "missing" / "output")
   doAssert code != 0 and "missing" in output,
@@ -61,6 +65,8 @@ proc checkRefusals(program, dir, source: string) =
   doAssert readFile(dir / source) == original, "source changed"
   doAssert readFile(dir / "existing") == "keep", "existing target changed"
   doAssert dirExists(dir / "taken"), "existing directory changed"
+  doAssert readFile(dir / "partial.part") == "keep part", "existing .part file changed"
+  doAssert dirExists(dir / "partial-dir.part"), "existing .part directory changed"
   doAssert entries(dir) == before, "a refused operation left files behind"
 
 proc main() =
@@ -104,23 +110,9 @@ proc main() =
 
   writeFile(runDir / "existing", "keep")
   createDir(runDir / "taken")
+  writeFile(runDir / "partial.part", "keep part")
+  createDir(runDir / "partial-dir.part")
   checkRefusals(pack, runDir, "source text")
   checkRefusals(unpack, runDir, "stored.gz")
-
-  when defined(posix):
-    block targetThroughSymlink:
-      createDir(runDir / "tree/nested")
-      createDir(runDir / "tree/out")
-      createSymlink(runDir / "tree/nested", runDir / "link")
-      let encoded = run(pack, runDir, "source text", "link/../out/packed.gz")
-      doAssert encoded.exitCode == 0,
-        "pack chose the wrong target directory\n" & encoded.output
-      let decoded =
-        run(unpack, runDir, "tree/out/packed.gz", "link/../out/restored.txt")
-      doAssert decoded.exitCode == 0,
-        "unpack chose the wrong target directory\n" & decoded.output
-      doAssert readFile(runDir / "tree/out/restored.txt") ==
-        readFile(runDir / "source text")
-      doAssert entries(runDir / "tree/out") == ["packed.gz", "restored.txt"].toHashSet
 
 main()

@@ -2,11 +2,11 @@
 
 `initDeflater` starts a stream in a format (`dfGzip`, `dfZlib` or `dfRaw`) and `feed` compresses
 it a buffer at a time. Save this program as `pack.nim`, build with `nim c -d:release pack.nim`,
-and run `./pack my.txt my.txt.gz`. It uses two 64 KiB buffers and gives the complete output
-its target name with a hard link. Use a new target on a filesystem that supports hard links.
+and run `./pack my.txt my.txt.gz`. It uses two 64 KiB buffers. Choose a target whose name
+and `.part` name are both free.
 
 ```nim
-import std/[os, syncio, tempfiles]
+import std/[os, syncio]
 import nimDeflate
 
 proc copyCompressed(src, dst: File) =
@@ -34,23 +34,19 @@ proc copyCompressed(src, dst: File) =
       break
 
 proc pack(source, target: string) =
-  try:
-    discard getFileInfo(target, followSymlink = false)
-    raise newException(IOError, "target already exists: " & target)
-  except OSError:
-    discard # Creating the output will report any path errors.
+  let part = target & ".part"
+  for path in [target, part]:
+    if fileExists(path) or dirExists(path):
+      raise newException(IOError, "output already exists: " & path)
   let src = open(source)
   defer: src.close()
-  let parent = target.splitPath.head
-  let dir = createTempDir(".pack-", "", expandFilename(if parent == "": "." else: parent))
-  defer: removeDir(dir)
-  let part = dir / "output.part"
+  defer: removeFile(part)
   block:
     # Unbuffered, so that a failed write raises here and is not lost at close.
     let dst = open(part, fmWrite, bufSize = 0)
     defer: dst.close()
     copyCompressed(src, dst)
-  createHardlink(part, target) # Refuses a target created while compression ran.
+  moveFile(part, target)
 
 if paramCount() != 2:
   echo "Usage: pack source target.gz"
@@ -61,7 +57,7 @@ else:
     quit(getCurrentExceptionMsg(), QuitFailure)
 ```
 
-The filesystem operations can fail. The program removes its temporary output on failure.
+The program writes to `.part`, gives it the target name once complete, and removes it on failure.
 Passing `final` too early or skipping input after `fsNeedOutput` can produce a valid, shorter
 stream. Compare `used` at `fsDone` with the bytes you read or with the input length if known.
 
