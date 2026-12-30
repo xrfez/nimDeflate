@@ -91,7 +91,9 @@ const
   ReuseBuffer = {Into, GunzipInto} + DecodePieces
   BenchDir = currentSourcePath.parentDir
 
-proc zlibInput(batch: var Batch, op: Operation): ptr seq[string] =
+proc input(batch: var Batch, op: Operation): ptr seq[string] =
+  ## Borrows the records `op` reads. A `let` of the seq itself copies all of them, inside
+  ## the clock of a timed loop.
   if Levels[op] != 0:
     result = addr batch.raw
   elif op in GzipOps:
@@ -100,7 +102,7 @@ proc zlibInput(batch: var Batch, op: Operation): ptr seq[string] =
     result = addr batch.encoded
 
 proc runZlib(batch: var Batch, z: var ZlibRow, op: Operation, context: string): int =
-  let records = batch.zlibInput(op)
+  let records = batch.input(op)
   if op in DecodePieces:
     let size = DecodeSizes[op]
     for i in 0 ..< records[].len:
@@ -218,15 +220,15 @@ when defined(zippy) or defined(qippy):
 
   template runRival(codec: untyped, batch: Batch, op: Operation): int =
     block:
-      let format = rivalFormat(codec, op)
+      let
+        format = rivalFormat(codec, op)
+        records = batch.input(op)
       var bytes = 0
-      if Levels[op] == 0:
-        let records = if op in GzipOps: batch.members else: batch.encoded
-        for record in records:
-          bytes += codec.uncompress(record, format).len
-      else:
-        for record in batch.raw:
-          bytes += codec.compress(record, Levels[op], format).len
+      for i in 0 ..< records[].len:
+        if Levels[op] == 0:
+          bytes += codec.uncompress(records[][i], format).len
+        else:
+          bytes += codec.compress(records[][i], Levels[op], format).len
       bytes
 
 proc toText(bytes: openArray[byte]): string =
@@ -309,7 +311,7 @@ proc nimOutput(batch: var Batch, op: Operation, context: string): seq[string] =
 proc zlibOutput(
     batch: var Batch, z: var ZlibRow, op: Operation, context: string
 ): seq[string] =
-  let records = batch.zlibInput(op)
+  let records = batch.input(op)
   if op in DecodePieces:
     let size = DecodeSizes[op]
     for i, record in records[]:
@@ -338,16 +340,16 @@ proc verify(context: string, got, want: seq[string], wanted = "the original") =
 when defined(zippy) or defined(qippy):
   template verifyRival(codec: untyped, batch: Batch, op: Operation, row: string) =
     let context = row & ", " & astToStr(codec) & " side"
-    let format = rivalFormat(codec, op)
+    let
+      format = rivalFormat(codec, op)
+      records = batch.input(op)
     var output: seq[string] = @[]
     try:
-      if Levels[op] == 0:
-        let records = if op in GzipOps: batch.members else: batch.encoded
-        for record in records:
-          output.add codec.uncompress(record, format)
-      else:
-        for record in batch.raw:
-          let packed = codec.compress(record, Levels[op], format)
+      for i in 0 ..< records[].len:
+        if Levels[op] == 0:
+          output.add codec.uncompress(records[][i], format)
+        else:
+          let packed = codec.compress(records[][i], Levels[op], format)
           output.add codec.uncompress(packed, format)
     except CatchableError as error:
       raise newException(CheckError, context & ": " & error.msg)
