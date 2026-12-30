@@ -42,7 +42,8 @@ const
 type Deflater* = object
   ## Compresses one stream a buffer at a time, for input or output that does not fit in
   ## memory. The value is under 3 KB; from the first `feed` or `flush` it also holds
-  ## about 560 KB on the heap (200 KB at level 0). Assignment copies all of it. A default
+  ## about 560 KB on the heap (200 KB at level 0). Assignment copies all of it, but with
+  ## `--mm:refc` a `let` from a variable shares the sequences: use a `var`. A default
   ## value does what `initDeflater(dfRaw)` does.
   format: DeflateFormat
   # The level `xor` `DefaultLevel`, read by `level`. Some default values are zeros,
