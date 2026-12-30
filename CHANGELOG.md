@@ -11,6 +11,10 @@
   level 1 changes by up to 12% either way, and none measured is more than 0.33% larger than
   zlib's. Levels 2 and 3 now index the first position of long runs, and levels 1 to 3 search
   data that does not compress in steps of up to 17 bytes.
+- The tests now also run with `--mm:arc`, `--mm:atomicArc` and `--mm:refc`, and built for
+  `x86-64-v3`. With `--mm:refc`, `inflate`, `inflateRaw` and `gunzip` do not compile in a
+  `const`, and a running `Deflater` has to be copied into a `var`, not a `let`
+  ([limits](docs/limits.md#systems-and-nim-versions)).
 - The large-file guide examples take file names from the command line and no longer write samples.
 - The words of `describe` for `isBadHeader`, `isBadBlockType` and `isBadStored` now also say
   that this may be the wrong decoder for the data: raw Deflate, zlib or gzip.

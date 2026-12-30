@@ -41,6 +41,10 @@
 ## inflate and inflateRaw cells failed "zlib: page ["`isBadStored`", "decodes",
 ## "`isBadHeader`"], worked out ["decodes", "`isBadStored`", "`isBadHeader`"]".
 ## Taking out the zlib row failed "`found == 1` zlib".
+## A `template` for the copy in `checkInflaterCopy`, so that both names are one `Inflater`,
+## failed "Inflater copy".
+## With `--mm:refc`, decoding the growing readers in a `const` did not compile: "attempt to
+## access a nil address".
 
 import std/[algorithm, assertions, os, random, sequtils, strutils]
 import nimDeflate
@@ -122,12 +126,13 @@ template decoded(call, src: untyped): untyped =
   ## The result, one cut off by the limit, and the room a size hint reserves.
   (call(src, Limit), call(src, 3), call(src, Limit, sizeHint = 15).data.capacity)
 
-template read(zlib, raw, gz: untyped): untyped =
-  ## The seven readers.
+template readNew(zlib, raw, gz: untyped): untyped =
+  ## The three readers that return a new sequence.
+  (decoded(inflate, zlib), decoded(inflateRaw, raw), decoded(gunzip, gz))
+
+template readGiven(zlib, raw, gz: untyped): untyped =
+  ## The readers that write into the caller's buffer.
   (
-    decoded(inflate, zlib),
-    decoded(inflateRaw, raw),
-    decoded(gunzip, gz),
     filled(inflateInto, zlib),
     filled(inflateRawInto, raw),
     filled(gunzipInto, gz),
@@ -135,6 +140,10 @@ template read(zlib, raw, gz: untyped): untyped =
     fed(dfRaw, raw),
     fed(dfGzip, gz),
   )
+
+template read(zlib, raw, gz: untyped): untyped =
+  ## The nine readers.
+  (readNew(zlib, raw, gz), readGiven(zlib, raw, gz))
 
 const
   Zlib = deflate(Text.bytes)
@@ -159,9 +168,15 @@ when (NimMajor, NimMinor) >= (2, 4):
     ZlibText = Zlib.chars
     RawText = Raw.chars
     GzText = Gz.chars
-    Read = read(ZlibText, RawText, GzText)
-    Decoded = gunzip(GzText, Limit).toString
+    ReadGiven = readGiven(ZlibText, RawText, GzText)
     Sent = sent(Text)
+
+# refc cannot return a new sequence from a `const` decode: the interpreter has no
+# `capacity` of its sequences.
+when (NimMajor, NimMinor) >= (2, 4) and not defined(gcRefc):
+  const
+    ReadNew = readNew(ZlibText, RawText, GzText)
+    Decoded = gunzip(GzText, Limit).toString
 
 proc checkWriters() =
   let data = Text.bytes
@@ -272,19 +287,36 @@ proc checkBothDirections() =
       doAssert bytesIn.pump(packed) == data.bytes, "there and back, " & $format
       doAssert textIn.pump(packed.chars) == data.bytes, "back from text, " & $format
 
+proc checkInflaterCopy() =
+  ## A `var` copy of a running `Inflater` goes on from where the original was.
+  let data = "0123456789".repeat(100).bytes
+  let packed = deflate(data)
+  var reader = initInflater(dfZlib, data.len)
+  var head: array[100, byte]
+  let first = reader.feed(packed, head)
+  var copy = reader
+  let rest = packed[first.consumed .. ^1]
+  var tail, other = newSeq[byte](data.len)
+  let a = reader.feed(rest, tail, final = true)
+  let b = copy.feed(rest, other, final = true)
+  doAssert a.ok and @head & tail[0 ..< a.written] == data
+  doAssert b.ok and @head & other[0 ..< b.written] == data, "Inflater copy"
+
 proc checkConst() =
   doAssert Written == written(Text.bytes), "writers in a const"
   when (NimMajor, NimMinor) >= (2, 4):
-    # The room reserved at compile time is not the room the program has.
     let atRunTime = read(Zlib, Raw, Gz)
-    doAssert Read[0][0] == atRunTime[0][0] and Read[1][0] == atRunTime[1][0] and
-      Read[2][0] == atRunTime[2][0], "growing readers in a const"
-    doAssert Read[3] == atRunTime[3] and Read[4] == atRunTime[4] and
-      Read[5] == atRunTime[5], "fixed buffer readers in a const"
-    doAssert Read[6] == atRunTime[6] and Read[7] == atRunTime[7] and
-      Read[8] == atRunTime[8], "feed in a const"
-    doAssert Decoded == Text, "toString in a const"
+    doAssert ReadGiven[0] == atRunTime[1][0] and ReadGiven[1] == atRunTime[1][1] and
+      ReadGiven[2] == atRunTime[1][2], "fixed buffer readers in a const"
+    doAssert ReadGiven[3] == atRunTime[1][3] and ReadGiven[4] == atRunTime[1][4] and
+      ReadGiven[5] == atRunTime[1][5], "feed in a const"
     doAssert Sent == sent(Text.bytes), "Deflater in a const"
+  when (NimMajor, NimMinor) >= (2, 4) and not defined(gcRefc):
+    # The room reserved at compile time is not the room the program has.
+    let newAtRunTime = readNew(Zlib, Raw, Gz)
+    doAssert ReadNew[0][0] == newAtRunTime[0][0] and ReadNew[1][0] == newAtRunTime[1][0] and
+      ReadNew[2][0] == newAtRunTime[2][0], "growing readers in a const"
+    doAssert Decoded == Text, "toString in a const"
 
 proc checkStringOutput() =
   # What the doc comment of `inflateInto` says about a `string` as `dst`.
@@ -559,6 +591,7 @@ checkWriters()
 checkReaders()
 checkDeflater()
 checkBothDirections()
+checkInflaterCopy()
 checkConst()
 checkStringOutput()
 checkOneStorage()

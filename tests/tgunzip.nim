@@ -252,7 +252,9 @@ block manyMembers:
   src.setLen(4088)
   src.add bytes("7c1b6a40471100004000")
   let full = gunzip(src, int.high, int.high)
-  doAssert full.ok and full.data.len == Size and full.data.capacity == src.len * 1032
+  doAssert full.ok and full.data.len == Size
+  when not defined(gcRefc): # refc rounds a capacity its own way
+    doAssert full.data.capacity == src.len * 1032
   doAssert gunzip(src, int.high, Size - 1).data.capacity <= src.len * 1032
   checkHints(src, 4097)
   let one = bytes("1f8b08000000000000036300008def02d201000000")
@@ -275,7 +277,8 @@ block hints:
     doAssert r.data == Both[0 ..< clamp(limit, 0, 6)]
     doAssert r.status == (if limit < 6: isTooLong else: isOk)
   doAssert gunzip(E, int.low, int.high).ok
-  doAssert gunzip(A & B, 100, 7).data.capacity == 7, "ignored hint"
+  when not defined(gcRefc): # refc rounds a capacity its own way
+    doAssert gunzip(A & B, 100, 7).data.capacity == 7, "ignored hint"
   doAssert gunzip(A & B, 6, 9).data.capacity == 6, "hint exceeded limit"
   doAssert gunzip(A & B, 6, 5).data.capacity == 6, "growth exceeded limit"
 
