@@ -191,20 +191,23 @@ proc matchLength(src: openArray[byte], candidate, pos, limit: int): int {.inline
   # The caller limits the later position to the source end. Since candidate
   # precedes pos, the same check keeps both loads inside src.
   result = 0
-  while result <= limit - 8:
-    var left, right: uint64
-    copyMem(addr left, addr src[candidate + result], 8)
-    copyMem(addr right, addr src[pos + result], 8)
-    let difference = left xor right
-    if difference != 0:
-      var ordered: uint64
-      # The swap (nothing on a little-endian machine) puts the first byte of
-      # the source into the low bits, so the trailing zero bits divided by
-      # eight count the equal bytes before the first difference; without it a
-      # big-endian machine would count from the wrong end.
-      littleEndian64(addr ordered, addr difference)
-      return result + (countTrailingZeroBits(ordered) shr 3)
-    result += 8
+  when nimvm:
+    discard # Nim 2.2 has no `copyMem` in a `const`: the last loop compares every byte.
+  else:
+    while result <= limit - 8:
+      var left, right: uint64
+      copyMem(addr left, addr src[candidate + result], 8)
+      copyMem(addr right, addr src[pos + result], 8)
+      let difference = left xor right
+      if difference != 0:
+        var ordered: uint64
+        # The swap (nothing on a little-endian machine) puts the first byte of
+        # the source into the low bits, so the trailing zero bits divided by
+        # eight count the equal bytes before the first difference; without it a
+        # big-endian machine would count from the wrong end.
+        littleEndian64(addr ordered, addr difference)
+        return result + (countTrailingZeroBits(ordered) shr 3)
+      result += 8
   while result < limit and src[candidate + result] == src[pos + result]:
     inc result
 

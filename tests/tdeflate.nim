@@ -75,6 +75,8 @@
 ## stored block to 101" failed. Losing the bits that wait at a block's end failed
 ## "isTooLong at size 197". Room for 5 bytes beside a small input instead of 13 failed
 ## "0 bytes of noise moved the result".
+## Comparing eight bytes at a time with `copyMem` in a `const` too did not compile on Nim
+## 2.2.0: "cannot 'importc' variable at compile time; c_memcpy".
 
 import std/[assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
@@ -856,13 +858,11 @@ const
   FastByteStreamsInConst = fastStreams(FastText.toOpenArrayByte(0, FastText.high))
 
 func everyForm[D: string | seq[byte]](text: string): D =
-  # A stored block, and one with codes of its own. The latter runs in a `const` from Nim
-  # 2.4 on: a match of eight bytes takes `copyMem`.
+  # A stored block, and one with codes of its own and matches of eight bytes and more.
   result = default(D)
   {.cast(noSideEffect).}:
     result.addDeflateRaw(text, 0)
-    when (NimMajor, NimMinor) >= (2, 4):
-      result.addDeflateRaw(text, 6)
+    result.addDeflateRaw(text, 6)
 
 const
   FormsText =
