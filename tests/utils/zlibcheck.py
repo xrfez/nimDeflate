@@ -13,6 +13,7 @@ Then, with the flag set, decode streams with flushes in them (four levels, zlib 
 raw then gzip): a uint32 count of parts, then what the writer gave up to each flush and
 to the end. For each part send what zlib can decode as soon as it has it, and after the
 last one a uint32 that is 1 if the stream ended exactly there.
+Print the version of the zlib that ran.
 """
 
 import random
@@ -135,3 +136,5 @@ with open(sys.argv[1], "rb") as requests, open(sys.argv[2], "wb") as answers:
         if not flag:
             break
         check(requests, answers, flag == b"\x01", rng, gzip_rng)
+
+print(zlib.ZLIB_RUNTIME_VERSION)
