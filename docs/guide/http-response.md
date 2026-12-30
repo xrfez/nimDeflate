@@ -2,16 +2,19 @@
 
 Pass the request's `Accept-Encoding`, the body and its content type. A missing
 or empty header gets a plain body. An explicit `gzip` entry takes priority over
-`*`, and a zero weight rules out the entry. The example falls back to a plain
-body when it skips gzip.
+`*`, and a zero weight rules out the entry; weights are not compared.
 [RFC 9110, section 12.5.3](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.3)
 
 Start with a cutoff of a few hundred bytes. For small bodies, the gzip wrapper,
 extra header and time spent compressing can outweigh the savings. Text, JSON,
 JavaScript, XML and SVG are good candidates. JPEG, PNG and zip already use
 compression. Use level 1 per request and level 6 when you keep the result.
-Use gzip because some HTTP senders omit the zlib wrapper required for `deflate`.
+Send gzip, not `deflate`: programs disagree on whether `deflate` has the zlib wrapper.
 [RFC 9110, section 8.4.1](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1)
+
+Do not compress a page that holds a secret beside text from the request: its
+size can reveal the secret (BREACH). Give the gzip form its own ETag, and leave
+a body alone that already has a `Content-Encoding`.
 
 Include `Vary: Accept-Encoding` even for a plain body so caches keep the two
 forms apart. Add `Accept-Encoding` to any existing `Vary` list. `Content-Length` counts the
@@ -23,14 +26,9 @@ import nimDeflate
 
 proc acceptsGzip(acceptEncoding: string): bool =
   for entry in acceptEncoding.toLowerAscii.split(','):
-    let parts = entry.split(';', maxsplit = 1)
+    let parts = entry.split(';')
     let coding = parts[0].strip
-    let weight =
-      if parts.len == 2:
-        parts[1].splitWhitespace.join
-      else:
-        ""
-    let allowed = weight notin ["q=0", "q=0.", "q=0.0", "q=0.00", "q=0.000"]
+    let allowed = parts.len == 1 or parts[1].contains({'1'..'9'})
     case coding
     of "gzip":
       return allowed
@@ -61,9 +59,14 @@ proc sendBody(req: Request, body, contentType: string) {.async.} =
   if reply.gzipped:
     headers["Content-Encoding"] = "gzip"
   headers["Content-Length"] = $reply.body.len
-  await req.respond(Http200, reply.body, headers)
+  # Empty on HEAD, or a kept-open client reads the body as the next reply.
+  await req.respond(Http200,
+    if req.reqMethod == HttpHead: "" else: reply.body, headers)
 
-# Ignoring zero weights or letting '*' win makes these checks fail.
+# A split only at the first ';', or a weight with no digit 1 to 9 taken as
+# consent, makes these checks fail. So does letting '*' win over explicit gzip.
+doAssert not acceptsGzip("gzip;q=00"), "gzip;q=00 was taken as consent"
+doAssert not acceptsGzip("gzip;q=0;x=1"), "gzip;q=0;x=1 was taken as consent"
 for weight in ["0", "0.", "0.0", "0.00", "0.000"]:
   doAssert not acceptsGzip("gzip;q=" & weight), "zero gzip weight was ignored"
 doAssert not acceptsGzip("*, GZip ; Q = 0.0"), "explicit gzip must override wildcard"

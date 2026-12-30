@@ -3,7 +3,8 @@
 ## When the whole body is in memory
 
 Pass the value of `Content-Encoding`, or `""` if the header is missing. The cap counts output bytes,
-including when the body is plain. `deflate` means zlib, but some senders leave out the zlib wrapper.
+including when the body is plain. Do not call `decodeBody` for a reply that has no body
+(HEAD, 204, 304). `deflate` means zlib, but some senders leave out the zlib wrapper.
 [RFC 9110, section 8.4.1](https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1)
 
 ```nim
@@ -187,4 +188,5 @@ connection. If the connection drops before the length or last chunk says so, do 
 gets is [unverified until the end](large-files.md#output-is-unverified-until-the-end), and `cap`
 does not bound [the compressed bytes](uploads.md#what-the-cap-covers).
 [Limits and errors](../limits.md) explains each status. To compress a response, see
+[Answer with a compressed body](http-response.md),
 [Compress bytes or text](compress.md), or [in pieces](compress-large.md) as you send it.
