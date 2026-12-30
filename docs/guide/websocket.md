@@ -86,9 +86,9 @@ differ from the RFC's and still be right.
 - Join the payloads of all frames of a message first. Control frames (ping, pong, close) are never
   compressed.
 - `cap` bounds the decoded message, not the payload. Limit the payload too while you join
-  frames: one made to be slow can take a second for each megabyte and decode to nothing.
-- After a `ValueError` close the connection. The `Inflater` stopped inside a message and cannot
-  read the next one.
+  frames: a large one can decode to nothing.
+- After a `ValueError` close the connection. The `Inflater` may have stopped inside a block, and
+  what it reads next may be wrong.
 - Raw Deflate has no checksum. A cut message is refused, but changed bytes can also decode to
   another message without an error.
 
@@ -106,8 +106,7 @@ the client:
 
 If you keep the pair of a connection instead, each message can refer to the 32 KB of text before
 it. Many short messages that look alike then get much smaller, but each open connection holds
-about 580 KB for writing and 47 KB for reading. 500 JSON messages of about 76 bytes, 37.9 KB in
-all, became 34.0 KB with a new `Deflater` each and 8.9 KB with one kept (level 6).
+about 580 KB for writing and 47 KB for reading.
 
 Both sides must agree. If the client keeps its context and you use a new `Inflater` for each
 message, its later messages fail as damaged. The other way round is safe: an `Inflater` that you
@@ -129,7 +128,7 @@ This library always writes with a window of 32 KB (15 bits) and reads every wind
 
 Compression is a choice for each message: send it as it is, without RSV1, if it is
 
-- short: with a new `Deflater`, 20 bytes became 22, 75 bytes of JSON 62, and 597 bytes 170. Start
+- short: a new `Deflater` has nothing to refer to, and a few bytes can come out longer. Start
   with a cutoff of a few hundred bytes, or none if you keep the context;
 - compressed already, such as JPEG, PNG, zip, audio or video;
 - encrypted, or other bytes without a pattern.
