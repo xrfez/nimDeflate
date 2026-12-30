@@ -68,7 +68,7 @@ static:
   doAssert FastByteStreamsInConst == FastStreamsInConst,
     "fast writers with bytes in a const"
 
-proc main*() =
+proc main() =
   var text = FastText
   doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
   doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,

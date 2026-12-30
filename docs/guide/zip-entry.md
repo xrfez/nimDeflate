@@ -6,12 +6,19 @@ For whole ZIP archives, use [zippy's `ziparchives`](https://github.com/guzba/zip
 ## Read and write the entry data
 
 Take the compression method, compressed size, plain size and CRC-32 from the central
-directory. Pass exactly the compressed size in bytes from the entry's payload to the
-reader below. Method 8 uses raw Deflate. Method 0 stores the bytes as-is, so reading it is
-a copy. The plain size comes from the ZIP file. Check it against your program's limit
-before converting it to `int` or allocating the output buffer.
+directory. The payload starts at the local header's offset plus 30, plus the name and extra
+lengths of the local header (bytes 26 and 28 of it). The central directory's lengths can
+differ. Pass exactly the compressed size in bytes of that payload to the reader below.
+Method 8 uses raw Deflate. Method 0 stores the bytes as-is, so reading it is a copy. The
+plain size comes from the ZIP file. Check it against your program's limit before converting
+it to `int` or allocating the output buffer.
 
-Record both sizes and the `crc32` of the plain bytes in the ZIP metadata.
+An entry with flag bit 0 set is encrypted: refuse it or decrypt it before `readEntry`,
+which would call it damaged. In a ZIP64 entry, a size or local header offset of 0xFFFFFFFF
+means that the real value is in the central directory's extra field.
+
+To write an entry, record method 8, the compressed size (`packed.len`), the plain size and
+the `crc32` of the plain bytes in the ZIP metadata.
 
 ```nim
 import std/[sequtils, strutils, syncio]
@@ -36,10 +43,10 @@ proc readEntry(payload: openArray[byte], entry: Entry): seq[byte] =
   of 8:
     result = newSeq[byte](int(entry.plainSize))
     let decoded = inflateRawInto(payload, result)
-    if decoded.status != isOk or decoded.written != result.len or
-        decoded.used != payload.len:
-      raise
-        newException(ValueError, "invalid Deflate payload or size: " & $decoded.status)
+    if decoded.status != isOk:
+      raise newException(ValueError, "bad Deflate data or plain size: " & $decoded.status)
+    if decoded.used != payload.len:
+      raise newException(ValueError, "the compressed size is too large")
   else:
     raise newException(ValueError, "unsupported ZIP method")
 
@@ -72,6 +79,9 @@ Read 5 compressed bytes: ZIP
 Refused: wrong CRC-32
 Refused: plain size exceeds the limit
 ```
+
+A plain size that is too large gives `isTooShort`, too small `isTooLong`, and a payload
+cut short `isTruncated`.
 
 ## When the local header has zeros
 

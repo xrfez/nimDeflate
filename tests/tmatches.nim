@@ -51,6 +51,8 @@
 ## that check 65,539 failed "a position wrapped: 65539 bytes, level 1, a match from 1 back"
 ## in debug, release and danger builds alike, since a conversion to `uint16` is never
 ## checked. At 65,538 only the last entry wraps, which no search reads.
+## Emptying the bit writer at a block's end failed "shorter lazy search changes raw size at
+## level 6"; leaving out `w = bits` in `writeTokens` failed "isTooLong at size 197".
 
 import std/[algorithm, assertions, importutils, sequtils, strutils]
 import nimDeflate
@@ -473,7 +475,7 @@ proc checkPositionWidths() =
           doAssert streamWith[uint16](data, level) == expected,
             "16-bit positions: " & label
 
-proc main*() =
+proc main() =
   checkLazyDepth()
   checkMatches()
   checkLongMatches()
