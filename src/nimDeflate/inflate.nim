@@ -283,9 +283,11 @@ proc readDynamic(
       rep += more
       if rep > total - idx:
         return isBadTable
-      for _ in 0 ..< rep:
-        lens[idx] = v.uint8
-        inc idx
+      # A run of zeros only moves on: `lens` starts as zeros.
+      if v != 0:
+        for i in idx ..< idx + rep:
+          lens[i] = v.uint8
+      idx += rep
   if lens[256] == 0:
     return isBadTable
   if not lit.build(lens.toOpenArray(0, hlit - 1), true) or

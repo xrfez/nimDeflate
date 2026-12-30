@@ -91,7 +91,9 @@ func initFeedResult*(
 proc initInflater*(format: DeflateFormat, limit: int64): Inflater {.raises: [].} =
   ## Starts a stream with the given output byte limit. Negative limits count as zero.
   ## The limit for gzip covers all members.
-  result = Inflater(blocks: initBlocks(limit), format: format)
+  # `blocks: initBlocks(limit)` here would clear the 47 KB a second time.
+  result = Inflater(format: format)
+  result.blocks.setLimit(limit)
   case format
   of dfRaw:
     discard

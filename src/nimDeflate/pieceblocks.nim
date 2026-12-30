@@ -57,9 +57,14 @@ type
     history: History
     limit, total, accepted: int64
 
+func setLimit*(s: var BlockState, limit: int64) {.inline.} =
+  ## Sets the output byte limit of a new `s`. A negative limit counts as zero.
+  s.limit = max(0'i64, limit)
+
 func initBlocks*(limit: int64): BlockState =
   ## Starts a raw stream with a byte limit. A negative limit counts as zero.
-  BlockState(limit: max(0'i64, limit))
+  result = BlockState()
+  result.setLimit(limit)
 
 proc resetMember*(s: var BlockState) {.raises: [].} =
   ## Starts another raw stream after a member ends, preserving cumulative counts
@@ -187,6 +192,7 @@ proc readTableCounts(s: var BlockState, src: openArray[byte]): Step =
       else:
         s.hclen = bits + 4
         s.clLengths = default(typeof(s.clLengths))
+        s.lengths = default(typeof(s.lengths)) # `readRepeat` skips over zeros
         s.lengthIndex = 0
         s.phase = bpClLengths
         result = bsContinue
@@ -236,9 +242,11 @@ proc readRepeat(s: var BlockState, src: openArray[byte]): Step =
           s.lengths[s.lengthIndex - 1]
         else:
           0'u8
-      for _ in 0 ..< count:
-        s.lengths[s.lengthIndex] = value
-        inc s.lengthIndex
+      # A run of zeros only moves on: `lengths` is cleared for each block.
+      if value != 0:
+        for i in s.lengthIndex ..< s.lengthIndex + count:
+          s.lengths[i] = value
+      s.lengthIndex += count
       s.phase = bpLengths
       result = bsContinue
   else:
