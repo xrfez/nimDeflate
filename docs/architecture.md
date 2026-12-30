@@ -253,8 +253,9 @@ so here makes repeated records and text larger.
 Levels 1 through 3 search less where nothing matches. After 256 literals in a row, a
 search that finds nothing steps over one byte, after 512 over two, and so on up to 16; the
 next match ends that. The bytes stepped over go into the tables all the same, so a later
-repeat of them is found, though its first bytes, 16 at most, may go out as literals. The
-count goes on from block to block, and over the calls of a `Deflater`.
+repeat of them can be found: one of 19 bytes or more loses at most its first 16, which go
+out as literals, and a shorter one can be missed whole. The count goes on from block to
+block, and over the calls of a `Deflater`.
 
 At levels 6 and 7, a match of at least eight bytes cuts the next lazy search
 to a quarter of the usual depth. Levels 4 and 5 stop trying the next byte
