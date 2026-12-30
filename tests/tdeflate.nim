@@ -89,6 +89,12 @@
 ## "0 bytes of noise moved the result".
 ## Comparing eight bytes at a time with `copyMem` in a `const` too did not compile on Nim
 ## 2.2.0: "cannot 'importc' variable at compile time; c_memcpy".
+## A `ShortInput` of 65,538 did not compile: "ShortInput - 2 <= high(uint16).int". Without
+## that check 65,539 failed "a position wrapped: 65539 bytes, level 1, a match from 1 back"
+## in debug, release and danger builds alike, since a conversion to `uint16` is never
+## checked. At 65,538 only the last entry wraps, which no search reads. Storing 16-bit
+## positions one too high in a `const` failed "pieces give the whole-buffer stream, dfRaw,
+## level 1", and "16-bit positions in a const" where that check does not run.
 
 import std/[algorithm, assertions, importutils, random, sequtils, sets, strutils]
 import nimDeflate
@@ -921,6 +927,42 @@ proc checkWideRuns() =
     encodeBlocks[int, seq[byte]](packed, data, 1)
     doAssert packed == deflateRaw(data, 1), "wide positions changed: " & name
 
+proc endsInMatch(front: seq[byte], size, length, distance: int): seq[byte] =
+  ## The end of `front` and a repeat of `length` bytes from `distance` back, `size` in all.
+  result = front[^(size - length) .. ^1]
+  # An earlier repeat, so that levels 1 to 3 search at every byte again. Its length keeps
+  # the last block from going out stored, which would hide a match that is missed.
+  for i in 0 ..< 2000:
+    result[size - 2200 + i] = result[size - 7200 + i]
+  result.setLen(size)
+  for i in size - length ..< size:
+    result[i] = result[i - distance]
+
+proc streamWith[T](data: seq[byte], level: int): seq[byte] =
+  ## The raw stream when the tables hold positions as `T`.
+  result = @[]
+  encodeBlocks[T, seq[byte]](result, data, level)
+
+proc checkPositionWidths() =
+  let front = uniqueTriples(65_539)
+  for size in 65_535 .. 65_539:
+    for level in [1, 3, 6, 9]:
+      # The last position that can start a match is three bytes before the end. From
+      # level 4 on a match from as far back as 32,768 has at least four bytes.
+      let farLength = if level <= 3: 3 else: 4
+      for (length, distance) in [(3, 1), (farLength, Window)]:
+        let data = front.endsInMatch(size, length, distance)
+        let label =
+          $size & " bytes, level " & $level & ", a match from " & $distance & " back"
+        doAssert lastMatch(data, level) == (length, distance), label
+        let expected = streamWith[int32](data, level)
+        doAssert deflateRaw(data, level) == expected, "a position wrapped: " & label
+        doAssert streamWith[int](data, level) == expected, "64-bit positions: " & label
+        # 16 bits are enough for one byte more than the calls give them.
+        if size <= 65_537:
+          doAssert streamWith[uint16](data, level) == expected,
+            "16-bit positions: " & label
+
 proc fastStreams[B: char | byte](
     src: openArray[B]
 ): array[1 .. 3, array[3, seq[byte]]] =
@@ -995,10 +1037,14 @@ proc main*() =
   checkRunOverBlockEnd()
   checkPieces()
   checkWideRuns()
+  checkPositionWidths()
   var text = FastText
   doAssert fastStreams(text) == FastStreamsInConst, "fast writers in a const"
   doAssert fastStreams(text.toOpenArrayByte(0, text.high)) == FastStreamsInConst,
     "fast writers with bytes and text"
+  for level in 1 .. 3:
+    doAssert streamWith[int32](FastText.mapIt(byte(it)), level) ==
+      FastStreamsInConst[level][0], "16-bit positions in a const"
   when (NimMajor, NimMinor) >= (2, 4):
     doAssert steppedStreams() == SteppedStreamsInConst, "steps over noise in a const"
   let forms = everyForm[seq[byte]](FormsText)

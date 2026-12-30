@@ -69,10 +69,11 @@ const
   MaxPeriod = RunEnd - 2 ## farthest distance of a match that counts as a run
   # Levels 1 to 3 search less where nothing matches: after 256 literals in a row a search
   # that finds nothing steps over one byte, after 512 over two, and so on up to 16. A
-  # match ends that. The bytes stepped over are indexed all the same, so a repeat of them
-  # is found; at worst the first 16 bytes of a repeat go out as literals. Noise at level 1,
-  # instructions over zlib's, and the size over zlib's of noise that repeats 40 bytes of
-  # its own after every 600:
+  # match ends that. The bytes stepped over are indexed all the same, so a later repeat of
+  # them can be found. Of a repeat of 19 bytes or more at worst the first 16 go out as
+  # literals. A shorter one can be missed whole: a search needs three of its bytes ahead,
+  # and two searches can be 17 bytes apart. Noise at level 1, instructions over zlib's, and
+  # the size over zlib's of noise that repeats 40 bytes of its own after every 600:
   #   no steps                    1.23  100.0%
   #   one more every 512, to 16   0.99  100.1%
   #   one more every 256, to 8    0.92  100.1%
@@ -337,11 +338,11 @@ proc fastSteps[T](
   let searchEnd = min(bound, src.len - 2)
   var pos = tokens.stop
   if pos < searchEnd:
-    var first = indexed
+    var nextIndex = indexed
     var matchEnd = matched
-    var key = seedKey(src, first)
+    var key = seedKey(src, nextIndex)
     while pos < searchEnd and not tokens.isFull:
-      indexBefore(heads, previous, src, first, pos, mask, key)
+      indexBefore(heads, previous, src, nextIndex, pos, mask, key)
       key = (key shl 8) or src[pos +% 2].uint32
       let hash = bucket(key)
       let head = heads[hash]
@@ -349,29 +350,29 @@ proc fastSteps[T](
         search(previous, src, pos, depth, min(MaxMatch, src.len - pos), mask, head.int)
       # Searching first keeps the back link at the far end of a full window intact.
       link(heads, previous, pos, hash, mask, head)
-      first = pos +% 1
+      nextIndex = pos +% 1
       if best.length == 1:
         tokens.addLiteral(src[pos])
-        pos = first
-        let literals = first -% matchEnd
+        pos = nextIndex
+        let literals = nextIndex -% matchEnd
         if literals >= LiteralsPerStep:
           let step = min(literals div LiteralsPerStep, MaxStep)
           # Up to the end of the source, not to `bound`: a step cut there would move every
           # search behind it, and the matches would depend on how the input came. The
           # next search indexes these bytes, also when the block ends among them.
-          tokens.addLiterals(src, pos, min(first +% step, src.len))
+          tokens.addLiterals(src, pos, min(nextIndex +% step, src.len))
       else:
         tokens.addMatch(best)
         pos += best.length
         matchEnd = pos
         let kept = keptAtEnd(best, level)
         if kept < best.length:
-          first = pos -% kept
+          nextIndex = pos -% kept
           # Behind a match that ends the source there is no second byte for the key,
           # and no search that needs it.
           if pos < searchEnd:
-            key = seedKey(src, first)
-    indexed = first
+            key = seedKey(src, nextIndex)
+    indexed = nextIndex
     matched = matchEnd
   # The last two bytes can start triples once a later block has more input.
   tokens.addLiterals(src, pos, bound)

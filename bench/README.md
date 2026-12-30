@@ -128,12 +128,11 @@ target is 1.1× with 64 KiB, or 1.5× for zeros, which come out almost empty. Wi
 instructions in pieces and `Ir x`, their ratio to the whole-buffer call's.
 
 The table leaves out the two inputs that fit in one buffer of 64 KiB.
-Made a stream of its own each, the 20,000 records of 128 bytes took about 1.4 times as long
-with 64 KiB buffers as with `deflate`, at both levels, and 2.25 times the instructions at
-level 1 (2.24 at level 6), so compress small inputs with the whole-buffer calls. Here
-`deflate` allocates and returns its stream for each record, while the run in pieces reuses
-its output buffer. These are the middle two of four runs, each the fastest of ten rounds, on
-the machine below at a load average of 67 to 88: 1.39 at level 1 and 1.41 at level 6.
+Made a stream of its own each, the 20,000 records of 128 bytes take 3.44 times the
+instructions at level 1 with 64 KiB buffers that they take with `deflate`, and 3.24 times at
+level 6, so compress small inputs with the whole-buffer calls. For up to 65,536 bytes those
+clear tables half as large. Here `deflate` allocates and returns its stream for each record,
+while the run in pieces reuses its output buffer.
 
 The figures below were measured with `nim bench -- --ir` on a Ryzen 9 3950X (16 cores,
 32 threads) under Linux with Nim 2.4.4. The load average was 88 at the start and 108 at

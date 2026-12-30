@@ -12,6 +12,14 @@ import ./private/deflatekernel
 const
   # FCHECK and FLEVEL for CMF 0x78 (32 KiB window, no dictionary).
   Flags = [1, 1, 94, 94, 94, 94, 156, 218, 218, 218]
+  # Clearing a table of 32,768 entries is most of what an input of 128 bytes costs, and
+  # entries of 16 bits instead of 32 halve it. An entry is a position plus one, and only a
+  # position with three bytes ahead is stored, so the largest one is `src.len - 2`.
+  ShortInput = 65_536 ## longest input whose positions are kept in 16 bits
+
+# No build would notice a larger entry: a conversion to `uint16` drops the high bits.
+static:
+  doAssert ShortInput - 2 <= high(uint16).int
 
 proc stopAtLevel(level: int) {.noinline, noreturn.} =
   raise newException(RangeDefect, "level is " & $level & ", not 0 to 9")
@@ -72,7 +80,9 @@ func sharesStorage(src: openArray[byte], dst: string | seq[byte]): bool {.inline
 proc appendBlocks(
     dst: var (string | seq[byte]), src: openArray[byte], level: range[0 .. 9]
 ) =
-  if needsWidePositions(src.len):
+  if src.len <= ShortInput:
+    encodeBlocks[uint16, typeof(dst)](dst, src, level)
+  elif needsWidePositions(src.len):
     encodeBlocks[int, typeof(dst)](dst, src, level)
   else:
     encodeBlocks[int32, typeof(dst)](dst, src, level)
