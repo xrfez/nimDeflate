@@ -502,15 +502,16 @@ proc checkRoom() =
 proc checkCapacity() =
   ## The result of a small input stays where it was first allocated, also when its last
   ## store needs room past the end of the stream.
+  # Asked where each result is made: a `for` over a list of results copies it on some Nim versions.
   for n in 0 .. 64:
     let data = noise(n)
+    template checkRoom(stream: untyped, extra: int) =
+      doAssert stream.capacity == n + extra, $n & " bytes of noise moved the result"
+
     for level in 0 .. 1:
-      for (extra, stream) in [
-        (13, deflateRaw(data, level)),
-        (15, deflate(data, level)),
-        (23, gzip(data, level)),
-      ]:
-        doAssert stream.capacity == n + extra, $n & " bytes of noise moved the result"
+      checkRoom(deflateRaw(data, level), 13)
+      checkRoom(deflate(data, level), 15)
+      checkRoom(gzip(data, level), 23)
 
 proc checkGzip() =
   block gzipBytes:
